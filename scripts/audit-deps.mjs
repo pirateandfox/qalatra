@@ -32,6 +32,30 @@ const SCOPES = {
       // Same chain and same fix (minimatch >= 11), same reasoning: only electron-builder's packaging
       // tools call it, on this repository's own globs. escape() is never fed remote input.
       ['GHSA-c859-jr93-m5j4', { package: 'minimatch', why: 'escape() mismatch in electron-builder packaging tooling' }],
+      // tar <= 8.0.1 (symlink escapes, PAX header parsing, DoS). Every copy is tar@7 under
+      // electron-builder and node-gyp (via @electron/rebuild), devDependencies that are not in the
+      // shipped app. They extract Node/Electron headers and binaries downloaded over HTTPS from
+      // nodejs.org / GitHub, and pack this repo's own build output: never an untrusted archive.
+      // The fix exists only in tar 8, and forcing it breaks node-gyp: its streaming
+      // `tar.extract({ cwd, ... })` throws "extract needs input or file" under 8.x (seen in the
+      // v1.9.75 release check). Remove when node-gyp and app-builder-lib move to tar 8.
+      ['GHSA-25mm-r35j-6hgm', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-3wwj-8j6r-q339', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-4pf9-5fpx-xmr6', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-6wwr-g865-f46r', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-72fp-85cc-g945', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-7c32-79xj-j3jp', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-98v3-7xjr-fg83', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-ffhw-4r4q-5cwv', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-gvrf-jx37-rjv5', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-hqgx-p3r3-2cfg', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-jmj2-9c5q-vw73', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-mhqm-9wj8-w7r4', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-mpg7-vg3p-wc3m', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-p96f-8xj2-g85p', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-qv2w-fc3h-pm27', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-rgjp-p5j7-w36x', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-wpwg-r92p-fjjh', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
     ]),
   },
   mobile: {
