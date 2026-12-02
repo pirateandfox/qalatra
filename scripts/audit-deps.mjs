@@ -29,6 +29,9 @@ const SCOPES = {
       // match are the repository's own globs from electron-builder.yml, never remote input. Remove
       // when the electron-builder chain moves to minimatch >= 11.0.1.
       ['GHSA-g3hv-75wg-m249', { package: 'minimatch', why: 'glob amplification in electron-builder packaging tooling' }],
+      // Same chain and same fix (minimatch >= 11), same reasoning: only electron-builder's packaging
+      // tools call it, on this repository's own globs. escape() is never fed remote input.
+      ['GHSA-c859-jr93-m5j4', { package: 'minimatch', why: 'escape() mismatch in electron-builder packaging tooling' }],
     ]),
   },
   mobile: {
