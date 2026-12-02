@@ -1,0 +1,157 @@
+// Questions inbox: server/questions.js is shared by db-worker.js and the MCP tools, so its rules are
+// pinned here against a real SQLite schema.
+//
+// Run: node scripts/test-questions.mjs   (needs better-sqlite3 built for the running Node)
+
+import assert from 'node:assert/strict'
+import Database from 'better-sqlite3'
+import {
+  ensureQuestionSchema, resolveQuestionAsker, askQuestion, listQuestions, getQuestion,
+  countOpenQuestions, answerQuestion, withdrawQuestion, getAnswers,
+} from '../server/questions.js'
+
+function freshDb() {
+  const db = new Database(':memory:')
+  db.exec(`
+    CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT);
+    CREATE TABLE agents (path TEXT PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE agent_jobs (id TEXT PRIMARY KEY, agent_path TEXT NOT NULL, status TEXT NOT NULL, task_id TEXT, session_id TEXT);
+  `)
+  ensureQuestionSchema(db)
+  ensureQuestionSchema(db) // idempotent
+  db.prepare(`INSERT INTO agents VALUES ('/w/flightdesk-pm', 'FlightDesk PM')`).run()
+  db.prepare(`INSERT INTO tasks VALUES ('t1', 'Clear FlightDesk backlog')`).run()
+  db.prepare(`INSERT INTO agent_jobs VALUES ('job1', '/w/flightdesk-pm', 'running', 't1', 'sess-job')`).run()
+  return db
+}
+
+const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === status && (!re || re.test(e.message)), `expected ${status}${re ? ` ${re}` : ''}`)
+
+// ── Identity ─────────────────────────────────────────────────────────────────
+{
+  const db = freshDb()
+  const viaJob = resolveQuestionAsker(db, { job_id: 'job1' })
+  assert.deepEqual([viaJob.agent_path, viaJob.agent_name, viaJob.verified, viaJob.task_id, viaJob.session_id],
+    ['/w/flightdesk-pm', 'FlightDesk PM', 1, 't1', 'sess-job'])
+  throwsStatus(() => resolveQuestionAsker(db, { job_id: 'nope' }), 403)
+
+  const viaCwd = resolveQuestionAsker(db, { agent: '/w/monroe-ops/', session_id: 's1' })
+  assert.deepEqual([viaCwd.agent_path, viaCwd.agent_name, viaCwd.verified, viaCwd.session_id], ['/w/monroe-ops', 'monroe-ops', 0, 's1'])
+  throwsStatus(() => resolveQuestionAsker(db, {}), 400, /job_id .* or agent/)
+  throwsStatus(() => resolveQuestionAsker(db, { agent: 'relative/dir' }), 400, /absolute/)
+}
+
+// ── Asking: validation and shape ─────────────────────────────────────────────
+{
+  const db = freshDb()
+  const asker = resolveQuestionAsker(db, { job_id: 'job1' })
+  throwsStatus(() => askQuestion(db, { asker, title: '  ' }), 400, /title/)
+  throwsStatus(() => askQuestion(db, { asker, title: 'x', answer_type: 'single_choice', options: ['only one'] }), 400, /at least 2/)
+  throwsStatus(() => askQuestion(db, { asker, title: 'x', answer_type: 'free_text', options: ['a', 'b'] }), 400, /no options/)
+  throwsStatus(() => askQuestion(db, { asker, title: 'x', answer_type: 'bogus' }), 400)
+  throwsStatus(() => askQuestion(db, { asker, title: 'x', answer_type: 'single_choice', options: ['A', 'B'], recommendation: 'C' }), 400, /matches no option/)
+  throwsStatus(() => askQuestion(db, { asker, title: 'x', task_id: 'missing' }), 404)
+
+  const q = askQuestion(db, {
+    asker, title: 'Ship PIR-12 before PIR-9?', context: 'Both touch billing.',
+    answer_type: 'single_choice', options: ['Ship 12 first', { id: 'wait', label: 'Wait for 9', description: 'Slips a day' }],
+    recommendation: 'ship 12 first', default_if_unanswered: 'Ship 12 first', blocking: true,
+  })
+  assert.equal(q.status, 'open')
+  assert.equal(q.task_id, 't1', 'a job inherits its task')
+  assert.deepEqual(q.options.map(o => o.id), ['a', 'wait'])
+  assert.equal(q.recommendation, 'a', 'recommendation by label is stored as the option id')
+  assert.equal(q.verified, true)
+
+  // Secrets in text are redacted before storage.
+  const s = askQuestion(db, { asker, title: 'Use this key?', context: 'API_TOKEN=supersecretvalue' })
+  assert.ok(!getQuestion(db, s.id).context.includes('supersecretvalue'))
+  assert.ok(s.redacted_count >= 1)
+
+  // Idempotency: same key, same folder → same question.
+  const k1 = askQuestion(db, { asker, title: 'Loop q', idempotency_key: 'iter-7' })
+  const k2 = askQuestion(db, { asker, title: 'Loop q again', idempotency_key: 'iter-7' })
+  assert.equal(k1.id, k2.id)
+}
+
+// ── Inbox order and counts ───────────────────────────────────────────────────
+{
+  const db = freshDb()
+  const asker = resolveQuestionAsker(db, { agent: '/w/a' })
+  const nb = askQuestion(db, { asker, title: 'non-blocking', blocking: false })
+  const b1 = askQuestion(db, { asker, title: 'blocking old' })
+  const b2 = askQuestion(db, { asker, title: 'blocking new' })
+  db.prepare(`UPDATE questions SET created_at = '2026-01-01T00:00:00Z' WHERE id = ?`).run(b1.id)
+  db.prepare(`UPDATE questions SET created_at = '2026-01-02T00:00:00Z' WHERE id = ?`).run(b2.id)
+  assert.deepEqual(listQuestions(db).map(q => q.id), [b1.id, b2.id, nb.id], 'blocking first, oldest first')
+  assert.deepEqual(countOpenQuestions(db), { open: 3, blocking: 2 })
+  throwsStatus(() => listQuestions(db, { status: 'weird' }), 400)
+}
+
+// ── Answering ────────────────────────────────────────────────────────────────
+{
+  const db = freshDb()
+  const asker = resolveQuestionAsker(db, { agent: '/w/a' })
+  const single = askQuestion(db, { asker, title: 's', answer_type: 'single_choice', options: ['Yes', 'No'] })
+  const multi = askQuestion(db, { asker, title: 'm', answer_type: 'multi_choice', options: ['A', 'B', 'C'] })
+  const free = askQuestion(db, { asker, title: 'f' })
+
+  throwsStatus(() => answerQuestion(db, single.id, { choices: ['a', 'b'] }), 400, /one/)
+  throwsStatus(() => answerQuestion(db, single.id, { choices: ['z'] }), 400, /not one of/)
+  throwsStatus(() => answerQuestion(db, single.id, {}), 400)
+  throwsStatus(() => answerQuestion(db, free.id, { choices: [] }), 400, /Write/)
+  throwsStatus(() => answerQuestion(db, 'missing', { text: 'x' }), 404)
+
+  const a1 = answerQuestion(db, single.id, { choices: ['No'], text: 'not this week' })
+  assert.deepEqual(a1.answer, { choices: ['b'], labels: ['No'], text: 'not this week' })
+  assert.equal(a1.status, 'answered')
+  throwsStatus(() => answerQuestion(db, single.id, { choices: ['a'] }), 409)
+
+  assert.deepEqual(answerQuestion(db, multi.id, { choices: ['a', 'c', 'a'] }).answer.choices, ['a', 'c'])
+  assert.equal(answerQuestion(db, free.id, { text: 'go ahead' }).answer.text, 'go ahead')
+}
+
+// ── get_answers: scoped, delivered once ─────────────────────────────────────
+{
+  const db = freshDb()
+  const s1 = resolveQuestionAsker(db, { agent: '/w/a', session_id: 's1' })
+  const s2 = resolveQuestionAsker(db, { agent: '/w/a', session_id: 's2' })
+  const other = resolveQuestionAsker(db, { agent: '/w/b' })
+  const q1 = askQuestion(db, { asker: s1, title: 'one' })
+  const q2 = askQuestion(db, { asker: s2, title: 'two' })
+  const q3 = askQuestion(db, { asker: other, title: 'three' })
+  const q4 = askQuestion(db, { asker: s1, title: 'four, still open' })
+  for (const q of [q1, q2, q3]) answerQuestion(db, q.id, { text: `ans ${q.title}` })
+
+  const r1 = getAnswers(db, { asker: s1 })
+  assert.deepEqual(r1.answers.map(a => a.id), [q1.id], 'a session gets only its own answers')
+  assert.equal(r1.still_open, 1)
+  assert.equal(getAnswers(db, { asker: s1 }).answers.length, 0, 'delivered once')
+  assert.equal(getAnswers(db, { asker: s1, include_delivered: true }).answers.length, 1)
+  assert.deepEqual(getAnswers(db, { asker: s2 }).answers.map(a => a.id), [q2.id])
+  assert.deepEqual(getAnswers(db, { asker: other }).answers.map(a => a.id), [q3.id], 'folders never cross')
+  assert.ok(getQuestion(db, q1.id).delivered_at)
+  assert.equal(getQuestion(db, q4.id).status, 'open')
+
+  // A later job on the same task picks up answers to questions an earlier job asked.
+  db.prepare(`INSERT INTO agent_jobs VALUES ('job2', '/w/flightdesk-pm', 'done', 't1', NULL), ('job3', '/w/flightdesk-pm', 'running', 't1', NULL)`).run()
+  const asked = askQuestion(db, { asker: resolveQuestionAsker(db, { job_id: 'job2' }), title: 'from job2' })
+  answerQuestion(db, asked.id, { text: 'yes' })
+  assert.deepEqual(getAnswers(db, { asker: resolveQuestionAsker(db, { job_id: 'job3' }) }).answers.map(a => a.id), [asked.id])
+}
+
+// ── Withdraw ─────────────────────────────────────────────────────────────────
+{
+  const db = freshDb()
+  const a = resolveQuestionAsker(db, { agent: '/w/a' })
+  const b = resolveQuestionAsker(db, { agent: '/w/b' })
+  const q = askQuestion(db, { asker: a, title: 'maybe' })
+  throwsStatus(() => withdrawQuestion(db, q.id, { asker: b }), 403)
+  const w = withdrawQuestion(db, q.id, { asker: a, reason: 'found it in the docs' })
+  assert.equal(w.status, 'withdrawn')
+  assert.equal(w.answer.withdrawn_reason, 'found it in the docs')
+  throwsStatus(() => answerQuestion(db, q.id, { text: 'late' }), 409)
+  throwsStatus(() => withdrawQuestion(db, q.id, {}), 409)
+}
+
+console.log('test-questions: all passed')

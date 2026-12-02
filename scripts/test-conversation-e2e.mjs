@@ -1,0 +1,294 @@
+#!/usr/bin/env node
+// End to end: a Turns conversation through a real Qalatra Server (job runner included) with a fake
+// `claude` that behaves like the real CLI where it matters — `--session-id` creates a session and
+// refuses one that exists, `--resume` needs one that exists, every turn is appended to
+// $HOME/.claude/projects/<encoded cwd>/<session>.jsonl, and stream-json goes to stdout.
+//
+// Covers: first turn creates the reserved session, later turns resume it, the chat comes from the
+// transcript, a turn never becomes a task, Close runs the wrap-up and closes on the marker, and an
+// answered question from the conversation is delivered back into it as a turn.
+//
+// Run: node scripts/test-conversation-e2e.mjs
+
+import { spawn } from 'child_process'
+import fs from 'fs'
+import net from 'net'
+import os from 'os'
+import path from 'path'
+import { fileURLToPath } from 'url'
+import Database from 'better-sqlite3'
+import { askQuestion, resolveQuestionAsker } from '../server/questions.js'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer()
+    srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)) })
+    srv.on('error', reject)
+  })
+}
+
+const FAKE_CLAUDE = `
+const fs = require('fs'), path = require('path'), os = require('os')
+const args = process.argv.slice(2)
+fs.appendFileSync(process.env.FAKE_ARGS_LOG, JSON.stringify(args) + '\\n')
+const val = f => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : null }
+const sid = val('--resume') || val('--session-id')
+const prompt = val('-p') || ''
+const dir = path.join(os.homedir(), '.claude', 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'))
+const file = path.join(dir, sid + '.jsonl')
+if (val('--session-id') && fs.existsSync(file)) { console.error('Session ID ' + sid + ' is already in use.'); process.exit(1) }
+if (val('--resume') && !fs.existsSync(file)) { console.error('No conversation found with session ID: ' + sid); process.exit(1) }
+fs.mkdirSync(dir, { recursive: true })
+const wrap = prompt.includes('If nothing is left open')
+const reply = wrap ? 'All committed and pushed.\\n[[ready-to-close]]' : 'echo: ' + prompt
+const now = new Date().toISOString()
+const lines = [
+  { type: 'user', timestamp: now, sessionId: sid, message: { role: 'user', content: prompt } },
+  { type: 'assistant', timestamp: now, sessionId: sid, message: { id: 'm' + Date.now(), content: [{ type: 'tool_use', id: 't' + Date.now(), name: 'Read', input: { file_path: '/x/notes.md' } }], stop_reason: 'tool_use' } },
+  { type: 'assistant', timestamp: now, sessionId: sid, message: { id: 'r' + Date.now(), content: [{ type: 'text', text: reply }], stop_reason: 'end_turn' } },
+]
+fs.appendFileSync(file, lines.map(l => JSON.stringify(l)).join('\\n') + '\\n')
+console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: sid }))
+console.log(JSON.stringify({ type: 'result', subtype: 'success', result: reply, session_id: sid }))
+`
+
+// A stand-in for the interactive Claude TUI: the trailing positional argument is the first prompt,
+// then every line typed into the terminal is a turn.
+const FAKE_TUI = `
+const fs = require('fs'), path = require('path'), os = require('os'), readline = require('readline')
+const args = process.argv.slice(2)
+fs.appendFileSync(process.env.FAKE_ARGS_LOG, JSON.stringify(['tui', ...args]) + '\\n')
+const val = f => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : null }
+const sid = val('--resume') || val('--session-id')
+const flagged = new Set(['--resume', '--session-id', '--append-system-prompt'])
+const positional = args.filter((a, i) => !a.startsWith('--') && !flagged.has(args[i - 1]))
+const dir = path.join(os.homedir(), '.claude', 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'))
+const file = path.join(dir, sid + '.jsonl')
+fs.mkdirSync(dir, { recursive: true })
+const turn = (prompt, reply) => {
+  const now = new Date().toISOString()
+  fs.appendFileSync(file, [
+    { type: 'user', timestamp: now, message: { role: 'user', content: prompt } },
+    { type: 'assistant', timestamp: now, message: { id: 'a' + Date.now(), content: [{ type: 'text', text: reply }], stop_reason: 'end_turn' } },
+  ].map(l => JSON.stringify(l)).join('\\n') + '\\n')
+}
+if (positional.length) turn(positional[positional.length - 1], 'echo: ' + positional[positional.length - 1])
+readline.createInterface({ input: process.stdin }).on('line', line => {
+  const text = line.replace(/\\x1b\\[20[01]~/g, '').trim()
+  if (text) turn(text, 'live: ' + text)
+})
+setInterval(() => {}, 1 << 30)
+`
+
+async function main() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qalatra-conv-e2e-'))
+  const home = path.join(tmp, 'home')
+  const dataDir = path.join(tmp, 'data')
+  const agentPath = path.join(tmp, 'agents', 'helper')
+  const argsLog = path.join(tmp, 'args.log')
+  fs.mkdirSync(home, { recursive: true })
+  fs.mkdirSync(agentPath, { recursive: true })
+  const fake = path.join(tmp, 'fake-claude.cjs')
+  fs.writeFileSync(fake, FAKE_CLAUDE)
+  // runtime: claude so Qalatra drives it in prompt mode (it appends -p, --resume, --session-id).
+  fs.writeFileSync(path.join(agentPath, 'agent.config'), JSON.stringify({ name: 'Helper', command: ['node', fake], runtime: 'claude' }))
+  fs.writeFileSync(argsLog, '')
+
+  const apiPort = await freePort()
+  const mcpPort = await freePort()
+  const child = spawn(process.execPath, ['server/index.js'], {
+    cwd: ROOT,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      HOME: home,
+      CLAUDE_CONFIG_DIR: '',
+      FAKE_ARGS_LOG: argsLog,
+      NODE_ENV: 'test',
+      QALATRA_DATA_DIR: dataDir,
+      QALATRA_API_HOST: '127.0.0.1',
+      QALATRA_API_PORT: String(apiPort),
+      QALATRA_MCP_HOST: '127.0.0.1',
+      QALATRA_MCP_PORT: String(mcpPort),
+      QALATRA_START_MCP: '0',
+      QALATRA_START_WORKERS: '1',
+      QALATRA_BACKUP_ON_SHUTDOWN: '0',
+      QALATRA_BOOTSTRAP_TOKEN_FILE: '1',
+    },
+  })
+  let output = ''
+  child.stdout.on('data', c => { output += c })
+  child.stderr.on('data', c => { output += c })
+
+  const base = `http://127.0.0.1:${apiPort}`
+  let token = null
+  let liveId = null
+  const api = async (p, init = {}) => {
+    const res = await fetch(`${base}/api/v1${p}`, { ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(`${init.method ?? 'GET'} ${p} → ${res.status} ${JSON.stringify(data)}`)
+    return data
+  }
+  const waitFor = async (what, fn, ms = 30000) => {
+    const until = Date.now() + ms
+    for (;;) {
+      const v = await fn()
+      if (v) return v
+      if (Date.now() > until) throw new Error(`Timed out waiting for ${what}`)
+      await new Promise(r => setTimeout(r, 300))
+    }
+  }
+  const check = (cond, msg) => { if (!cond) throw new Error(msg) }
+
+  try {
+    await waitFor('server', async () => { try { return (await fetch(`${base}/health`)).ok } catch { return false } })
+    token = fs.readFileSync(path.join(dataDir, 'admin-token.txt'), 'utf8').trim()
+
+    // A folder that no longer exists is refused up front, not failed on the first turn.
+    const gone = await fetch(`${base}/api/v1/conversations`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ agent_path: path.join(tmp, 'agents', 'gone'), message: 'hi' }) })
+    const goneBody = await gone.json()
+    check(gone.status === 400 && /no longer exists/.test(goneBody.error ?? JSON.stringify(goneBody)), `missing folder refused: ${gone.status} ${JSON.stringify(goneBody)}`)
+
+    // Start with a first message: one queued turn, no task.
+    const { conversation: c } = await api('/conversations', { method: 'POST', body: JSON.stringify({ agent_path: agentPath, message: 'Plan my week' }) })
+    check(c.title === 'Plan my week', `title from first message, got ${c.title}`)
+    const turn1 = await waitFor('first turn', async () => {
+      const { chat } = await api(`/conversations/${c.id}/transcript`)
+      return chat.transcript.items.some(i => i.kind === 'assistant' && i.text === 'echo: Plan my week') && chat.conversation.state === 'paused' ? chat : null
+    })
+    check(turn1.transcript.items.map(i => i.kind).join(',') === 'user,tools,assistant', `chat items: ${turn1.transcript.items.map(i => i.kind)}`)
+    check(turn1.conversation.session_started, 'session marked started')
+    const tasks = await api('/tasks?view=all').catch(() => null)
+    if (tasks?.tasks) check(!tasks.tasks.length, 'a conversation turn must not create a task')
+
+    // Second turn resumes the same session.
+    await api(`/conversations/${c.id}/messages`, { method: 'POST', body: JSON.stringify({ text: 'And next week?' }) })
+    await waitFor('second turn', async () => {
+      const { chat } = await api(`/conversations/${c.id}/transcript`)
+      return chat.transcript.items.some(i => i.kind === 'assistant' && i.text === 'echo: And next week?') && chat.conversation.state === 'paused'
+    })
+    const calls = fs.readFileSync(argsLog, 'utf8').trim().split('\n').map(l => JSON.parse(l))
+    check(calls[0].includes('--session-id') && calls[0][calls[0].indexOf('--session-id') + 1] === c.session_id, `first turn creates the reserved session: ${calls[0]}`)
+    check(calls[1].includes('--resume') && calls[1][calls[1].indexOf('--resume') + 1] === c.session_id, `second turn resumes it: ${calls[1]}`)
+    check(calls[1][calls[1].indexOf('-p') + 1] === 'And next week?', 'resumed turn sends only the new message')
+
+    // Paging: after= returns only the tail.
+    const { chat: tail } = await api(`/conversations/${c.id}/transcript?after=4`)
+    check(tail.transcript.items.every(i => i.index >= 4), 'after= pages from that index')
+
+    // Close: the wrap-up turn replies with the marker, so the conversation closes itself.
+    await api(`/conversations/${c.id}/close`, { method: 'POST', body: '{}' })
+    await waitFor('wrap-up close', async () => (await api(`/conversations/${c.id}`)).conversation.state === 'closed')
+    const lastCall = fs.readFileSync(argsLog, 'utf8').trim().split('\n').map(l => JSON.parse(l)).pop()
+    check(lastCall[lastCall.indexOf('-p') + 1].includes('[[ready-to-close]]'), 'wrap-up prompt tells the agent how to say done')
+    check((await api(`/conversations?agent_path=${encodeURIComponent(agentPath)}`)).conversations.length === 0, 'closed leaves the open list')
+
+    // Sending again reopens it.
+    await api(`/conversations/${c.id}/messages`, { method: 'POST', body: JSON.stringify({ text: 'One more thing' }) })
+    await waitFor('reopened turn', async () => {
+      const { chat } = await api(`/conversations/${c.id}/transcript`)
+      return chat.conversation.status === 'open' && chat.transcript.items.some(i => i.kind === 'assistant' && i.text === 'echo: One more thing') && chat.conversation.state === 'paused'
+    })
+
+    // A question asked from this conversation's session (agents ask over MCP; write it the same way
+    // the MCP tool does): it makes the conversation wait on you, and answering it sends the answer in.
+    const db = new Database(path.join(dataDir, 'tasks.db'))
+    let question
+    try {
+      question = askQuestion(db, {
+        asker: resolveQuestionAsker(db, { agent: agentPath, session_id: c.session_id }),
+        title: 'Which day for the review?', answer_type: 'free_text',
+      })
+    } finally { db.close() }
+    await waitFor('needs you', async () => (await api(`/conversations/${c.id}`)).conversation.state === 'needs_you')
+    const { question: answered } = await api(`/questions/${question.id}/answer`, { method: 'POST', body: JSON.stringify({ text: 'Thursday' }) })
+    check(answered.delivered_at, 'delivered straight into the conversation')
+    await waitFor('answer turn', async () => {
+      const { chat } = await api(`/conversations/${c.id}/transcript`)
+      return chat.transcript.items.some(i => i.kind === 'assistant' && i.text.includes('Answer to your question “Which day for the review?”') && i.text.includes('Thursday'))
+    })
+
+    // A task the agent creates over MCP with this conversation's id is listed under it; an unknown
+    // id is ignored rather than failing the task.
+    process.env.TASKOS_DB_DIR = dataDir
+    const { handlers: taskTools } = await import('../mcp/tools/tasks.js')
+    taskTools.create_task({ title: 'Book the review', conversation_id: c.id })
+    taskTools.create_task({ title: 'Unlinked', conversation_id: 'not-a-conversation' })
+    const { tasks: convTasks } = await api(`/conversations/${c.id}/tasks`)
+    check(convTasks.length === 1 && convTasks[0].title === 'Book the review', `conversation tasks: ${JSON.stringify(convTasks)}`)
+    check((await api(`/conversations/${c.id}`)).conversation.open_task_count === 1, 'open task count on the conversation')
+    const turnArgs = fs.readFileSync(argsLog, 'utf8').trim().split('\n').map(l => JSON.parse(l)).find(a => a[0] !== 'tui')
+    check(turnArgs[turnArgs.indexOf('--append-system-prompt') + 1]?.includes(c.id), 'turns tell Claude which conversation it is in')
+
+    // Attach: the raw upload lands in the agent's folder on this server, out of git.
+    fs.mkdirSync(path.join(agentPath, '.git', 'info'), { recursive: true })
+    const up = await fetch(`${base}/api/v1/conversations/${c.id}/files?name=${encodeURIComponent('../notes v2.txt')}`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'text/plain' }, body: 'hello file',
+    })
+    const upBody = await up.json()
+    check(up.ok, `upload: ${up.status} ${JSON.stringify(upBody)}`)
+    check(upBody.file.path === path.join(agentPath, '.qalatra', 'attachments', c.id, 'notes v2.txt'), `saved inside the folder, name sanitised: ${upBody.file.path}`)
+    check(fs.readFileSync(upBody.file.path, 'utf8') === 'hello file', 'file content')
+    check(fs.readFileSync(path.join(agentPath, '.git', 'info', 'exclude'), 'utf8').includes('.qalatra/attachments/'), 'kept out of git')
+    const again = await (await fetch(`${base}/api/v1/conversations/${c.id}/files?name=notes%20v2.txt`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: 'second' })).json()
+    check(again.file.path !== upBody.file.path, 'same name does not overwrite')
+    const empty = await fetch(`${base}/api/v1/conversations/${c.id}/files?name=x`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: '' })
+    check(empty.status === 400, `empty upload refused: ${empty.status}`)
+
+    // Folder sessions: the session shows up as already attached.
+    const { sessions } = await api(`/conversations/sessions?agent_path=${encodeURIComponent(agentPath)}`)
+    check(sessions.length === 1 && sessions[0].conversation_id === c.id, `folder sessions: ${JSON.stringify(sessions)}`)
+
+    // ── Live mode: a Claude TUI in tmux ──
+    const hasTmux = (await import('child_process')).spawnSync('tmux', ['-V']).status === 0
+    if (!hasTmux) {
+      console.log('(tmux not installed: Live mode skipped)')
+    } else {
+      // Terminals only start inside allowed roots; ~/workspaces is one.
+      const livePath = path.join(home, 'workspaces', 'live-helper')
+      fs.mkdirSync(livePath, { recursive: true })
+      const tui = path.join(tmp, 'fake-tui.cjs')
+      fs.writeFileSync(tui, FAKE_TUI)
+      fs.writeFileSync(path.join(livePath, 'agent.config'), JSON.stringify({ name: 'Live', command: ['node', tui], runtime: 'claude' }))
+      const { conversation: live } = await api('/conversations', { method: 'POST', body: JSON.stringify({ agent_path: livePath, mode: 'live', message: 'hello live' }) })
+      liveId = live.id
+      check(live.live_running, 'a Live conversation starts its terminal with the first message')
+      await waitFor('live first prompt', async () => {
+        const { chat } = await api(`/conversations/${live.id}/transcript`)
+        return chat.transcript.items.some(i => i.kind === 'assistant' && i.text === 'echo: hello live')
+      })
+      check((await api(`/conversations/${live.id}`)).conversation.state === 'live', 'idle Live conversation shows as live')
+      await api(`/conversations/${live.id}/messages`, { method: 'POST', body: JSON.stringify({ text: 'second message' }) })
+      await waitFor('typed message', async () => {
+        const { chat } = await api(`/conversations/${live.id}/transcript`)
+        return chat.transcript.items.some(i => i.kind === 'assistant' && i.text === 'live: second message')
+      })
+      const paused = (await api(`/conversations/${live.id}/pause`, { method: 'POST', body: '{}' })).conversation
+      check(!paused.live_running && paused.state === 'paused', `pause stops the terminal: ${paused.state}`)
+      // The next message starts it again, resuming the session.
+      await api(`/conversations/${live.id}/messages`, { method: 'POST', body: JSON.stringify({ text: 'back again' }) })
+      await waitFor('restarted live', async () => {
+        const { chat } = await api(`/conversations/${live.id}/transcript`)
+        return chat.transcript.items.some(i => i.kind === 'assistant' && i.text === 'echo: back again')
+      })
+      const tuiCalls = fs.readFileSync(argsLog, 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(a => a[0] === 'tui')
+      check(tuiCalls[0].includes('--session-id') && tuiCalls[1].includes('--resume'), `live starts then resumes: ${JSON.stringify(tuiCalls)}`)
+      await api(`/conversations/${live.id}/pause`, { method: 'POST', body: '{}' })
+      liveId = null
+    }
+
+    console.log('test-conversation-e2e: ok')
+  } catch (err) {
+    console.error(output.split('\n').slice(-40).join('\n'))
+    throw err
+  } finally {
+    if (liveId) await api(`/conversations/${liveId}/pause`, { method: 'POST', body: '{}' }).catch(() => {})
+    child.kill('SIGTERM')
+    await new Promise(r => setTimeout(r, 300))
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
+main().catch(err => { console.error(err); process.exit(1) })

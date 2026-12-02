@@ -1,0 +1,394 @@
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import {
+  closeConversation, fetchConversationChat, fetchConversationQuestions, listTerminalSessions, openConversationTerminal,
+  pauseConversation, reopenConversation, sendConversationMessage, subscribeServerEvents, updateConversation,
+  type ChatItem, type ConversationChat, type DirectoryAgent, type Question, type TerminalSession, type ToolCall,
+} from '../../api'
+import AgentAvatar from './AgentAvatar'
+import ChatMarkdown from './ChatMarkdown'
+import { ConversationBadge } from './ConversationList'
+import QuestionCard from './QuestionCard'
+import ConversationTasks from './ConversationTasks'
+import ChatComposer from './ChatComposer'
+import LocationBadge from './LocationBadge'
+import { splitAttachments } from './chatAttachments'
+import { getNudgeHours } from './agentIdentity'
+import { relativeTime } from './useAgentWorkspace'
+
+const ServerTerminal = lazy(() => import('../ServerTerminal'))
+
+interface Props {
+  conversationId: string
+  agent: DirectoryAgent
+  onBack: () => void
+  onSelectTask?: (taskId: string) => void
+}
+
+const PAGE = 150
+
+/** One conversation: the chat (from Claude's transcript), its questions, a composer, and the raw terminal. */
+export default function ConversationView({ conversationId, agent, onBack, onSelectTask }: Props) {
+  const [chat, setChat] = useState<ConversationChat | null>(null)
+  const [items, setItems] = useState<ChatItem[]>([])
+  const [start, setStart] = useState(0)
+  const [questions, setQuestions] = useState<Question[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [view, setView] = useState<'chat' | 'terminal'>('chat')
+  const [terminal, setTerminal] = useState<TerminalSession | null>(null)
+  const [editingTitle, setEditingTitle] = useState(false)
+  const [closeMenu, setCloseMenu] = useState(false)
+  const [showTasks, setShowTasks] = useState(false)
+
+  const scroller = useRef<HTMLDivElement>(null)
+  const stickToBottom = useRef(true)
+  const itemsRef = useRef<ChatItem[]>([])
+  itemsRef.current = items
+  const [atBottom, setAtBottom] = useState(true)
+
+  const conv = chat?.conversation ?? null
+  const active = conv ? conv.state === 'working' || conv.state === 'live' || conv.closing : false
+
+  // First load: the newest page. Later: everything from the last item on (it may have grown).
+  const load = useCallback(async (mode: 'initial' | 'poll' = 'poll') => {
+    try {
+      const current = itemsRef.current
+      const fromIndex = mode === 'poll' && current.length ? current[current.length - 1].index : null
+      const next = await fetchConversationChat(conversationId, fromIndex != null ? { after: fromIndex } : { limit: PAGE })
+      setChat(next)
+      setError(null)
+      if (fromIndex == null) {
+        setItems(next.transcript.items)
+        setStart(next.transcript.start)
+      } else if (next.transcript.total < fromIndex) {
+        // The transcript was replaced (rare): start over.
+        const fresh = await fetchConversationChat(conversationId, { limit: PAGE })
+        setChat(fresh); setItems(fresh.transcript.items); setStart(fresh.transcript.start)
+      } else {
+        setItems(prev => [...prev.filter(i => i.index < fromIndex), ...next.transcript.items])
+      }
+      setQuestions(await fetchConversationQuestions(conversationId))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }, [conversationId])
+
+  useEffect(() => {
+    setItems([]); setChat(null); setStart(0); stickToBottom.current = true
+    void load('initial')
+  }, [load])
+
+  // Poll fast while something runs, slowly otherwise; the event stream nudges in between.
+  useEffect(() => {
+    const t = setInterval(() => void load('poll'), active ? 2000 : 12000)
+    return () => clearInterval(t)
+  }, [active, load])
+  useEffect(() => {
+    let unsub = () => {}
+    try {
+      unsub = subscribeServerEvents(e => {
+        if (e.type === 'question:changed' || (e.type === 'conversation:changed' && (!e.conversationId || e.conversationId === conversationId))) void load('poll')
+      })
+    } catch { /* polling covers it */ }
+    return () => unsub()
+  }, [conversationId, load])
+
+  // Keep the view pinned to the newest message unless Justin scrolled up to read.
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight
+  }, [items, questions, chat?.pending.length])
+
+  function onScroll() {
+    const el = scroller.current
+    if (!el) return
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    stickToBottom.current = near
+    setAtBottom(near)
+  }
+
+  function jumpToLatest() {
+    const el = scroller.current
+    if (!el) return
+    el.scrollTop = el.scrollHeight
+    stickToBottom.current = true
+    setAtBottom(true)
+  }
+
+  function jumpToQuestion() {
+    const el = scroller.current?.querySelector('.aw-chat-questions')
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  async function loadEarlier() {
+    const el = scroller.current
+    const before = el ? el.scrollHeight - el.scrollTop : 0
+    try {
+      const page = await fetchConversationChat(conversationId, { before: start, limit: PAGE })
+      setItems(prev => [...page.transcript.items, ...prev])
+      setStart(page.transcript.start)
+      // Keep the reader's place after prepending.
+      requestAnimationFrame(() => { if (el) el.scrollTop = el.scrollHeight - before })
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  async function act(name: string, fn: () => Promise<unknown>) {
+    setBusy(name); setActionError(null)
+    try { await fn(); await load('poll') } catch (e) { setActionError(e instanceof Error ? e.message : String(e)) } finally { setBusy(null) }
+  }
+
+  async function showTerminal() {
+    setView('terminal')
+    if (terminal && conv?.live_running && conv.live_terminal_id === terminal.id) return
+    await act('terminal', async () => {
+      const id = await openConversationTerminal(conversationId)
+      const status = await listTerminalSessions()
+      setTerminal(status.sessions.find(s => s.id === id) ?? null)
+    })
+  }
+
+  const openQuestions = questions.filter(q => q.status === 'open')
+  const answered = questions.filter(q => q.status === 'answered')
+
+  if (error && !chat) {
+    return <div className="aw-page"><button type="button" className="aw-back" onClick={onBack}>‹ {agent.name}</button><div className="aw-error" role="alert">Could not load this conversation: {error}</div></div>
+  }
+  if (!chat || !conv) return <div className="aw-page"><button type="button" className="aw-back" onClick={onBack}>‹ {agent.name}</button><div className="aw-empty">Loading…</div></div>
+
+  const closed = conv.state === 'closed'
+  return (
+    <div className="aw-conv-page" style={{ '--hue': agent.hue } as CSSProperties}>
+      <header className="aw-conv-head">
+        <button type="button" className="aw-back" onClick={onBack}>‹ {agent.name}</button>
+        <div className="aw-conv-head-row">
+          <AgentAvatar initials={agent.initials} hue={agent.hue} image={agent.avatar} size={44} />
+          <div className="aw-conv-head-main">
+            {editingTitle
+              ? <TitleEditor initial={conv.title ?? ''} onDone={async t => { setEditingTitle(false); if (t !== (conv.title ?? '')) await act('title', () => updateConversation(conv.id, { title: t || null })) }} />
+              : <button type="button" className="aw-conv-h1" title="Rename" onClick={() => setEditingTitle(true)}>{conv.title || 'New conversation'}</button>}
+            <div className="aw-conv-head-meta">
+              <ConversationBadge c={conv} />
+              <LocationBadge />
+              <div className="aw-segmented small" role="radiogroup" aria-label="Mode">
+                <button type="button" role="radio" aria-checked={conv.mode === 'turns'} className={conv.mode === 'turns' ? 'is-on' : ''}
+                  disabled={busy === 'mode'} onClick={() => conv.mode !== 'turns' && void act('mode', () => updateConversation(conv.id, { mode: 'turns' }))}>Turns</button>
+                <button type="button" role="radio" aria-checked={conv.mode === 'live'} className={conv.mode === 'live' ? 'is-on' : ''}
+                  disabled={busy === 'mode'} onClick={() => conv.mode !== 'live' && void act('mode', () => updateConversation(conv.id, { mode: 'live' }))}>Live</button>
+              </div>
+              <button type="button" className={`aw-chip aw-chip-btn${showTasks ? ' is-on' : ''}`} aria-expanded={showTasks}
+                title="Tasks the agent created in this conversation" onClick={() => setShowTasks(s => !s)}>
+                ☑ {conv.task_count ? `${conv.open_task_count} open · ${conv.task_count} tasks` : 'Tasks'}
+              </button>
+              {conv.linked_task_id && (
+                <button type="button" className="aw-chip aw-chip-btn" onClick={() => onSelectTask?.(conv.linked_task_id!)}>↳ {conv.linked_task_title ?? 'Linked task'}</button>
+              )}
+              <span className="aw-dim aw-small">{relativeTime(conv.last_activity_at)}</span>
+            </div>
+          </div>
+          <div className="aw-conv-actions">
+            <div className="aw-segmented" role="tablist" aria-label="View">
+              <button type="button" role="tab" aria-selected={view === 'chat'} className={view === 'chat' ? 'is-on' : ''} onClick={() => setView('chat')}>Chat</button>
+              <button type="button" role="tab" aria-selected={view === 'terminal'} className={view === 'terminal' ? 'is-on' : ''}
+                disabled={busy === 'terminal' || closed} onClick={() => void showTerminal()}
+                title="The raw Claude terminal on this same session">Terminal</button>
+            </div>
+            {(conv.state === 'working' || conv.state === 'live' || conv.closing) && (
+              <button type="button" className="aw-btn soft" disabled={busy === 'pause'} title="Stop what's running. Nothing restarts until you send a message."
+                onClick={() => void act('pause', () => pauseConversation(conv.id))}>❚❚ Pause</button>
+            )}
+            {closed
+              ? <button type="button" className="aw-btn soft" disabled={busy === 'reopen'} onClick={() => void act('reopen', () => reopenConversation(conv.id))}>Reopen</button>
+              : (
+                <div className="aw-menu-wrap">
+                  <button type="button" className="aw-btn soft" disabled={busy === 'close' || conv.closing}
+                    title="Runs the agent's wrap-up routine; closes when nothing is left open"
+                    onClick={() => void act('close', () => closeConversation(conv.id))}>{conv.closing ? 'Wrapping up…' : 'Close'}</button>
+                  <button type="button" className="aw-btn soft aw-menu-caret" aria-label="More close options" aria-expanded={closeMenu} onClick={() => setCloseMenu(m => !m)}>▾</button>
+                  {closeMenu && (
+                    <div className="aw-menu" role="menu">
+                      <button type="button" role="menuitem" onClick={() => { setCloseMenu(false); void act('close', () => closeConversation(conv.id, { force: true })) }}>
+                        Close now, without the wrap-up
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+          </div>
+        </div>
+        {actionError && <div className="aw-error" role="alert">{actionError}</div>}
+        {showTasks && <ConversationTasks conv={conv} onSelectTask={onSelectTask} onClose={() => setShowTasks(false)} />}
+      </header>
+
+      {view === 'terminal' ? (
+        <div className="aw-conv-terminal">
+          {terminal
+            ? (
+              <Suspense fallback={<div className="aw-empty">Loading terminal…</div>}>
+                <ServerTerminal session={terminal} className="ide-terminal-xterm" />
+              </Suspense>
+            )
+            : <div className="aw-empty">{busy === 'terminal' ? 'Starting Claude…' : 'No terminal.'}</div>}
+          <div className="aw-dim aw-small aw-conv-terminal-note">
+            Same session as the chat. While this terminal runs, messages from the chat are typed into it. Pause stops it.
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="aw-chat" ref={scroller} onScroll={onScroll}>
+            {start > 0 && (
+              <button type="button" className="aw-btn ghost aw-self-center" onClick={() => void loadEarlier()}>Load earlier ({start} more)</button>
+            )}
+            {items.length === 0 && chat.pending.length === 0 && (
+              <div className="aw-empty">
+                {conv.session_started ? 'This session has no messages yet.' : `Say something to start talking to ${agent.name}.`}
+              </div>
+            )}
+            {items.map(item => <ChatRow key={item.index} item={item} agentName={agent.name} />)}
+            {chat.pending.map(p => (
+              <div key={p.job_id} className="aw-bubble-row is-user">
+                <div className="aw-bubble user is-pending">
+                  {p.text ? <span className="aw-pre">{p.kind === 'wrap_up' ? 'Wrap-up routine' : p.text}</span> : null}
+                  <div className="aw-bubble-status">{p.status === 'queued' ? 'Queued' : 'Starting…'}</div>
+                </div>
+              </div>
+            ))}
+            {conv.state === 'working' && (
+              <div className="aw-typing"><span className="aw-spin" aria-hidden="true" /> {agent.name} is working…</div>
+            )}
+            {chat.last_problem && !active && (
+              <div className="aw-problem" role="alert">
+                <strong>The last turn {chat.last_problem.status === 'timed_out' ? 'timed out' : chat.last_problem.status === 'orphaned' ? 'was interrupted' : 'failed'}.</strong>
+                <pre>{chat.last_problem.message}</pre>
+                <span className="aw-dim aw-small">Send another message to continue; the session is kept.</span>
+              </div>
+            )}
+            {(openQuestions.length > 0 || answered.length > 0) && (
+              <div className="aw-chat-questions">
+                {[...answered.slice(-2), ...openQuestions].map(q => (
+                  <QuestionCard key={q.id} question={q} agentName={agent.name} initials={agent.initials} hue={agent.hue}
+                    nudgeHours={getNudgeHours()} compact onChanged={() => void load('poll')} />
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="aw-chat-jumps">
+            {!atBottom && <button type="button" className="aw-pill-btn" onClick={jumpToLatest}>↓ Latest</button>}
+            {openQuestions.length > 0 && <button type="button" className="aw-pill-btn attention" onClick={jumpToQuestion}>{openQuestions.length} unanswered</button>}
+          </div>
+          <ChatComposer
+            conversationId={conv.id}
+            agentName={agent.name}
+            hint={composerHint(conv.state, conv.mode, conv.live_running)}
+            onSend={text => act('send', () => sendConversationMessage(conv.id, text)).then(() => { stickToBottom.current = true })}
+            busy={busy === 'send'}
+          />
+        </>
+      )}
+    </div>
+  )
+}
+
+function composerHint(state: string, mode: string, live: boolean): string {
+  if (state === 'closed') return 'Sending reopens this conversation.'
+  if (live) return 'Goes straight into the running session, even mid-turn.'
+  if (state === 'working') return 'Waits until the current turn finishes, then runs.'
+  return mode === 'live' ? 'Starts Claude on this session with your message.' : 'Runs one turn with your message, then stops.'
+}
+
+function UserText({ text }: { text: string }) {
+  const { body, paths } = splitAttachments(text)
+  return (
+    <>
+      {body && <span className="aw-pre">{body}</span>}
+      {paths.length > 0 && (
+        <div className="aw-attach-row in-bubble">
+          {paths.map(p => <span key={p} className="aw-attach-chip" title={p}>📎 <span className="aw-attach-name">{p.split('/').pop()}</span></span>)}
+        </div>
+      )}
+    </>
+  )
+}
+
+const ANSWER_RE = /^Answer to your question “([^”]*)” \(question [^)]+\): ([\s\S]*)$/
+
+const ChatRow = ({ item, agentName }: { item: ChatItem; agentName: string }) => {
+  if (item.kind === 'user') {
+    // An answer Qalatra delivered for you (server/conversations.js answerDeliveryMessage).
+    const answer = ANSWER_RE.exec(item.text)
+    return (
+      <div className="aw-bubble-row is-user">
+        <div className="aw-bubble user">
+          {answer
+            ? <><div className="aw-bubble-status">Answered “{answer[1]}”</div><span className="aw-pre">{answer[2]}</span></>
+            : <UserText text={item.text} />}
+        </div>
+      </div>
+    )
+  }
+  if (item.kind === 'assistant') {
+    return (
+      <div className="aw-bubble-row">
+        <div className="aw-bubble agent" aria-label={`${agentName} said`}><ChatMarkdown text={item.text} /></div>
+      </div>
+    )
+  }
+  if (item.kind === 'compact') {
+    return <div className="aw-compact"><span>Claude compacted the conversation here; older context is summarised.</span></div>
+  }
+  if (item.kind === 'tools') return <ToolRun calls={item.calls} />
+  return null
+}
+
+function ToolRun({ calls }: { calls: ToolCall[] }) {
+  const [open, setOpen] = useState(false)
+  const failed = calls.filter(c => c.ok === false).length
+  const headline = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const c of calls) {
+      const verb = c.summary.split(' ')[0]
+      counts.set(verb, (counts.get(verb) ?? 0) + 1)
+    }
+    if (calls.length === 1) return calls[0].summary
+    const first = calls[calls.length - 1].summary
+    return `${calls.length} actions · ${first}${counts.size > 1 ? ' …' : ''}`
+  }, [calls])
+  return (
+    <div className={`aw-tools${open ? ' is-open' : ''}`}>
+      <button type="button" className="aw-tools-head" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <span className="aw-tools-caret">{open ? '▾' : '▸'}</span>
+        <span className="aw-tools-text">{headline}</span>
+        {failed > 0 && <span className="aw-tools-fail">{failed} failed</span>}
+      </button>
+      {open && (
+        <ul className="aw-tools-list">
+          {calls.map((c, i) => (
+            <li key={i} className={c.ok === false ? 'is-fail' : ''}>
+              <span aria-hidden="true">{c.ok === false ? '✗' : c.ok ? '✓' : '·'}</span> {c.summary}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function TitleEditor({ initial, onDone }: { initial: string; onDone: (title: string) => void }) {
+  const [value, setValue] = useState(initial)
+  return (
+    <input
+      className="aw-input aw-title-input"
+      autoFocus
+      value={value}
+      aria-label="Conversation title"
+      onChange={e => setValue(e.target.value)}
+      onBlur={() => onDone(value.trim())}
+      onKeyDown={e => {
+        if (e.key === 'Enter') onDone(value.trim())
+        if (e.key === 'Escape') onDone(initial)
+      }}
+    />
+  )
+}

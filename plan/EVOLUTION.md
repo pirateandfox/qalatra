@@ -1,5 +1,118 @@
 # Qalatra — Evolution Notes
 
+## Conversations with agents (2026-12-02)
+
+**Why:** the Agents screen launched tasks, but Justin's real use of an agent is a long, free-flowing
+terminal conversation that may touch hundreds of tasks. Conversations are that, inside Qalatra, and
+stay out of Tasks.
+
+**What shipped (uncommitted, for local testing):**
+- `conversations` table and logic (`server/conversations.js`), service (`server/conversation-service.js`),
+  transcript reader (`server/transcripts.js`), `/api/v1/conversations` routes, shared client calls and types.
+- Two modes on one Claude session. **Turns**: each message is one task-less agent job (resumed with
+  `--resume`; first turn `--session-id`). **Live**: Claude's TUI runs in tmux, messages are typed in
+  (bracketed paste), Pause stops it, the next message resumes it, and it pauses itself after
+  `conversationIdleMinutes` (Settings → General).
+- Agent screen: Conversations list (state badge, mode, pause, closed list with reopen/clear), New
+  conversation panel (first message, mode, continue a session started in a terminal), and the
+  conversation view (chat from the transcript with tool runs folded, compaction marker, Load earlier,
+  inline questions, Chat | Terminal tabs, rename, link to task, Close with the agent's close routine or
+  Close now). Agents summary gains an open-conversations count; tiles show 💬 N.
+- Close routine: per-agent `wrap_up_prompt` (Edit agent); the conversation closes itself when the
+  reply contains `[[ready-to-close]]`.
+- Questions asked from a conversation (job or Live session) link to it; answering types the answer
+  into it and marks it delivered. Questions screen has "Open conversation".
+- `stopAgentJob` (Pause on a running turn → `cancelled`, `terminated_by = 'user'`), and the job
+  scheduler no longer drops a wake that lands mid-pass; `wakeAgentJobs` starts conversation turns at once.
+- Tests: `scripts/test-conversations.mjs` (logic) and `scripts/test-conversation-e2e.mjs` (real server,
+  fake Claude: turns, resume, close marker, reopen, answer delivery, Live through real tmux).
+
+**Follow-ups the same day:**
+- Conversation turns no longer wait in the job queue: they have their own uncapped pass and start
+  within a second or two, even with three task jobs running. Task jobs keep `maxConcurrentJobs`
+  (FlightDesk now runs on cloud agents, so the cap rarely binds; it stays as a guard for builds and
+  for cloud customers' boxes, whose memory sizing assumes it).
+- Tasks created in a conversation are linked to it: Claude is told the conversation id via
+  `--append-system-prompt`, `create_task` takes `conversation_id`, and the conversation header has a
+  "☑ N open · M tasks" chip opening the list (rows show the count too). Tasks still live under Tasks.
+- A folder that no longer exists is refused when starting or messaging a conversation, and its
+  agent shows "Folder missing" (found when the dev agents root pointed at a deleted ~/qalatra-demo).
+
+- **Attachments:** the composer takes files (button, paste, drop). They upload to whichever server
+  runs the conversation — laptop or cloud box — into the agent's folder (`.qalatra/attachments/`,
+  git-excluded), and the message names their paths; sent messages show them as chips.
+- **💻/☁ badges:** `/api/instance` reports `location` (Settings → "This server runs on", default:
+  headless Linux = cloud). Shown on the Agents header, agent header, conversation rows and header,
+  and the Terminals session list. Everything on screen comes from the one connected server; a
+  merged view across boxes is not built.
+- **Agents list extras:** sort (waiting on me / last activity / name, favourites always first),
+  project filter, Grid | List layout, **Add agent** (browse or type a folder inside the agents root,
+  optionally create it; writes agent.config, never overwrites one, rescans), and an uploaded avatar
+  picture (Edit agent; downscaled to 128px, stored as a ≤60k data URL).
+- Project overview: three layout options designed (A agents-first, B cockpit, C activity stream) as
+  a private Design canvas for Justin to pick from; not built.
+
+**Not built yet:** tool-permission cards in chat (Live runs with the folder's command, so the
+default `--dangerously-skip-permissions` applies), file attachments in the composer, the
+laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-only).
+
+## Agents tab, Questions inbox UI, Tasks tabs (2026-12-02)
+
+- **Agents were hidden in Settings and nobody could tell which ones needed them.** The sidebar now
+  reads Tasks, Agents, Questions, Projects, then the rest, all equal weight. Design: the "colour
+  tiles" direction on the Claude Design canvas (`plan/AGENT_WORKSPACE_DESIGN_BRIEF.md`).
+- **Categories, because most agents are repo planners/builders nobody calls by hand.**
+  `server/agent-profiles.js` adds `agent_categories` (seeded Assistants ★ primary, Coding, Ops;
+  exactly one primary, the tab Agents opens on) and `agent_profiles` (per folder: display name,
+  one-line description, category, favourite, hidden, colour). Profiles are user metadata, kept apart
+  from the scanned `agents` table so a rescan never touches them. No chosen category means coding
+  agents → Coding, everything else → the primary, so a hundred repo agents stay out of the way.
+- **The directory joins live activity:** state (`needs_you` when it has open questions, else
+  `working`/`queued`/`idle`), running/queued counts, current task, last activity, colour (hash of the
+  path unless chosen) and initials. API: `GET /api/v1/agent-directory[?agent_path=]` (one agent also
+  returns its recent runs), `PATCH /agent-directory/profile`, `POST|PATCH|DELETE /agent-categories`;
+  changes emit `agent-directory:changed`. Paths travel in query/body, never the URL path.
+- **UI** (`ui/src/components/agents/`): Agents screen (summary tiles, category tabs, colour tiles
+  sorted needs-you → favourites → working; the Coding category renders one card per repo with a line
+  per agent and hides quiet repos; category manager; show hidden), One agent screen (hero tile,
+  favourite, edit name/description/category/colour, its questions answerable in place, recent runs
+  that open the task, hide), Questions screen (category tabs, oldest blocking first, single/multi/
+  free-text answers with the recommendation preselected, optional note, dismiss, a nudge window that
+  rings overdue questions amber, show answered). Sidebar badges: agents waiting on you, open
+  questions. Live via the event stream with a polling fallback.
+- **Tasks gets Priority | Background tabs.** Background is what the Code nav item showed (agent-run
+  coding tasks); Code is gone from the sidebar, and a remembered `code` tab lands on Background.
+  Number shortcuts follow the new order (1 Tasks, 2 Agents, 3 Questions, 4 Projects, …).
+- **Not yet:** conversations (chat per agent from the Claude transcript, Live/Turns, pause/resume,
+  Close routine), laptop/cloud placement, the per-agent wrap-up prompt, pushing answers into a live
+  session.
+- Tests: `test:agent-profiles` (in `ci:server`), agent-directory checks in `smoke:server`.
+
+## Questions inbox, backend (2026-12-02)
+
+- **Questions from long-running agents got lost** in long terminal streams. FlightDesk has one
+  Questions page, but only for FlightDesk tasks. Qalatra now has its own, for any agent: Qalatra
+  jobs and interactive Claude sessions started by hand (Warp, a Qalatra terminal) alike. First step
+  of the agent workspace plan (`plan/AGENT_WORKSPACE_DESIGN_BRIEF.md`).
+- **`server/questions.js`** holds the schema and logic, shared by `db-worker.js` and the MCP tools,
+  like threads. A question is self-contained: title, context, `answer_type` (`single_choice`,
+  `multi_choice`, `free_text`), options, recommendation, `default_if_unanswered`, `blocking`.
+  Answers are structured (`choices` as option ids plus labels, and `text`), so the agent reads
+  them back exactly.
+- **Identity:** `job_id` resolves the folder, task and session from `agent_jobs` (`verified`). An
+  interactive session has no job, so it passes its working directory (`verified = 0`). That is
+  acceptable because a question grants nothing; it only asks the human.
+- **Answers are delivered once and scoped:** `get_answers` returns only the asker's folder, and
+  narrows to its session (or, for a job, its task). A later job on the same task picks up answers
+  to an earlier job's questions. Text is passed through the threads sanitizer before storage.
+- **MCP tools:** `ask_question`, `get_answers`, `list_questions`, `withdraw_question`.
+  **API:** `GET /api/v1/questions` (open, blocking first, oldest first), `GET …/counts`,
+  `GET …/:id`, `POST …/:id/answer`, `POST …/:id/withdraw`; changes emit `question:changed`.
+- **Not yet:** the inbox UI (waiting on the Claude Design pass), pushing answers into a live
+  conversation (comes with conversations), cross-box aggregation (laptop agents already point their
+  MCP at the cloud box, so their questions land there).
+- Tests: `test:questions` (in `ci:server`), plus a routes check in `smoke:server`.
+
 ## A recurring task's next occurrence no longer starts in the Inbox (2026-11-18)
 
 - **Completing an Inbox task put next week's occurrence straight back in the Inbox.** All three

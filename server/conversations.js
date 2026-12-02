@@ -1,0 +1,314 @@
+// Conversations with agents (plan/AGENT_WORKSPACE_DESIGN_BRIEF.md §3–4). A conversation is one
+// long Claude Code session in an agent's folder — the thing Justin used to keep open in a terminal
+// for days — and is deliberately not a task: no due date, priority, notes or status, and nothing of
+// it appears under Tasks. The chat itself is read from Claude's transcript (server/transcripts.js);
+// this table only holds what Qalatra needs to drive the session.
+//
+// Two modes:
+// - turns: each message is one agent_jobs row with conversation_id set and task_id NULL. The job
+//   runner resumes the session for one turn and exits, so nothing is held open between messages.
+// - live: a Claude TUI runs in a tmux session (server/terminal-sessions.js); messages are typed into
+//   it. Auto-pauses (tmux killed) after a quiet spell; the next message starts it again on --resume.
+//
+// Every conversation owns its Claude session id from birth: a new one is pre-assigned and passed as
+// `--session-id` on the first turn, so the transcript can be found while that turn is still running.
+
+import crypto from 'crypto'
+
+export const CONVERSATION_MODES = ['turns', 'live']
+export const READY_TO_CLOSE = '[[ready-to-close]]'
+export const DEFAULT_WRAP_UP = 'Is anything left hanging we haven\'t discussed? If not, commit all your work and make sure everything is synced.'
+const TITLE_MAX = 120
+const MESSAGE_MAX = 100_000
+const SESSION_RE = /^[a-zA-Z0-9-]{8,80}$/
+
+function fail(status, message) {
+  const err = new Error(message)
+  err.status = status
+  return err
+}
+
+function nowIso() {
+  return new Date().toISOString()
+}
+
+function tryAlter(db, sql) {
+  try { db.exec(sql) } catch {}
+}
+
+export function ensureConversationSchema(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS conversations (
+      id               TEXT PRIMARY KEY,
+      agent_path       TEXT NOT NULL,
+      title            TEXT,
+      title_chosen     INTEGER NOT NULL DEFAULT 0,
+      session_id       TEXT NOT NULL,
+      session_started  INTEGER NOT NULL DEFAULT 0,
+      mode             TEXT NOT NULL DEFAULT 'turns',
+      status           TEXT NOT NULL DEFAULT 'open',
+      closing          INTEGER NOT NULL DEFAULT 0,
+      live_terminal_id TEXT,
+      linked_task_id   TEXT,
+      created_at       TEXT NOT NULL,
+      last_activity_at TEXT NOT NULL,
+      closed_at        TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_conversations_agent ON conversations(agent_path, status, last_activity_at);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_session ON conversations(session_id) WHERE status = 'open';
+  `)
+  tryAlter(db, 'ALTER TABLE agent_jobs ADD COLUMN conversation_id TEXT')
+  tryAlter(db, "ALTER TABLE agent_jobs ADD COLUMN conversation_kind TEXT")
+  // The conversation a task was created in (MCP create_task conversation_id). Not a foreign key:
+  // clearing closed conversations leaves the tasks, and their link just stops resolving.
+  tryAlter(db, 'ALTER TABLE tasks ADD COLUMN conversation_id TEXT')
+  db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_conversation ON tasks(conversation_id)')
+  db.exec('CREATE INDEX IF NOT EXISTS idx_agent_jobs_conversation ON agent_jobs(conversation_id, status)')
+}
+
+function cleanTitle(title) {
+  if (title === undefined || title === null) return null
+  const t = String(title).replace(/\s+/g, ' ').trim()
+  return t ? t.slice(0, TITLE_MAX) : null
+}
+
+/** Title from a first message: its first line, trimmed to something a list row can hold. */
+export function titleFromMessage(text) {
+  const line = String(text ?? '').split('\n').map(l => l.trim()).find(Boolean) ?? ''
+  if (!line) return null
+  return line.length > 70 ? `${line.slice(0, 69)}…` : line
+}
+
+const SELECT = `
+  SELECT c.*,
+    (SELECT COUNT(*) FROM agent_jobs j WHERE j.conversation_id = c.id AND j.status = 'running') AS running_turns,
+    (SELECT COUNT(*) FROM agent_jobs j WHERE j.conversation_id = c.id AND j.status = 'queued') AS queued_turns,
+    (SELECT COUNT(*) FROM questions q WHERE q.status = 'open' AND (q.conversation_id = c.id OR (q.session_id IS NOT NULL AND q.session_id = c.session_id))) AS open_questions,
+    (SELECT t.title FROM tasks t WHERE t.id = c.linked_task_id) AS linked_task_title,
+    (SELECT COUNT(*) FROM tasks t WHERE t.conversation_id = c.id AND t.status != 'deleted') AS task_count,
+    (SELECT COUNT(*) FROM tasks t WHERE t.conversation_id = c.id AND t.status = 'active') AS open_task_count
+  FROM conversations c`
+
+function shape(row) {
+  if (!row) return null
+  return {
+    ...row,
+    title_chosen: Boolean(row.title_chosen),
+    session_started: Boolean(row.session_started),
+    closing: Boolean(row.closing),
+    running_turns: row.running_turns ?? 0,
+    queued_turns: row.queued_turns ?? 0,
+    open_questions: row.open_questions ?? 0,
+    task_count: row.task_count ?? 0,
+    open_task_count: row.open_task_count ?? 0,
+  }
+}
+
+export function getConversation(db, id) {
+  const row = db.prepare(`${SELECT} WHERE c.id = ?`).get(String(id))
+  if (!row) throw fail(404, `Conversation ${id} not found`)
+  return shape(row)
+}
+
+export function listConversations(db, { agent_path = null, status = 'open', limit = 200 } = {}) {
+  const where = []
+  const args = []
+  if (agent_path) { where.push('c.agent_path = ?'); args.push(agent_path) }
+  if (status && status !== 'all') { where.push('c.status = ?'); args.push(status) }
+  const sql = `${SELECT}${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY c.last_activity_at DESC LIMIT ?`
+  return db.prepare(sql).all(...args, Math.max(1, Math.min(1000, Number(limit) || 200))).map(shape)
+}
+
+/**
+ * Start a conversation. `session_id` continues an existing Claude session (one started in a
+ * terminal); without it a fresh id is reserved for the first turn.
+ */
+export function createConversation(db, { agent_path, title = null, mode = 'turns', session_id = null, linked_task_id = null } = {}) {
+  const agentPath = typeof agent_path === 'string' ? agent_path.trim() : ''
+  if (!agentPath) throw fail(400, 'agent_path required')
+  if (!CONVERSATION_MODES.includes(mode)) throw fail(400, `mode must be one of ${CONVERSATION_MODES.join(', ')}`)
+  if (session_id != null && !SESSION_RE.test(String(session_id))) throw fail(400, 'session_id is not a Claude session id')
+  if (session_id) {
+    const taken = db.prepare(`SELECT id FROM conversations WHERE session_id = ? AND status = 'open'`).get(String(session_id))
+    if (taken) return getConversation(db, taken.id)
+  }
+  if (linked_task_id && !db.prepare('SELECT 1 FROM tasks WHERE id = ?').get(String(linked_task_id))) throw fail(400, 'linked task not found')
+  const id = crypto.randomUUID()
+  const at = nowIso()
+  const t = cleanTitle(title)
+  db.prepare(`INSERT INTO conversations (id, agent_path, title, title_chosen, session_id, session_started, mode, linked_task_id, created_at, last_activity_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, agentPath, t, t ? 1 : 0, session_id ? String(session_id) : crypto.randomUUID(), session_id ? 1 : 0, mode, linked_task_id ?? null, at, at)
+  return getConversation(db, id)
+}
+
+export function updateConversation(db, id, patch = {}) {
+  const current = getConversation(db, id)
+  const sets = []
+  const args = []
+  if (patch.title !== undefined) {
+    const t = cleanTitle(patch.title)
+    sets.push('title = ?', 'title_chosen = ?'); args.push(t, t ? 1 : 0)
+  }
+  if (patch.mode !== undefined) {
+    if (!CONVERSATION_MODES.includes(patch.mode)) throw fail(400, `mode must be one of ${CONVERSATION_MODES.join(', ')}`)
+    sets.push('mode = ?'); args.push(patch.mode)
+  }
+  if (patch.linked_task_id !== undefined) {
+    const tid = patch.linked_task_id || null
+    if (tid && !db.prepare('SELECT 1 FROM tasks WHERE id = ?').get(String(tid))) throw fail(400, 'linked task not found')
+    sets.push('linked_task_id = ?'); args.push(tid)
+  }
+  if (patch.live_terminal_id !== undefined) { sets.push('live_terminal_id = ?'); args.push(patch.live_terminal_id || null) }
+  if (patch.session_started !== undefined) { sets.push('session_started = ?'); args.push(patch.session_started ? 1 : 0) }
+  if (patch.auto_title !== undefined && !current.title_chosen) {
+    const t = cleanTitle(patch.auto_title)
+    if (t && t !== current.title) { sets.push('title = ?'); args.push(t) }
+  }
+  if (patch.touch) { sets.push('last_activity_at = ?'); args.push(nowIso()) }
+  if (!sets.length) return current
+  db.prepare(`UPDATE conversations SET ${sets.join(', ')} WHERE id = ?`).run(...args, current.id)
+  return getConversation(db, current.id)
+}
+
+/**
+ * A message for a Turns conversation: one queued job, no task. Sending to a closed conversation
+ * reopens it. `kind` is 'message' or 'wrap_up' (the Close routine's turn).
+ */
+export function queueConversationTurn(db, id, { text, kind = 'message' } = {}) {
+  const conv = getConversation(db, id)
+  const body = typeof text === 'string' ? text.trim() : ''
+  if (!body) throw fail(400, 'message text required')
+  if (body.length > MESSAGE_MAX) throw fail(400, `message is ${body.length} characters; the limit is ${MESSAGE_MAX}`)
+  const jobId = crypto.randomUUID()
+  const at = nowIso()
+  db.transaction(() => {
+    db.prepare(`INSERT INTO agent_jobs (id, task_id, agent_path, prompt, user_message, conversation_id, conversation_kind) VALUES (?, NULL, ?, ?, ?, ?, ?)`)
+      .run(jobId, conv.agent_path, body, body, conv.id, kind)
+    db.prepare(`UPDATE conversations SET status = 'open', closed_at = NULL, closing = ?, last_activity_at = ?,
+                  title = CASE WHEN title_chosen = 0 AND title IS NULL THEN ? ELSE title END WHERE id = ?`)
+      .run(kind === 'wrap_up' ? 1 : 0, at, titleFromMessage(body), conv.id)
+  })()
+  return { job_id: jobId, conversation: getConversation(db, conv.id) }
+}
+
+/** For Live mode: record activity and the first-message title without queueing a job. */
+export function noteLiveMessage(db, id, { text, kind = 'message' } = {}) {
+  const conv = getConversation(db, id)
+  db.prepare(`UPDATE conversations SET status = 'open', closed_at = NULL, closing = ?, last_activity_at = ?, session_started = 1,
+                title = CASE WHEN title_chosen = 0 AND title IS NULL THEN ? ELSE title END WHERE id = ?`)
+    .run(kind === 'wrap_up' ? 1 : 0, nowIso(), titleFromMessage(text), conv.id)
+  return getConversation(db, conv.id)
+}
+
+/** Queued (not yet started) turns are dropped; the running one is stopped by the server layer. */
+export function cancelQueuedTurns(db, id) {
+  const conv = getConversation(db, id)
+  const info = db.prepare(`UPDATE agent_jobs SET status = 'cancelled', result = 'Cancelled before it started.', terminated_by = 'user', completed_at = datetime('now')
+                           WHERE conversation_id = ? AND status = 'queued'`).run(conv.id)
+  return { cancelled: info.changes }
+}
+
+export function runningTurnIds(db, id) {
+  return db.prepare(`SELECT id FROM agent_jobs WHERE conversation_id = ? AND status = 'running'`).all(String(id)).map(r => r.id)
+}
+
+export function closeConversation(db, id) {
+  const conv = getConversation(db, id)
+  db.prepare(`UPDATE conversations SET status = 'closed', closing = 0, closed_at = ?, live_terminal_id = NULL WHERE id = ?`).run(nowIso(), conv.id)
+  return getConversation(db, conv.id)
+}
+
+export function reopenConversation(db, id) {
+  const conv = getConversation(db, id)
+  const clash = db.prepare(`SELECT id FROM conversations WHERE session_id = ? AND status = 'open' AND id != ?`).get(conv.session_id, conv.id)
+  if (clash) throw fail(409, 'Another open conversation already continues this session')
+  db.prepare(`UPDATE conversations SET status = 'open', closed_at = NULL, closing = 0, last_activity_at = ? WHERE id = ?`).run(nowIso(), conv.id)
+  return getConversation(db, conv.id)
+}
+
+/** "Clear" under Closed: forget closed conversations. Claude's transcripts on disk are untouched. */
+export function clearClosedConversations(db, { agent_path }) {
+  if (!agent_path) throw fail(400, 'agent_path required')
+  const info = db.prepare(`DELETE FROM conversations WHERE agent_path = ? AND status = 'closed'`).run(agent_path)
+  return { cleared: info.changes }
+}
+
+/**
+ * How a queued conversation turn runs: resume the conversation's session once it exists, otherwise
+ * create it under the reserved id. `transcriptExists` lets the caller treat a session Claude already
+ * wrote (a first turn that died after starting) as started.
+ */
+export function conversationTurnSession(db, job, { transcriptExists = () => false } = {}) {
+  if (!job?.conversation_id) return null
+  const conv = db.prepare('SELECT session_id, session_started, agent_path FROM conversations WHERE id = ?').get(job.conversation_id)
+  if (!conv) return { prevSessionId: null, newSessionId: null }
+  const prior = db.prepare(`SELECT 1 FROM agent_jobs WHERE conversation_id = ? AND id != ? AND session_id IS NOT NULL LIMIT 1`).get(job.conversation_id, job.id)
+  const started = conv.session_started || prior || transcriptExists(conv.session_id, conv.agent_path)
+  return started ? { prevSessionId: conv.session_id, newSessionId: null } : { prevSessionId: null, newSessionId: conv.session_id }
+}
+
+/**
+ * A conversation turn finished. Marks the session started, keeps the id the runtime reported (codex
+ * picks its own), and closes the conversation when a wrap-up reply says nothing is left open.
+ */
+export function noteConversationTurnFinished(db, jobId, { status, result, sessionId }) {
+  const job = db.prepare('SELECT conversation_id, conversation_kind FROM agent_jobs WHERE id = ?').get(jobId)
+  if (!job?.conversation_id) return null
+  const conv = db.prepare('SELECT * FROM conversations WHERE id = ?').get(job.conversation_id)
+  if (!conv) return null
+  const at = nowIso()
+  const sets = ['last_activity_at = ?']
+  const args = [at]
+  if (sessionId) {
+    sets.push('session_started = 1')
+    if (sessionId !== conv.session_id && SESSION_RE.test(sessionId)) { sets.push('session_id = ?'); args.push(sessionId) }
+  }
+  let closed = false
+  if (job.conversation_kind === 'wrap_up') {
+    sets.push('closing = 0')
+    if (status === 'done' && typeof result === 'string' && result.includes(READY_TO_CLOSE)) {
+      sets.push("status = 'closed'", 'closed_at = ?'); args.push(at)
+      closed = true
+    }
+  }
+  db.prepare(`UPDATE conversations SET ${sets.join(', ')} WHERE id = ?`).run(...args, conv.id)
+  return { conversation_id: conv.id, closed }
+}
+
+/** The Close routine's message: the agent's own wrap-up prompt plus how to say "done". */
+/**
+ * Appended to Claude's system prompt on every conversation turn (Turns and Live), so tasks it
+ * creates through Qalatra are tied to this conversation and show up under it.
+ */
+export function conversationSystemNote(conversationId) {
+  return `You are in a Qalatra conversation (id ${conversationId}) with the person you are talking to. ` +
+    `When you create a task with the Qalatra create_task tool, pass conversation_id: "${conversationId}" ` +
+    `so it is listed under this conversation. If you ask the person something with ask_question, pass the same conversation_id.`
+}
+
+/** Tasks created in a conversation, newest first. */
+export function listConversationTasks(db, conversationId, { limit = 200 } = {}) {
+  return db.prepare(`
+    SELECT id, title, status, due_date, context, project, created_at, updated_at
+      FROM tasks WHERE conversation_id = ? AND status != 'deleted'
+     ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'snoozed' THEN 1 ELSE 2 END, created_at DESC
+     LIMIT ?`).all(conversationId, limit)
+}
+
+export function wrapUpMessage(prompt) {
+  const base = String(prompt || '').trim() || DEFAULT_WRAP_UP
+  return `${base}\n\nIf nothing is left open, end your reply with the exact line ${READY_TO_CLOSE} so this conversation can be closed. If something is still open, say what it is and leave that line out.`
+}
+
+/**
+ * Prefix for an answered question delivered straight into its conversation (the agent asked it
+ * with ask_question; this saves it a get_answers round trip).
+ */
+export function answerDeliveryMessage(question) {
+  const a = question.answer ?? {}
+  const parts = []
+  if (a.labels?.length) parts.push(a.labels.join(', '))
+  if (a.text) parts.push(a.text)
+  return `Answer to your question “${question.title}” (question ${question.id}): ${parts.join(' — ') || '(no text)'}`
+}

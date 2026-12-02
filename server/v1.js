@@ -8,6 +8,9 @@ import { serverTimeZone } from './cron.js'
 import { heartbeatUpcomingRuns, resolveHeartbeatSchedule } from './task-logic.js'
 import { threadSettings, validatePeerName } from './threads.js'
 import { testThreadPeer } from './thread-peers.js'
+import { assertFolder, saveConversationFile, MAX_CONVERSATION_FILE_BYTES } from './conversation-service.js'
+import { parseRawBody } from './http.js'
+import { addAgentFolder } from './add-agent.js'
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -473,6 +476,143 @@ export async function handleV1(req, url, ctx, { parseBody }) {
         return data('thread', frozen)
       }
     }
+  }
+
+  // Questions inbox (server/questions.js). Owner-facing: list, answer, withdraw. Agents ask and
+  // collect answers through the MCP tools in mcp/tools/questions.js.
+  if (resource === 'questions') {
+    const sp = url.searchParams
+    if (!id && method === 'GET') {
+      return data('questions', await ctx.dbCall('listQuestionsDb', {
+        status: sp.get('status') || 'open',
+        agent_path: sp.get('agent_path') || null,
+        task_id: sp.get('task_id') || null,
+        session_id: sp.get('session_id') || null,
+        limit: sp.get('limit') ?? undefined,
+      }))
+    }
+    if (id === 'counts' && !action && method === 'GET') return data('counts', await ctx.dbCall('countOpenQuestionsDb'))
+    if (!id) return null
+    if (!action && method === 'GET') return data('question', await ctx.dbCall('getQuestionDb', id))
+    if (action === 'answer' && method === 'POST') {
+      const body = await parseBody(req)
+      let answered = await ctx.dbCall('answerQuestionDb', id, { choices: body.choices ?? [], text: body.text ?? null })
+      // Asked from a conversation that's still open: the answer goes straight into it.
+      try {
+        if (await ctx.conversations?.deliverAnswer(answered)) answered = await ctx.dbCall('getQuestionDb', id)
+      } catch (err) {
+        console.error(`[questions] could not deliver answer ${id} into its conversation: ${err.message}`)
+      }
+      ctx.notify?.({ type: 'question:changed', questionId: id })
+      return data('question', answered)
+    }
+    if (action === 'withdraw' && method === 'POST') {
+      const body = await parseBody(req)
+      const withdrawn = await ctx.dbCall('withdrawQuestionDb', id, body.reason ?? null)
+      ctx.notify?.({ type: 'question:changed', questionId: id })
+      return data('question', withdrawn)
+    }
+  }
+
+  // Agent directory (server/agent-profiles.js): the Agents tab's tiles, categories and per-agent
+  // profile. The path travels in the query/body, never the URL path, since it contains slashes.
+  if (resource === 'agent-directory') {
+    if (!id && method === 'GET') return data('directory', await ctx.dbCall('getAgentDirectoryDb', url.searchParams.get('agent_path') || null))
+    // Add agent: give a folder under the agents root an agent.config, rescan, return it as listed.
+    if (id === 'agents' && !action && method === 'POST') {
+      const added = addAgentFolder(await parseBody(req), ctx.loadSettings())
+      await runAgentScan(ctx)
+      ctx.notify?.({ type: 'agent-directory:changed' })
+      const directory = await ctx.dbCall('getAgentDirectoryDb', added.path)
+      return data('added', { ...added, agent: directory.agents?.[0] ?? null })
+    }
+    if (id === 'profile' && !action && method === 'PATCH') {
+      const profile = await ctx.dbCall('updateAgentProfileDb', await parseBody(req))
+      ctx.notify?.({ type: 'agent-directory:changed' })
+      return data('agent', profile)
+    }
+  }
+  if (resource === 'agent-categories') {
+    if (!id && method === 'POST') {
+      const created = await ctx.dbCall('createAgentCategoryDb', await parseBody(req))
+      ctx.notify?.({ type: 'agent-directory:changed' })
+      return data('category', created)
+    }
+    if (id && !action && method === 'PATCH') {
+      const updated = await ctx.dbCall('updateAgentCategoryDb', id, await parseBody(req))
+      ctx.notify?.({ type: 'agent-directory:changed' })
+      return data('category', updated)
+    }
+    if (id && !action && method === 'DELETE') {
+      const deleted = await ctx.dbCall('deleteAgentCategoryDb', id)
+      ctx.notify?.({ type: 'agent-directory:changed' })
+      return data('deleted', deleted)
+    }
+  }
+
+  // Conversations (server/conversations.js + server/conversation-service.js): long free-form chats
+  // with an agent, kept apart from tasks. Agent paths travel in query/body, never the URL path.
+  if (resource === 'conversations' && ctx.conversations) {
+    const svc = ctx.conversations
+    if (!id && method === 'GET') {
+      return data('conversations', await svc.list({ agent_path: url.searchParams.get('agent_path') || null, status: url.searchParams.get('status') || 'open' }))
+    }
+    if (!id && method === 'POST') {
+      const body = await parseBody(req)
+      assertFolder(body.agent_path)
+      const created = await ctx.dbCall('createConversationDb', body)
+      ctx.notify?.({ type: 'conversation:changed', conversationId: created.id })
+      const conv = typeof body.message === 'string' && body.message.trim()
+        ? await svc.send(created.id, body.message)
+        : await svc.get(created.id)
+      return data('conversation', conv)
+    }
+    if (id === 'clear-closed' && !action && method === 'POST') {
+      const cleared = await ctx.dbCall('clearClosedConversationsDb', await parseBody(req))
+      ctx.notify?.({ type: 'conversation:changed' })
+      return data('cleared', cleared)
+    }
+    if (id === 'sessions' && !action && method === 'GET') {
+      return data('sessions', await svc.sessionsForFolder(url.searchParams.get('agent_path')))
+    }
+    if (id && !action && method === 'GET') return data('conversation', await svc.get(id, { withTranscript: true }))
+    if (id && !action && method === 'PATCH') return data('conversation', await svc.update(id, await parseBody(req)))
+    if (id && action === 'transcript' && method === 'GET') {
+      const p = url.searchParams
+      return data('chat', await svc.transcript(id, {
+        limit: p.get('limit') ? Number(p.get('limit')) : 150,
+        before: p.get('before') != null ? Number(p.get('before')) : null,
+        after: p.get('after') != null ? Number(p.get('after')) : null,
+      }))
+    }
+    if (id && action === 'questions' && method === 'GET') return data('questions', await ctx.dbCall('listConversationQuestionsDb', id))
+    if (id && action === 'tasks' && method === 'GET') return data('tasks', await ctx.dbCall('listConversationTasksDb', id))
+    // Raw file body (the composer's attach). Stored in the agent's folder on this server; the
+    // composer then names the saved path in the message so the agent can open it.
+    if (id && action === 'files' && method === 'POST') {
+      const declared = Number(req.headers['content-length'] || 0)
+      if (declared > MAX_CONVERSATION_FILE_BYTES) {
+        const err = new Error(`Files are limited to ${MAX_CONVERSATION_FILE_BYTES / 1024 / 1024} MB`); err.status = 413; throw err
+      }
+      const conv = await ctx.dbCall('getConversationDb', id)
+      const buffer = await parseRawBody(req)
+      return data('file', saveConversationFile(conv, url.searchParams.get('name'), buffer))
+    }
+    if (id && action === 'messages' && method === 'POST') {
+      const body = await parseBody(req)
+      return data('conversation', await svc.send(id, body.text))
+    }
+    if (id && action === 'pause' && method === 'POST') return data('conversation', await svc.pause(id))
+    if (id && action === 'close' && method === 'POST') {
+      const body = await parseBody(req)
+      return data('conversation', await svc.close(id, { force: body.force === true }))
+    }
+    if (id && action === 'reopen' && method === 'POST') {
+      const conv = await ctx.dbCall('reopenConversationDb', id)
+      ctx.notify?.({ type: 'conversation:changed', conversationId: id })
+      return data('conversation', svc.enrich(conv))
+    }
+    if (id && action === 'terminal' && method === 'POST') return data('terminal', await svc.openTerminal(id))
   }
 
   if (resource === 'settings') {

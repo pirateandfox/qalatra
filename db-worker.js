@@ -15,6 +15,10 @@ import {
 } from './server/capability-registry.js'
 import { ensureDailyNoteSearchSchema, searchDailyNotes } from './server/daily-note-search.js'
 import * as threads from './server/threads.js'
+import * as questions from './server/questions.js'
+import * as agentProfiles from './server/agent-profiles.js'
+import * as conversations from './server/conversations.js'
+import { transcriptExists } from './server/transcripts.js'
 import { autoAttachMentionedFiles } from './server/mentioned-files.js'
 import { composeAgentPrompt } from './server/agent-prompt.js'
 // Pure business logic (date math, ai_context ordering, heartbeat/habit scheduling) is single-sourced
@@ -208,6 +212,11 @@ function migrate() {
   ensureDailyNoteSearchSchema(db)
   // Agent-to-agent threads (docs/agent-to-agent-threads.md); shared with mcp/db.js.
   threads.ensureThreadSchema(db)
+  // Questions inbox (plan/AGENT_WORKSPACE_DESIGN_BRIEF.md §6); shared with mcp/db.js.
+  questions.ensureQuestionSchema(db)
+  // Agent directory: categories + per-agent profile (Agents tab). Owner-only, so not in mcp/db.js.
+  agentProfiles.ensureAgentProfileSchema(db)
+  conversations.ensureConversationSchema(db)
   // sync_log is otherwise created only by mcp/db.js, so with MCP disabled (QALATRA_START_MCP=0)
   // db-worker's deleteTask threw 'no such table: sync_log' (bug C19). Create it here too, matching
   // mcp/db.js's schema, so deletion works regardless of whether the MCP process ran.
@@ -1245,7 +1254,9 @@ function createAgentJob(taskId, userMessage) {
 // task that already has a session from a run in the folder itself. Claude keys sessions by cwd, so
 // that task could not resume from a worktree; it finishes where it started.
 const JOB_TASK_REF_SQL = `CASE WHEN json_valid(j.external_meta) THEN json_extract(j.external_meta, '$.task_ref') END`
-const JOB_BASE_KEY_SQL = `COALESCE(a.concurrency_key, j.agent_path)`
+// A conversation turn is keyed on its conversation: like a terminal left open in the folder, it
+// runs beside the folder's task jobs, and only its own turns wait for each other.
+const JOB_BASE_KEY_SQL = `CASE WHEN j.conversation_id IS NOT NULL THEN 'conversation:' || j.conversation_id ELSE COALESCE(a.concurrency_key, j.agent_path) END`
 const JOB_USES_WORKTREE_SQL = `(
   COALESCE(a.worktrees, 0) = 1 AND j.task_id IS NOT NULL AND ${JOB_TASK_REF_SQL} IS NOT NULL AND ${JOB_TASK_REF_SQL} != ''
   AND NOT EXISTS (
@@ -1264,7 +1275,11 @@ function threadReplySession(job) {
                      AND (status IN ('done', 'timed_out', 'orphaned') OR (status = 'failed' AND terminated_by IN ('oom', 'exited_with_children')))
                      ORDER BY completed_at DESC, rowid DESC LIMIT 1`).get(job.id, job.agent_path, `${prefix}%`) ?? null
 }
-function getQueuedJobs(limit) {
+// `which`: 'tasks' (the default; everything capped by maxConcurrentJobs) or 'conversations'
+// (conversation turns, which start at once and never count against the cap). Per-key serialization
+// applies to both: a conversation still runs one turn at a time.
+function getQueuedJobs(limit, { which = 'tasks' } = {}) {
+  const kindFilter = which === 'conversations' ? 'AND q.conversation_id IS NOT NULL' : 'AND q.conversation_id IS NULL'
   const jobs = db.prepare(`
     WITH base AS (
       SELECT j.rowid AS rid, j.*, ${JOB_BASE_KEY_SQL} AS base_ckey,
@@ -1276,7 +1291,7 @@ function getQueuedJobs(limit) {
       SELECT *, base_ckey || CASE WHEN use_worktree THEN '#' || worktree_task_ref ELSE '' END AS ckey FROM base
     )
     SELECT * FROM keyed q
-    WHERE q.status = 'queued'
+    WHERE q.status = 'queued' ${kindFilter}
       AND NOT EXISTS (SELECT 1 FROM keyed r WHERE r.status = 'running' AND r.ckey = q.ckey)
       AND q.rid = (SELECT rid FROM keyed f WHERE f.status = 'queued' AND f.ckey = q.ckey ORDER BY f.created_at ASC, f.rid ASC LIMIT 1)
     ORDER BY q.created_at ASC, q.rid ASC LIMIT ?
@@ -1285,6 +1300,10 @@ function getQueuedJobs(limit) {
     worktreeTaskRef: use_worktree ? worktree_task_ref : null,
   }))
   return jobs.map(job => {
+    if (job.conversation_id) {
+      const turn = conversations.conversationTurnSession(db, job, { transcriptExists: (sid, cwd) => transcriptExists(sid, { cwd }) })
+      return { ...job, prevSessionId: turn?.prevSessionId ?? null, newSessionId: turn?.newSessionId ?? null }
+    }
     const task = job.task_id ? db.prepare('SELECT agent_resume FROM tasks WHERE id = ?').get(job.task_id) : null
     const canResume = task?.agent_resume !== 0 && job.resume_session !== 0
     const prev = canResume && job.task_id
@@ -1476,7 +1495,8 @@ function finishAgentJob(id, status, result, sessionId, terminatedBy = null, usag
       .run(status, result, sessionId, terminatedBy, usage ? JSON.stringify(usage) : null, mcpToolCalls, id)
     oweExternalReport(id)
   })()
-  return { ok: true }
+  const conversation = conversations.noteConversationTurnFinished(db, id, { status, result, sessionId })
+  return { ok: true, conversation }
 }
 // An orchestrated job just reached a terminal status: record that its orchestrator is owed a
 // report. The integration fills in what to send; this row only guarantees somebody will. It is
@@ -1717,6 +1737,69 @@ function listHeartbeatJobs(heartbeatId, limit = 10) {
 }
 
 // ── Threads ───────────────────────────────────────────────────────────────────
+// Questions inbox — thin wrappers over server/questions.js (shared with the MCP process). The owner
+// API acts as the human: it lists, answers and withdraws; agents ask through the MCP tools.
+function listQuestionsDb(filters) { return questions.listQuestions(db, filters ?? {}) }
+function getQuestionDb(id) { return questions.getQuestion(db, id) }
+function countOpenQuestionsDb() { return questions.countOpenQuestions(db) }
+function answerQuestionDb(id, args) { return questions.answerQuestion(db, id, { ...(args ?? {}), answered_by: 'human' }) }
+function withdrawQuestionDb(id, reason) { return questions.withdrawQuestion(db, id, { reason: reason ?? null }) }
+
+// Agent directory — thin wrappers over server/agent-profiles.js.
+function getAgentDirectoryDb(agentPath) { return agentProfiles.getAgentDirectory(db, { agentPath: agentPath ?? null }) }
+function updateAgentProfileDb(body) { return agentProfiles.updateProfile(db, body?.agent_path, body ?? {}) }
+function createAgentCategoryDb(body) { return agentProfiles.createCategory(db, body ?? {}) }
+function updateAgentCategoryDb(id, body) { return agentProfiles.updateCategory(db, id, body ?? {}) }
+function deleteAgentCategoryDb(id) { return agentProfiles.deleteCategory(db, id) }
+
+// Conversations — thin wrappers over server/conversations.js.
+function listConversationsDb(opts) { return conversations.listConversations(db, opts ?? {}) }
+function getConversationDb(id) { return conversations.getConversation(db, id) }
+function createConversationDb(body) { return conversations.createConversation(db, body ?? {}) }
+function updateConversationDb(id, body) { return conversations.updateConversation(db, id, body ?? {}) }
+function queueConversationTurnDb(id, body) { return conversations.queueConversationTurn(db, id, body ?? {}) }
+function noteLiveMessageDb(id, body) { return conversations.noteLiveMessage(db, id, body ?? {}) }
+function pauseConversationDb(id) {
+  const { cancelled } = conversations.cancelQueuedTurns(db, id)
+  return { cancelled, running: conversations.runningTurnIds(db, id) }
+}
+function closeConversationDb(id) { return conversations.closeConversation(db, id) }
+function reopenConversationDb(id) { return conversations.reopenConversation(db, id) }
+function clearClosedConversationsDb(body) { return conversations.clearClosedConversations(db, body ?? {}) }
+function conversationWrapUpPromptDb(agentPath) {
+  const row = db.prepare('SELECT wrap_up_prompt FROM agent_profiles WHERE agent_path = ?').get(agentPath)
+  return conversations.wrapUpMessage(row?.wrap_up_prompt)
+}
+// The open conversation an answered question came from, if any: matched by conversation id, else
+// by the Claude session it was asked from.
+function conversationForQuestionDb(questionId) {
+  const q = db.prepare('SELECT conversation_id, session_id FROM questions WHERE id = ?').get(questionId)
+  if (!q) return null
+  const row = (q.conversation_id && db.prepare(`SELECT id FROM conversations WHERE id = ? AND status = 'open'`).get(q.conversation_id))
+    || (q.session_id && db.prepare(`SELECT id FROM conversations WHERE session_id = ? AND status = 'open'`).get(q.session_id))
+  return row ? conversations.getConversation(db, row.id) : null
+}
+function listAgentJobsForConversationDb(id) {
+  return db.prepare(`SELECT id, status, user_message, conversation_kind, result, created_at, started_at, completed_at
+                       FROM agent_jobs WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 20`).all(String(id))
+}
+function markQuestionDeliveredDb(questionId) {
+  db.prepare(`UPDATE questions SET delivered_at = COALESCE(delivered_at, ?), updated_at = ? WHERE id = ?`)
+    .run(new Date().toISOString(), new Date().toISOString(), questionId)
+  return { ok: true }
+}
+function listConversationTasksDb(id) {
+  conversations.getConversation(db, id)
+  return conversations.listConversationTasks(db, id)
+}
+
+function listConversationQuestionsDb(id) {
+  const c = conversations.getConversation(db, id)
+  return db.prepare(`SELECT id FROM questions WHERE status IN ('open', 'answered')
+                       AND (conversation_id = ? OR (session_id IS NOT NULL AND session_id = ?))
+                     ORDER BY created_at ASC LIMIT 200`).all(c.id, c.session_id).map(r => questions.getQuestion(db, r.id))
+}
+
 // Thin wrappers over server/threads.js (shared with the MCP process). Calls arriving through the
 // HTTP API act as the human owner: the API's full_access token is the owner's own client.
 
@@ -1793,6 +1876,12 @@ const METHODS = {
   setAgentJobRunCwd, listActiveTaskRefs, lastJobActivityUnder, listWorktreeAgents,
   listHeartbeats, createHeartbeat, updateHeartbeat, deleteHeartbeat, toggleHeartbeat,
   getDueHeartbeats, fireHeartbeat, listHeartbeatJobs,
+  listQuestionsDb, getQuestionDb, countOpenQuestionsDb, answerQuestionDb, withdrawQuestionDb,
+  getAgentDirectoryDb, updateAgentProfileDb, createAgentCategoryDb, updateAgentCategoryDb, deleteAgentCategoryDb,
+  listConversationsDb, getConversationDb, createConversationDb, updateConversationDb, queueConversationTurnDb,
+  noteLiveMessageDb, pauseConversationDb, closeConversationDb, reopenConversationDb, clearClosedConversationsDb,
+  conversationWrapUpPromptDb, conversationForQuestionDb, markQuestionDeliveredDb, listConversationQuestionsDb, listConversationTasksDb,
+  listAgentJobsForConversationDb,
   listThreadsDb, getThreadDb, readThreadMessagesDb, openThreadDb, postThreadMessageDb,
   closeThreadDb, freezeThreadDb, markThreadReadDb, sweepThreadsDb, queueThreadRepliesDb,
   listThreadPeersDb, upsertThreadPeerDb, removeThreadPeerDb, listThreadPeerSecretsDb, recordThreadPeerSyncDb,

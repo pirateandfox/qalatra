@@ -6,6 +6,7 @@ import fs from 'fs';
 import { ensureAgentSchema, ensureCapabilitySchema } from '../server/capability-registry.js';
 import { ensureDailyNoteSearchSchema } from '../server/daily-note-search.js';
 import { ensureThreadSchema } from '../server/threads.js';
+import { ensureQuestionSchema } from '../server/questions.js';
 
 // Pure business logic (date math, recurrence, ai_context ordering, heartbeat/habit scheduling)
 // lives in server/task-logic.js — the single source shared with db-worker.js so the two runtimes
@@ -199,6 +200,7 @@ function initSchema(db) {
   ensureCapabilitySchema(db);
   ensureDailyNoteSearchSchema(db);
   ensureThreadSchema(db);
+  ensureQuestionSchema(db);
 
   // Migrations — add columns that may not exist in older DBs
   const tryAlter = sql => { try { db.exec(sql); } catch (_) {} };
@@ -206,6 +208,7 @@ function initSchema(db) {
   tryAlter('ALTER TABLE tasks RENAME COLUMN notes TO description');
   const existingCols = db.prepare(`PRAGMA table_info(tasks)`).all().map(r => r.name);
   if (!existingCols.includes('recurrence'))         db.exec('ALTER TABLE tasks ADD COLUMN recurrence TEXT');
+  if (!existingCols.includes('conversation_id'))    db.exec('ALTER TABLE tasks ADD COLUMN conversation_id TEXT');
   if (!existingCols.includes('outcome'))            db.exec('ALTER TABLE tasks ADD COLUMN outcome TEXT');
   if (!existingCols.includes('end_time'))           db.exec('ALTER TABLE tasks ADD COLUMN end_time TEXT');
   if (!existingCols.includes('agent_path'))         db.exec('ALTER TABLE tasks ADD COLUMN agent_path TEXT');

@@ -222,6 +222,33 @@ export function GeneralSettings({ settings, setSetting, saved, onSave }: General
         )}
       </div>
 
+      <div className="settings-row">
+        <label className="settings-label">This server runs on</label>
+        <select className="settings-input" style={{ width: 200 }} value={settings.instanceLocation ?? ''} onChange={e => setSetting('instanceLocation', e.target.value)}>
+          <option value="">Detect automatically</option>
+          <option value="laptop">💻 A laptop or desktop</option>
+          <option value="cloud">☁ A cloud box</option>
+        </select>
+        <span className="settings-hint">Shown as 💻/☁ on agents, conversations and terminals. Automatic: a headless Linux server is a cloud box, anything else a laptop.</span>
+      </div>
+
+      <div className="settings-row">
+        <label className="settings-label">Live conversation pause</label>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <input
+            className="settings-input"
+            type="number"
+            min={5}
+            style={{ width: 90 }}
+            value={settings.conversationIdleMinutes ?? ''}
+            onChange={e => setSetting('conversationIdleMinutes', e.target.value)}
+            placeholder="30"
+          />
+          <span className="settings-hint" style={{ margin: 0 }}>minutes</span>
+        </div>
+        <span className="settings-hint">A Live conversation with nothing happening for this long is paused (its Claude process stops). The next message resumes it where it left off.</span>
+      </div>
+
       <div className="settings-section-header">MCP Server</div>
 
       <div className="settings-row">

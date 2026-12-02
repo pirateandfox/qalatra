@@ -1,0 +1,180 @@
+// Agents tab + Questions inbox (plan/AGENT_WORKSPACE_DESIGN_BRIEF.md). Shapes match
+// server/agent-profiles.js and server/questions.js.
+
+export type AgentState = 'needs_you' | 'working' | 'queued' | 'idle'
+
+/** One agent as the Agents tab sees it: scanned definition + the human's profile + live activity. */
+export interface DirectoryAgent {
+  path: string
+  /** The folder is gone (moved/deleted, or the scan root is missing). Nothing can run there. */
+  missing?: boolean
+  name: string
+  scanned_name: string
+  initials: string
+  hue: string
+  blurb: string | null
+  context: string | null
+  project: string | null
+  coding: boolean
+  folder: string | null
+  relative_path: string | null
+  category_id: string | null
+  category_chosen: boolean
+  favorite: boolean
+  hidden: boolean
+  state: AgentState
+  open_questions: number
+  blocking_questions: number
+  running_jobs: number
+  queued_jobs: number
+  current_work: string | null
+  last_activity: string | null
+  open_conversations: number
+  wrap_up_prompt: string | null
+  /** Uploaded picture as a small data URL; null means initials on the colour. */
+  avatar?: string | null
+}
+
+export interface AgentCategory {
+  id: string
+  name: string
+  sort_order: number
+  is_primary: boolean
+}
+
+export interface AgentRecentJob {
+  id: string
+  task_id: string | null
+  task_title: string | null
+  status: string
+  session_id: string | null
+  created_at: string | null
+  started_at: string | null
+  completed_at: string | null
+}
+
+export interface AgentDirectory {
+  agents: DirectoryAgent[]
+  categories: AgentCategory[]
+  /** Present only when the directory was fetched for one agent. */
+  recent?: AgentRecentJob[]
+}
+
+export interface AgentProfilePatch {
+  display_name?: string | null
+  blurb?: string | null
+  category_id?: string | null
+  favorite?: boolean
+  hidden?: boolean
+  hue?: string | null
+  wrap_up_prompt?: string | null
+  avatar?: string | null
+}
+
+export type QuestionStatus = 'open' | 'answered' | 'withdrawn'
+export type QuestionAnswerType = 'single_choice' | 'multi_choice' | 'free_text'
+
+export interface QuestionOption { id: string; label: string; description?: string }
+
+export interface Question {
+  id: string
+  agent_path: string
+  agent_name: string | null
+  verified: boolean
+  job_id: string | null
+  session_id: string | null
+  conversation_id: string | null
+  task_id: string | null
+  title: string
+  context: string | null
+  answer_type: QuestionAnswerType
+  options: QuestionOption[]
+  recommendation: string | null
+  default_if_unanswered: string | null
+  blocking: boolean
+  status: QuestionStatus
+  answer: { choices: string[]; labels: string[]; text: string | null } | null
+  answered_at: string | null
+  answered_by: string | null
+  delivered_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface QuestionCounts { open: number; blocking: number }
+
+// ── Conversations (server/conversations.js, server/conversation-service.js) ──
+
+export type ConversationMode = 'turns' | 'live'
+/** paused: nothing running · live: a Live terminal is up and idle · working · needs_you · closed */
+export type ConversationState = 'paused' | 'live' | 'working' | 'needs_you' | 'closed'
+
+export interface Conversation {
+  id: string
+  agent_path: string
+  title: string | null
+  title_chosen: boolean
+  session_id: string
+  session_started: boolean
+  mode: ConversationMode
+  status: 'open' | 'closed'
+  closing: boolean
+  live_terminal_id: string | null
+  linked_task_id: string | null
+  linked_task_title: string | null
+  created_at: string
+  last_activity_at: string
+  closed_at: string | null
+  running_turns: number
+  queued_turns: number
+  open_questions: number
+  /** Tasks the agent created in this conversation (MCP create_task conversation_id). */
+  task_count: number
+  open_task_count: number
+  live_running: boolean
+  turn_open: boolean
+  state: ConversationState
+}
+
+/** A task created in a conversation. */
+export interface ConversationTask {
+  id: string
+  title: string
+  status: string
+  due_date: string | null
+  context: string | null
+  project: string | null
+  created_at: string
+}
+
+export interface ToolCall { name: string; summary: string; ok: boolean | null }
+
+export type ChatItem =
+  | { index: number; kind: 'user' | 'assistant'; text: string; at: string | null }
+  | { index: number; kind: 'tools'; calls: ToolCall[]; at: string | null; at_end?: string | null }
+  | { index: number; kind: 'compact'; at: string | null }
+
+export interface ConversationTranscript {
+  session_id: string
+  total: number
+  start: number
+  items: ChatItem[]
+  title: string | null
+  last_activity_at: string | null
+  turn_open: boolean
+}
+
+export interface ConversationChat {
+  conversation: Conversation
+  transcript: ConversationTranscript
+  pending: { job_id: string; text: string | null; status: string; kind: string | null }[]
+  last_problem: { job_id: string; status: string; message: string; at: string | null } | null
+}
+
+export interface FolderSession {
+  session_id: string
+  size: number
+  last_activity_at: string
+  title: string | null
+  conversation_id: string | null
+}

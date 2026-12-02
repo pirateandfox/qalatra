@@ -1,0 +1,145 @@
+import { useState, type CSSProperties } from 'react'
+import { answerQuestion, withdrawQuestion, type Question } from '../../api'
+import AgentAvatar from './AgentAvatar'
+import { minutesSince, relativeTime } from './useAgentWorkspace'
+
+interface Props {
+  question: Question
+  agentName: string
+  initials: string
+  hue: string
+  /** Open questions older than this get the amber "waiting" ring. */
+  nudgeHours: number
+  /** Hide the agent header (the card already sits on that agent's screen). */
+  compact?: boolean
+  onChanged?: () => void
+  /** Shown as "Open conversation" when the question came from one. */
+  onOpenConversation?: () => void
+}
+
+export default function QuestionCard({ question: q, agentName, initials, hue, nudgeHours, compact, onChanged, onOpenConversation }: Props) {
+  const recommended = q.recommendation && q.options.some(o => o.id === q.recommendation) ? q.recommendation : null
+  const [picks, setPicks] = useState<string[]>(q.answer_type === 'single_choice' && recommended ? [recommended] : [])
+  const [text, setText] = useState('')
+  const [showNote, setShowNote] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const open = q.status === 'open'
+  const late = open && minutesSince(q.created_at) >= nudgeHours * 60
+  const age = relativeTime(q.created_at)
+  const canSend = q.answer_type === 'free_text' ? text.trim().length > 0 : picks.length > 0
+
+  function toggle(id: string) {
+    if (q.answer_type === 'multi_choice') setPicks(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id])
+    else setPicks([id])
+  }
+
+  async function send() {
+    if (!canSend || busy) return
+    setBusy(true); setError(null)
+    try {
+      await answerQuestion(q.id, { choices: q.answer_type === 'free_text' ? [] : picks, text: text.trim() || null })
+      onChanged?.()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function dismiss() {
+    if (busy) return
+    setBusy(true); setError(null)
+    try {
+      await withdrawQuestion(q.id, 'Dismissed by the owner')
+      onChanged?.()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const cls = `aw-tile aw-question${open ? '' : ' is-done'}${late ? ' is-late' : open ? ' is-attention' : ''}`
+  return (
+    <article className={cls} style={{ '--hue': hue } as CSSProperties} aria-label={`Question from ${agentName}`}>
+      {!compact && (
+        <div className="aw-question-head">
+          <AgentAvatar initials={initials} hue={hue} size={40} />
+          <div className="aw-question-who">
+            <span className="aw-strong">{agentName}</span>
+            <span className="aw-dim">{q.blocking ? 'Blocking its work' : 'Not blocking'}{q.verified ? '' : ' · self-reported'}</span>
+          </div>
+          {open && <span className={`aw-pill${late ? ' is-late' : ''}`}>{late ? `Waiting ${age}` : age}</span>}
+        </div>
+      )}
+      <h3 className="aw-question-title">{q.title}</h3>
+
+      {open ? (
+        <>
+          {q.context && <p className="aw-question-context">{q.context}</p>}
+          {q.answer_type !== 'free_text' && (
+            <div className="aw-options" role={q.answer_type === 'multi_choice' ? 'group' : 'radiogroup'}>
+              {q.options.map(o => {
+                const on = picks.includes(o.id)
+                return (
+                  <button
+                    key={o.id}
+                    type="button"
+                    role={q.answer_type === 'multi_choice' ? 'checkbox' : 'radio'}
+                    aria-checked={on}
+                    className={`aw-option${on ? ' is-on' : ''}`}
+                    onClick={() => toggle(o.id)}
+                    title={o.description}
+                  >
+                    {o.id === recommended && <span className="aw-rec" aria-label="Recommended">★</span>}
+                    {o.label}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          {(q.answer_type === 'free_text' || showNote) && (
+            <textarea
+              className="aw-input"
+              rows={q.answer_type === 'free_text' ? 3 : 2}
+              placeholder={q.answer_type === 'free_text' ? 'Type your answer' : 'Anything the agent should know'}
+              aria-label={q.answer_type === 'free_text' ? 'Your answer' : 'Note for the agent'}
+              value={text}
+              onChange={e => setText(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send() }}
+            />
+          )}
+          {q.default_if_unanswered && <div className="aw-dim aw-small">If nobody answers: {q.default_if_unanswered}</div>}
+          <div className="aw-question-actions">
+            <button type="button" className="aw-btn primary" disabled={!canSend || busy} onClick={() => void send()}>
+              {busy ? 'Sending…' : 'Answer'}
+            </button>
+            {q.answer_type !== 'free_text' && !showNote && (
+              <button type="button" className="aw-btn ghost" onClick={() => setShowNote(true)}>Add a note</button>
+            )}
+            {onOpenConversation && q.conversation_id && (
+              <button type="button" className="aw-btn ghost" onClick={onOpenConversation}>Open conversation</button>
+            )}
+            <button type="button" className="aw-btn ghost aw-push-right" disabled={busy} onClick={() => void dismiss()}>Dismiss</button>
+          </div>
+          {error && <div className="aw-error" role="alert">{error}</div>}
+        </>
+      ) : (
+        <div className={`aw-answered${q.status === 'withdrawn' ? ' is-withdrawn' : ''}`}>
+          {q.status === 'withdrawn'
+            ? 'Withdrawn'
+            : <>✓ {answerSummary(q)} · {q.delivered_at ? 'delivered' : 'waiting for the agent to pick it up'}</>}
+        </div>
+      )}
+    </article>
+  )
+}
+
+function answerSummary(q: Question): string {
+  const a = q.answer
+  if (!a) return 'Answered'
+  const parts = [a.labels?.join(', '), a.text].filter(Boolean)
+  return parts.length ? `You answered “${parts.join(' — ')}”` : 'Answered'
+}

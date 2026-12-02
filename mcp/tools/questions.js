@@ -1,0 +1,171 @@
+// Questions inbox — MCP tools. Logic lives in server/questions.js (shared with db-worker.js).
+//
+// Any agent asks the human through these: Qalatra agent jobs (pass job_id = $QALATRA_JOB_ID) and
+// interactive Claude sessions (pass agent = your absolute working directory). The human answers in
+// the Qalatra app's Questions inbox; the agent collects answers with get_answers.
+
+import { openDb } from '../db.js';
+import {
+  resolveQuestionAsker,
+  askQuestion,
+  listQuestions,
+  getAnswers,
+  withdrawQuestion,
+} from '../../server/questions.js';
+
+const IDENTITY = {
+  job_id: {
+    type: 'string',
+    description: 'If you are running as a Qalatra agent job: the value of the QALATRA_JOB_ID environment variable. Takes precedence over agent.',
+  },
+  agent: {
+    type: 'string',
+    description: 'If you are not a Qalatra job (an interactive Claude session): your absolute working directory. Answers come back only to this folder.',
+  },
+  session_id: {
+    type: 'string',
+    description: 'Optional: your Claude session id (QALATRA_SESSION_ID when set), so parallel conversations with the same agent folder each get only their own answers.',
+  },
+  conversation_id: {
+    type: 'string',
+    description: 'Optional: the value of the QALATRA_CONVERSATION_ID environment variable when it is set (you are in a Qalatra conversation). The answer is then typed straight back into this conversation.',
+  },
+};
+
+const OPTION = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', description: 'Short stable id (defaults to a, b, c…). Answers name options by id.' },
+    label: { type: 'string', description: 'What the human sees.' },
+    description: { type: 'string', description: 'Optional one-line consequence of choosing it.' },
+  },
+  required: ['label'],
+};
+
+export const toolDefs = [
+  {
+    name: 'ask_question',
+    description: [
+      'Ask the human a question through the Qalatra Questions inbox, then keep working on whatever is not blocked.',
+      'Use this for decisions that need Justin, especially in long-running loops: the question waits in one inbox across every agent instead of scrolling away in your output.',
+      'Make it self-contained — the human answers from the inbox without reading your transcript: a one-line title, context saying what is being decided and why, options, your recommendation, and what you will do if nobody answers.',
+      'Afterwards call get_answers at the top of each loop iteration (or before finishing) and act on what came back.',
+      'Not for FlightDesk tasks — those use FlightDesk\'s own ask_question.',
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      required: ['title'],
+      properties: {
+        ...IDENTITY,
+        title: { type: 'string', description: 'One line: the question itself.' },
+        context: { type: 'string', description: 'What is being decided, what you already know, and what it unblocks. Markdown allowed.' },
+        answer_type: { type: 'string', enum: ['single_choice', 'multi_choice', 'free_text'], description: 'Default free_text.' },
+        options: { type: 'array', items: OPTION, description: 'Required for single_choice / multi_choice (2–12). Strings are accepted as labels.' },
+        recommendation: { type: 'string', description: 'Your recommended option (id or label), or a suggested answer for free_text.' },
+        default_if_unanswered: { type: 'string', description: 'What you will do if nobody answers.' },
+        blocking: { type: 'boolean', description: 'Does this stop work you would otherwise do? Default true. Blocking questions sort first.' },
+        task_id: { type: 'string', description: 'Optional Qalatra task this question is about.' },
+        idempotency_key: { type: 'string', description: 'Optional. Asking again with the same key returns the existing question instead of a duplicate — use it in loops that may retry.' },
+      },
+    },
+  },
+  {
+    name: 'get_answers',
+    description: 'Collect answers the human has given to your questions since you last checked. Returns each answered question with the chosen option ids/labels and any text, plus how many of yours are still open. Answers are returned once; pass include_delivered to re-read. Call this at the top of every loop iteration while you have open questions.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...IDENTITY,
+        question_ids: { type: 'array', items: { type: 'string' }, description: 'Optional: only these questions.' },
+        include_delivered: { type: 'boolean', description: 'Also return answers you already collected. Default false.' },
+      },
+    },
+  },
+  {
+    name: 'list_questions',
+    description: 'List questions in the Qalatra Questions inbox. With job_id or agent, lists only that agent\'s questions; without, lists all (for the human\'s own session). Default status "open"; use "answered", "withdrawn" or "all".',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...IDENTITY,
+        status: { type: 'string', description: 'open (default), answered, withdrawn, all, or a comma list.' },
+        task_id: { type: 'string' },
+        limit: { type: 'number', description: 'Default 50, max 200.' },
+      },
+    },
+  },
+  {
+    name: 'withdraw_question',
+    description: 'Withdraw one of your open questions when it no longer matters (you found the answer, the work changed). Keeps the inbox honest.',
+    inputSchema: {
+      type: 'object',
+      required: ['question_id'],
+      properties: {
+        ...IDENTITY,
+        question_id: { type: 'string' },
+        reason: { type: 'string', description: 'One line, shown to the human.' },
+      },
+    },
+  },
+];
+
+function asker(db, args) {
+  return resolveQuestionAsker(db, { job_id: args.job_id, agent: args.agent, session_id: args.session_id, conversation_id: args.conversation_id });
+}
+
+export const handlers = {
+  ask_question(args) {
+    const db = openDb();
+    const q = askQuestion(db, {
+      asker: asker(db, args),
+      title: args.title,
+      context: args.context ?? null,
+      answer_type: args.answer_type ?? 'free_text',
+      options: args.options ?? [],
+      recommendation: args.recommendation ?? null,
+      default_if_unanswered: args.default_if_unanswered ?? null,
+      blocking: args.blocking ?? true,
+      task_id: args.task_id ?? null,
+      idempotency_key: args.idempotency_key ?? null,
+    });
+    return {
+      question_id: q.id,
+      status: q.status,
+      options: q.options,
+      next: 'Carry on with unblocked work. Call get_answers at the top of each loop iteration to collect the answer.',
+    };
+  },
+
+  get_answers(args) {
+    const db = openDb();
+    return getAnswers(db, {
+      asker: asker(db, args),
+      question_ids: args.question_ids ?? null,
+      include_delivered: !!args.include_delivered,
+    });
+  },
+
+  list_questions(args) {
+    const db = openDb();
+    const who = (args.job_id || args.agent) ? asker(db, args) : null;
+    const questions = listQuestions(db, {
+      status: args.status ?? 'open',
+      agent_path: who?.agent_path ?? null,
+      task_id: args.task_id ?? null,
+      limit: args.limit ?? 50,
+    });
+    return {
+      count: questions.length,
+      questions: questions.map(q => ({
+        id: q.id, agent: q.agent_name, agent_path: q.agent_path, title: q.title, answer_type: q.answer_type,
+        options: q.options, recommendation: q.recommendation, blocking: q.blocking, status: q.status,
+        answer: q.answer, task_id: q.task_id, created_at: q.created_at, answered_at: q.answered_at,
+      })),
+    };
+  },
+
+  withdraw_question(args) {
+    const db = openDb();
+    return withdrawQuestion(db, args.question_id, { asker: asker(db, args), reason: args.reason ?? null });
+  },
+};

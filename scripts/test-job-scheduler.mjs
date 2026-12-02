@@ -151,4 +151,24 @@ assert.deepEqual(settings, { maxConcurrentJobs: 0 }, 'PUT retains whole-document
 assert.equal((await request('GET', '/worker')).body.worker.paused, true)
 await request('POST', '/import', { json: '{}' })
 assert.equal((await request('GET', '/worker')).body.worker.maxConcurrentJobs, 3)
+// Conversation turns: their own pass, never capped, never taking a task slot.
+{
+  const turns = [{ id: 'c1', state: 'queued' }, { id: 'c2', state: 'queued' }]
+  const launched = []
+  const sched = createJobScheduler({ logger,
+    launchJob: async ({ job }) => { launched.push(job.id); return true },
+    failJob: async () => {},
+  })
+  const convCtx = {
+    loadSettings: () => ({ maxConcurrentJobs: 0 }),
+    dbCall: async (method, value, opts) => {
+      if (method === 'getQueuedJobs') return opts?.which === 'conversations' ? turns.filter(t => t.state === 'queued') : []
+      if (method === 'startAgentJob') { const t = turns.find(x => x.id === value); t.state = 'running'; return { claimed: true } }
+      throw new Error(method)
+    },
+  }
+  await sched.processConversations(convCtx)
+  assert.deepEqual(launched, ['c1', 'c2'], 'turns start even with the task cap at 0')
+  assert.equal(sched.status({ maxConcurrentJobs: 0 }).admittedJobs, 0, 'turns hold no task slot')
+}
 console.log('Job scheduler and settings tests passed')

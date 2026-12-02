@@ -10,12 +10,16 @@ const THEME_CYCLE: ThemeMode[] = ['system', 'light', 'dark']
 // The dynamic Tools/boxWeb item slots into the "tools" cluster, right after Files
 // (matching its original placement). It follows the last still-visible tool-group
 // section so it stays put even when some of those sections are hidden.
-const TOOL_GROUP: NavSection[] = ['priority', 'code', 'terminals', 'files']
+const TOOL_GROUP: NavSection[] = ['priority', 'agents', 'questions', 'project', 'terminals', 'files']
 
 interface Props {
   nav: NavSection
   onNavChange: (n: NavSection) => void
   activeAgentCount: number
+  /** Agents waiting on the human (open questions), shown on Agents. */
+  agentsNeedingYou?: number
+  /** Open questions, shown on Questions. */
+  openQuestions?: number
   boxWebItem: { label: string } | null
   hiddenSections: NavSection[]
   onNewTask: () => void
@@ -26,7 +30,7 @@ interface Props {
 }
 
 export default function Sidebar({
-  nav, onNavChange, activeAgentCount,
+  nav, onNavChange, activeAgentCount, agentsNeedingYou = 0, openQuestions = 0,
   boxWebItem, hiddenSections,
   onNewTask, dailyNoteActive, onDailyNoteOpen,
   themeMode, onThemeModeChange,
@@ -62,7 +66,13 @@ export default function Sidebar({
             <span className="sidebar-icon">{item.icon}</span>
             <span className="sidebar-label">{item.label}</span>
             {item.key === 'priority' && activeAgentCount > 0 && (
-              <span className="sidebar-badge">{activeAgentCount}</span>
+              <span className="sidebar-badge" title="Agent jobs running">{activeAgentCount}</span>
+            )}
+            {item.key === 'agents' && agentsNeedingYou > 0 && (
+              <span className="sidebar-badge attention" title="Agents waiting on you">{agentsNeedingYou}</span>
+            )}
+            {item.key === 'questions' && openQuestions > 0 && (
+              <span className="sidebar-badge attention" title="Open questions">{openQuestions}</span>
             )}
           </button>
         ))}

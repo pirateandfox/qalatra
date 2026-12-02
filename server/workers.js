@@ -6,6 +6,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { agentExcludeFolders, readAgentFolders, resolveAgentsRoot, scanAgentTree } from './agents.js'
 import { syncPendingAttachments } from './attachments.js'
 import { getRuntime, isKnownRuntime, inferRuntime, DEFAULT_RUNTIME, runtimeNames } from './agent-runtimes.js'
+import { conversationSystemNote } from './conversations.js'
 import { createAgentWatchdog } from './agent-watchdog.js'
 import { loadFolderRc } from './integrations/flightdesk/rc.js'
 import { configBranchMismatches, ensureTaskWorktree, formatConfigBranchWarning, sweepIdleWorktrees } from './worktrees.js'
@@ -114,6 +115,20 @@ function killProcessTree(run) {
     if (err.code !== 'ESRCH') console.error(`[workers] group kill failed for pid ${proc.pid}: ${err.message}`)
   }
   try { proc.kill('SIGKILL') } catch {}
+}
+
+/**
+ * Stop one running job (a conversation's Pause). The run ends as `cancelled` with whatever it wrote
+ * so far; its session survives, so the next message resumes it. Returns false if it isn't running here.
+ */
+export function stopAgentJob(jobId) {
+  for (const run of runningAgentProcs) {
+    if (run.jobId !== jobId) continue
+    run.stoppedByUser = true
+    killProcessTree(run)
+    return true
+  }
+  return false
 }
 
 /** Kill every live agent run. Also the explicit opt-out of surviving restarts (killAgentsOnShutdown). */
@@ -403,6 +418,7 @@ export function templateEnv({ job, values }) {
     QALATRA_DESCRIPTION: envValue(values.description),
   }
   if (job.task_id) env.QALATRA_TASK_ID = String(job.task_id)
+  if (job.conversation_id) env.QALATRA_CONVERSATION_ID = String(job.conversation_id)
   if (values.spec_file) env.QALATRA_SPEC_FILE = values.spec_file
   return env
 }
@@ -668,6 +684,7 @@ export async function applyOutputRules({ dbCall, jobId, taskId, rules, output, l
 
 export function startBackgroundWorkers(ctx) {
   const { dbCall, loadSettings, notify = () => {}, startedAt = null } = ctx
+  workerCtx = ctx
   // This instance's start time is the orphan "restart boundary": a job orphaned below died around
   // the previous instance's stop, and the consumer can compare a late cloud reply's timestamp
   // against it to tell whether the job's work landed before or after death.
@@ -820,8 +837,9 @@ export function diagnosticsKindFor({ status, failureKind = null }) {
 }
 
 export async function finishAgentJobSafely({ dbCall, notify, job, status, result, sessionId, terminatedBy = null, usage = null, mcpToolCalls = null, outputRules = [], failureKind = null, memoryDiagnostics = null }) {
+  let finished = null
   try {
-    await dbCall('finishAgentJob', job.id, status, result, sessionId, terminatedBy, usage, mcpToolCalls)
+    finished = await dbCall('finishAgentJob', job.id, status, result, sessionId, terminatedBy, usage, mcpToolCalls)
   } catch (err) {
     console.error(`[workers] failed to persist agent job ${job.id}: ${err.message}`)
     return false
@@ -854,6 +872,11 @@ export async function finishAgentJobSafely({ dbCall, notify, job, status, result
 
   try {
     notify({ type: 'agent-job:complete', taskId: job.task_id, jobId: job.id })
+    if (job.conversation_id) {
+      notify({ type: 'conversation:changed', conversationId: job.conversation_id, closed: Boolean(finished?.conversation?.closed) })
+      // The conversation's next queued turn (or an answer just delivered) starts now, not at the next tick.
+      setTimeout(() => void wakeAgentJobs(), 0)
+    }
   } catch (err) {
     console.error(`[workers] failed to publish agent completion for job ${job.id}: ${err.message}`)
   }
@@ -868,7 +891,19 @@ const jobScheduler = createJobScheduler({
   }),
 })
 export const agentWorkerStatus = settings => jobScheduler.status(settings)
-export const processAgentJobs = ctx => jobScheduler.process(ctx)
+export const processAgentJobs = ctx => Promise.all([jobScheduler.process(ctx), jobScheduler.processConversations(ctx)])
+
+/**
+ * Run an admission pass now instead of at the next 30-second tick — for work someone is watching
+ * (a conversation turn). Waits for boot reconciliation like the tick does.
+ */
+let workerCtx = null
+export function wakeAgentJobs(ctx = workerCtx) {
+  if (!ctx) return Promise.resolve()
+  return orphanedAtBoot
+    .then(() => processAgentJobs({ dbCall: ctx.dbCall, loadSettings: ctx.loadSettings, notify: ctx.notify, dataDir: ctx.dataDir }))
+    .catch(err => console.error(`[workers] admission pass failed: ${err.message}`))
+}
 
 async function launchAgentJob({ dbCall, notify, job, settings, release, dataDir = null }) {
   if (!fs.existsSync(job.agent_path)) {
@@ -908,6 +943,21 @@ async function launchAgentJob({ dbCall, notify, job, settings, release, dataDir 
     agentCommand = profile.command
     cfg = { ...cfg, command: profile.command, runtime: profile.runtime ?? undefined }
     if (cfg.runtime === undefined) delete cfg.runtime
+  }
+
+  // A conversation turn always runs as a prompt-mode CLI (it resumes one session turn by turn), so a
+  // folder whose `command` is a template (a wrapper script, a dispatch command) talks through
+  // `conversation_command`, or the default command when it declares none.
+  if (job.conversation_id) {
+    const own = cfg?.command && !commandHasPlaceholder(cfg.command) ? cfg.command : null
+    const chosen = cfg?.conversation_command || own || settings.defaultAgentCommand || 'claude --dangerously-skip-permissions'
+    if (commandHasPlaceholder(chosen)) {
+      release()
+      await finishAgentJobSafely({ dbCall, notify, job, status: 'failed', result: `conversation_command in agent.config must be a plain CLI command (no {placeholders}) (${job.agent_path})`, sessionId: null, failureKind: 'launch_failed' })
+      return false
+    }
+    if (chosen !== cfg?.command && cfg) { cfg = { ...cfg, command: chosen }; delete cfg.runtime }
+    agentCommand = chosen
   }
 
   if (cfg?.coding && job.task_id) {
@@ -1049,6 +1099,10 @@ async function launchAgentJob({ dbCall, notify, job, settings, release, dataDir 
       const parts = argvCommand ? agentCommand : agentCommand.trim().split(/\s+/)
       bin = parts[0]
       const baseArgs = parts.slice(1)
+      // Conversation turns tell Claude which conversation it is in, so tasks it creates link back.
+      if (job.conversation_id && (runtimeName || DEFAULT_RUNTIME) === 'claude') {
+        baseArgs.push('--append-system-prompt', conversationSystemNote(job.conversation_id))
+      }
       let promptArg = job.prompt
       if (process.platform === 'win32' && !job.prevSessionId) {
         promptFile = path.join(os.tmpdir(), `qalatra-prompt-${job.id}.txt`)
@@ -1065,6 +1119,8 @@ async function launchAgentJob({ dbCall, notify, job, settings, release, dataDir 
         // job.prompt contains the complete task-note history and must never be replayed.
         resumeMessage: resumeMessageForJob(job),
         resumeId: job.prevSessionId || null,
+        // A conversation's first turn creates its session under the id reserved for it.
+        newSessionId: job.newSessionId || null,
         stream,
         onWarn: message => console.error(`[workers] job ${job.id} (${runtimeName || DEFAULT_RUNTIME}): ${message}`),
       })
@@ -1134,6 +1190,9 @@ async function launchAgentJob({ dbCall, notify, job, settings, release, dataDir 
   }
 
   superviseAgentRun({ dbCall, notify, job, meta, runDir: run.runDir, proc, release, memoryMonitor, diagnosticsEnv: () => agentEnv })
+  if (job.conversation_id) {
+    try { notify({ type: 'conversation:changed', conversationId: job.conversation_id }) } catch {}
+  }
   // The process is up: this is the moment an orchestrator should see RUNNING.
   void runJobHooks('started', { job })
   return true
@@ -1188,7 +1247,7 @@ function superviseAgentRun({ dbCall, notify, job, meta, runDir, proc = null, rel
   // A re-adopted run has everything it wrote before the restart waiting in the files.
   if (!proc) pump({ all: true })
 
-  const runHandle = { proc: proc ?? { pid: meta.pid }, scopeUnit, adoptable: meta.adoptable }
+  const runHandle = { jobId: job.id, proc: proc ?? { pid: meta.pid }, scopeUnit, adoptable: meta.adoptable, stoppedByUser: false }
   runningAgentProcs.add(runHandle)
 
   const diagnosticsContext = () => ({
@@ -1239,11 +1298,14 @@ function superviseAgentRun({ dbCall, notify, job, meta, runDir, proc = null, rel
     // event, not an agent failure — so it gets its own terminal status alongside `orphaned`
     // rather than polluting failure counts. Streaming means sessionId survives the kill, so
     // these stay resumable (see the resume lookup in db-worker.js).
-    const status = watchdogArmError ? 'failed' : (timeoutKind ? 'timed_out' : (code === 0 && !oomKilled && !abandoned.length ? 'done' : 'failed'))
+    const stopped = runHandle.stoppedByUser && !timeoutKind && !oomKilled
+    const status = stopped ? 'cancelled' : watchdogArmError ? 'failed' : (timeoutKind ? 'timed_out' : (code === 0 && !oomKilled && !abandoned.length ? 'done' : 'failed'))
     const timeoutNotice = timeoutKind === 'idle'
       ? `Agent killed after ${idleMinutes} minutes with no output (idle_timeout_minutes).`
       : `Agent timed out after ${timeoutMinutes} minutes (set timeout_minutes in agent.config to raise it).`
-    if (watchdogArmError) {
+    if (stopped) {
+      result = `Stopped by you.${result ? `\n\nPartial output before it stopped:\n${result}` : ''}`
+    } else if (watchdogArmError) {
       result = `${watchdogArmError}\n\nThe agent was stopped rather than allowed to run without its configured timeout.${stderr.trim() ? '\n\nStderr:\n' + stderr.trim() : ''}`
     } else if (oomKilled || memoryDiagnostics?.unconfirmed) {
       const partial = result ? `\n\nPartial output before the kill:\n${result}` : ''
@@ -1271,7 +1333,7 @@ function superviseAgentRun({ dbCall, notify, job, meta, runDir, proc = null, rel
     try {
       const persisted = await finishAgentJobSafely({
         dbCall, notify, job, status, result, sessionId,
-        terminatedBy: timeoutKind ? 'timeout' : (oomKilled ? 'oom' : (abandoned.length ? EXITED_WITH_CHILDREN : null)),
+        terminatedBy: stopped ? 'user' : timeoutKind ? 'timeout' : (oomKilled ? 'oom' : (abandoned.length ? EXITED_WITH_CHILDREN : null)),
         usage, mcpToolCalls, outputRules: meta.outputRules,
         failureKind: oomKilled ? 'oom' : (abandoned.length ? EXITED_WITH_CHILDREN : null), memoryDiagnostics,
       })
@@ -1402,7 +1464,8 @@ export async function recoverRunningJobs(ctx) {
         console.error(`[workers] re-adopted running job ${job.id} (pid ${meta.pid}${meta.scopeUnit ? `, ${meta.scopeUnit}` : ''})`)
         superviseAgentRun({
           dbCall, notify, job, meta, runDir,
-          release: jobScheduler.adopt(),
+          // A conversation turn never held a slot, so a re-adopted one does not take one either.
+          release: job.conversation_id ? () => {} : jobScheduler.adopt(),
           memoryMonitor: monitorScopeMemory(meta.scopeUnit, meta.memory),
           diagnosticsEnv,
           lastActivityAt: lastOutputAt(runDir),

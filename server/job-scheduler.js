@@ -4,6 +4,9 @@ import { resolveMaxConcurrentJobs } from './settings.js'
 export function createJobScheduler({ launchJob, failJob, logger = console }) {
   let admittedJobs = 0
   let admitting = false
+  let rerun = null
+  let conversing = false
+  let conversationRerun = null
   let lastState = ''
   const status = settings => {
     const maxConcurrentJobs = resolveMaxConcurrentJobs(settings, message => logger.error(message))
@@ -16,7 +19,7 @@ export function createJobScheduler({ launchJob, failJob, logger = console }) {
     lastState = encoded
     return state
   }
-  return {
+  const scheduler = {
     status,
     /**
      * Count a run re-adopted after a restart against the ceiling. It was admitted by the previous
@@ -31,8 +34,41 @@ export function createJobScheduler({ launchJob, failJob, logger = console }) {
         admittedJobs--
       }
     },
+    /**
+     * Conversation turns: someone is watching the chat, and a turn is one Claude reply, not a build.
+     * They start at once and never take a maxConcurrentJobs slot (a 0 "pause" does not hold them
+     * either). One turn per conversation still holds: getQueuedJobs keys them per conversation.
+     */
+    async processConversations(ctx) {
+      if (conversing) { conversationRerun = ctx; return }
+      conversing = true
+      try {
+        const jobs = await ctx.dbCall('getQueuedJobs', 50, { which: 'conversations' })
+        for (const job of jobs) {
+          let claimed = false
+          try {
+            const claim = await ctx.dbCall('startAgentJob', job.id)
+            if (claim?.claimed === false) continue
+            claimed = true
+            await launchJob({ ...ctx, job, settings: ctx.loadSettings(), release: () => {} })
+          } catch (err) {
+            logger.error(`[workers] ${claimed ? 'launch' : 'claim'} failed for conversation turn ${job.id}: ${err.message}`)
+            if (claimed) await failJob(ctx, job, err)
+          }
+        }
+      } finally {
+        conversing = false
+        if (conversationRerun) {
+          const again = conversationRerun
+          conversationRerun = null
+          void scheduler.processConversations(again)
+        }
+      }
+    },
     async process(ctx) {
-      if (admitting) return
+      // A wake that lands mid-pass (a conversation turn queued while a batch launches) is not lost:
+      // the pass runs once more when the current one ends.
+      if (admitting) { rerun = ctx; return }
       admitting = true
       try {
         const { maxConcurrentJobs } = report(ctx.loadSettings())
@@ -68,7 +104,13 @@ export function createJobScheduler({ launchJob, failJob, logger = console }) {
         }
       } finally {
         admitting = false
+        if (rerun) {
+          const again = rerun
+          rerun = null
+          void scheduler.process(again)
+        }
       }
     },
   }
+  return scheduler
 }

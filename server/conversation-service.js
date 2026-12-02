@@ -1,0 +1,312 @@
+// Drives conversations (server/conversations.js holds the rows). Lives in the server process because
+// Live mode needs the terminal manager (tmux) and the chat needs the transcript reader, neither of
+// which belongs in the DB worker.
+//
+// Where a message goes:
+// - a Live terminal for the conversation is running → typed into it (also true for a Turns
+//   conversation whose terminal Justin opened with "Open terminal": one process per session, always)
+// - mode 'live', nothing running → start Claude in tmux on the session with the message as its
+//   first prompt
+// - mode 'turns' → one queued job (the job runner resumes the session for a single turn)
+
+import fs from 'fs'
+import path from 'path'
+import { readTranscript, transcriptExists, listFolderSessions } from './transcripts.js'
+import { stopAgentJob, isArgvCommand, commandHasPlaceholder, wakeAgentJobs } from './workers.js'
+import { inferRuntime } from './agent-runtimes.js'
+import { READY_TO_CLOSE, answerDeliveryMessage, conversationSystemNote } from './conversations.js'
+
+const DEFAULT_IDLE_MINUTES = 30
+// A transcript whose turn is still "open" but untouched this long is a Claude that died mid-turn.
+const STALE_TURN_MS = 15 * 60 * 1000
+
+function fail(status, message) {
+  const err = new Error(message)
+  err.status = status
+  return err
+}
+
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`
+}
+
+function readConfig(agentPath) {
+  try { return JSON.parse(fs.readFileSync(path.join(agentPath, 'agent.config'), 'utf8')) } catch { return null }
+}
+
+/** The interactive command for a Live conversation, or an error saying why there isn't one. */
+export function liveCommandFor(agentPath, settings = {}) {
+  const cfg = readConfig(agentPath)
+  const own = cfg?.command && !commandHasPlaceholder(cfg.command) ? cfg.command : null
+  const chosen = cfg?.conversation_command || own || settings.defaultAgentCommand || 'claude --dangerously-skip-permissions'
+  if (commandHasPlaceholder(chosen)) throw fail(400, 'conversation_command must be a plain CLI command (no {placeholders})')
+  const runtime = cfg?.runtime && chosen === cfg?.command ? cfg.runtime : inferRuntime(chosen, { onWarn: () => {} })
+  if (runtime !== 'claude') throw fail(400, `Live mode runs Claude Code; this agent's conversation command runs ${runtime}. Use Turns mode, or set conversation_command in agent.config.`)
+  const base = isArgvCommand(chosen) ? chosen.map(shellQuote).join(' ') : String(chosen).trim()
+  // Prompt-mode flags make no sense in a TUI.
+  return base.replace(/\s(-p|--print)(?=\s|$)/g, ' ').replace(/\s--output-format\s+\S+/g, ' ').trim()
+}
+
+// Refuse up front rather than queue a turn the launcher will fail with "Agent path does not exist".
+export function assertFolder(agentPath) {
+  if (!agentPath || !fs.existsSync(agentPath)) {
+    const err = new Error(`This agent's folder no longer exists: ${agentPath}. Move it back, or point Settings → Agents root at where your agents live now.`)
+    err.status = 400
+    throw err
+  }
+}
+
+export const MAX_CONVERSATION_FILE_BYTES = 50 * 1024 * 1024
+
+// A file attached in the composer. It is uploaded to whichever server runs the conversation (the
+// laptop or a cloud box), so it lands where the agent can read it. Saved inside the agent's folder
+// under .qalatra/attachments/<conversation>/ — inside the folder so a permission-checked Claude
+// can Read it without leaving its working directory — and kept out of git via .git/info/exclude.
+export function saveConversationFile(conv, filename, buffer) {
+  if (!buffer?.length) throw fail(400, 'Empty file')
+  if (buffer.length > MAX_CONVERSATION_FILE_BYTES) throw fail(413, `Files are limited to ${MAX_CONVERSATION_FILE_BYTES / 1024 / 1024} MB`)
+  assertFolder(conv.agent_path)
+  const base = path.basename(String(filename || 'file')).replace(/[^\w.\- ()]+/g, '_').replace(/^\.+/, '').slice(0, 120) || 'file'
+  const dir = path.join(conv.agent_path, '.qalatra', 'attachments', conv.id)
+  fs.mkdirSync(dir, { recursive: true })
+  let target = path.join(dir, base)
+  if (fs.existsSync(target)) {
+    const ext = path.extname(base)
+    target = path.join(dir, `${path.basename(base, ext)}-${Date.now().toString(36)}${ext}`)
+  }
+  fs.writeFileSync(target, buffer)
+  excludeFromGit(conv.agent_path)
+  return { path: target, name: path.basename(target), size: buffer.length }
+}
+
+function excludeFromGit(folder) {
+  try {
+    let dir = folder
+    for (let i = 0; i < 20; i++) {
+      const gitDir = path.join(dir, '.git')
+      if (fs.existsSync(gitDir) && fs.statSync(gitDir).isDirectory()) {
+        const exclude = path.join(gitDir, 'info', 'exclude')
+        const current = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : ''
+        if (!/^\/?\**\/?\.qalatra\/attachments\/?$/m.test(current) && !current.split('\n').includes('.qalatra/attachments/')) {
+          fs.mkdirSync(path.dirname(exclude), { recursive: true })
+          fs.appendFileSync(exclude, `${current && !current.endsWith('\n') ? '\n' : ''}.qalatra/attachments/\n`)
+        }
+        return
+      }
+      const parent = path.dirname(dir)
+      if (parent === dir) return
+      dir = parent
+    }
+  } catch { /* best effort: an unwritable .git must not fail the upload */ }
+}
+
+export function createConversationService(ctx) {
+  const { dbCall, loadSettings, notify = () => {}, terminalManager } = ctx
+
+  const changed = id => { try { notify({ type: 'conversation:changed', conversationId: id }) } catch {} }
+
+  function liveRunning(conv) {
+    return Boolean(conv.live_terminal_id && terminalManager?.isRunning(conv.live_terminal_id))
+  }
+
+  function transcriptFor(conv, opts = {}) {
+    return readTranscript(conv.session_id, { cwd: conv.agent_path, ...opts })
+  }
+
+  /** Adds live_running, turn_open and the derived state the UI shows. */
+  function enrich(conv, { withTranscript = false } = {}) {
+    const live = liveRunning(conv)
+    let turnOpen = false
+    let lastActivity = conv.last_activity_at
+    if (live || withTranscript) {
+      const t = transcriptFor(conv, { limit: 1 })
+      if (t) {
+        turnOpen = t.turn_open && Date.now() - Date.parse(t.modified_at) < STALE_TURN_MS
+        if (t.last_activity_at && t.last_activity_at > lastActivity) lastActivity = t.last_activity_at
+      }
+    }
+    const working = conv.running_turns > 0 || conv.queued_turns > 0 || (live && turnOpen)
+    const state = conv.status === 'closed' ? 'closed'
+      : conv.open_questions > 0 ? 'needs_you'
+      : working ? 'working'
+      : live ? 'live'
+      : 'paused'
+    return { ...conv, live_running: live, turn_open: turnOpen, state, last_activity_at: lastActivity }
+  }
+
+  async function get(id, opts) {
+    return enrich(await dbCall('getConversationDb', id), opts)
+  }
+
+  async function list({ agent_path = null, status = 'open' } = {}) {
+    const rows = await dbCall('listConversationsDb', { agent_path, status })
+    return rows.map(c => enrich(c))
+  }
+
+  function startLive(conv, { message = null } = {}) {
+    if (!terminalManager) throw fail(501, 'Live conversations need the terminal manager')
+    const tmux = terminalManager.status()
+    if (!tmux.ok) throw fail(400, `Live mode needs tmux on this server: ${tmux.error}`)
+    const base = liveCommandFor(conv.agent_path, loadSettings())
+    const started = conv.session_started || transcriptExists(conv.session_id, { cwd: conv.agent_path })
+    const sessionFlag = started ? `--resume ${shellQuote(conv.session_id)}` : `--session-id ${shellQuote(conv.session_id)}`
+    // The first message rides in as the TUI's initial prompt, so nothing is typed before it is ready.
+    // The env lets the agent tag ask_question with this conversation, so answers come straight back.
+    const env = `QALATRA_CONVERSATION_ID=${shellQuote(conv.id)} QALATRA_SESSION_ID=${shellQuote(conv.session_id)}`
+    const note = `--append-system-prompt ${shellQuote(conversationSystemNote(conv.id))}`
+    const command = `${env} ${base} ${note} ${sessionFlag}${message ? ` ${shellQuote(message)}` : ''}`
+    const session = terminalManager.createSession({
+      cwd: conv.agent_path,
+      title: `💬 ${conv.title || 'Conversation'}`,
+      agentPath: conv.agent_path,
+      command,
+    })
+    return session.id
+  }
+
+  async function send(id, text, { kind = 'message' } = {}) {
+    const body = typeof text === 'string' ? text.trim() : ''
+    if (!body) throw fail(400, 'message text required')
+    let conv = await dbCall('getConversationDb', id)
+    assertFolder(conv.agent_path)
+    if (liveRunning(conv)) {
+      terminalManager.sendText(conv.live_terminal_id, body)
+      conv = await dbCall('noteLiveMessageDb', conv.id, { text: body, kind })
+    } else if (conv.mode === 'live') {
+      const terminalId = startLive(conv, { message: body })
+      await dbCall('updateConversationDb', conv.id, { live_terminal_id: terminalId })
+      conv = await dbCall('noteLiveMessageDb', conv.id, { text: body, kind })
+    } else {
+      conv = (await dbCall('queueConversationTurnDb', conv.id, { text: body, kind })).conversation
+      // Someone is watching the chat: start the turn now rather than at the next admission tick.
+      void wakeAgentJobs()
+    }
+    changed(conv.id)
+    return enrich(conv)
+  }
+
+  /** Pause: stop whatever runs — queued and running turns, and the Live terminal. The session stays. */
+  async function pause(id) {
+    const conv = await dbCall('getConversationDb', id)
+    const { running } = await dbCall('pauseConversationDb', conv.id)
+    for (const jobId of running) stopAgentJob(jobId)
+    if (conv.live_terminal_id) {
+      try { terminalManager?.killSession(conv.live_terminal_id, { remove: true }) } catch {}
+      await dbCall('updateConversationDb', conv.id, { live_terminal_id: null })
+    }
+    changed(conv.id)
+    return get(conv.id)
+  }
+
+  /**
+   * Close. Default runs the agent's wrap-up routine as a turn; the conversation closes itself when
+   * the reply says nothing is left open (READY_TO_CLOSE). `force` closes at once.
+   */
+  async function close(id, { force = false } = {}) {
+    const conv = await dbCall('getConversationDb', id)
+    if (force || !conv.session_started && !transcriptExists(conv.session_id, { cwd: conv.agent_path })) {
+      await pause(conv.id)
+      await dbCall('closeConversationDb', conv.id)
+      changed(conv.id)
+      return get(conv.id)
+    }
+    const prompt = await dbCall('conversationWrapUpPromptDb', conv.agent_path)
+    return send(conv.id, prompt, { kind: 'wrap_up' })
+  }
+
+  async function update(id, patch = {}) {
+    const before = await dbCall('getConversationDb', id)
+    const allowed = {}
+    for (const k of ['title', 'mode', 'linked_task_id']) if (patch[k] !== undefined) allowed[k] = patch[k]
+    const after = await dbCall('updateConversationDb', before.id, allowed)
+    changed(after.id)
+    return enrich(after)
+  }
+
+  /** "Open terminal": the raw Claude TUI on this session. Reuses the Live terminal if one runs. */
+  async function openTerminal(id) {
+    const conv = await dbCall('getConversationDb', id)
+    if (liveRunning(conv)) return { terminal_id: conv.live_terminal_id }
+    if (conv.running_turns > 0) throw fail(409, 'A turn is running on this session. Pause it first, or wait for it to finish.')
+    const terminalId = startLive(conv)
+    await dbCall('updateConversationDb', conv.id, { live_terminal_id: terminalId, session_started: true })
+    changed(conv.id)
+    return { terminal_id: terminalId }
+  }
+
+  async function transcript(id, opts = {}) {
+    const conv = await dbCall('getConversationDb', id)
+    const t = transcriptFor(conv, opts)
+    if (t?.title && !conv.title_chosen && t.title !== conv.title) {
+      try { await dbCall('updateConversationDb', conv.id, { auto_title: t.title }) } catch {}
+    }
+    const jobs = await dbCall('listAgentJobsForConversationDb', conv.id)
+    return {
+      conversation: enrich(conv),
+      transcript: t ?? { session_id: conv.session_id, total: 0, start: 0, items: [], title: null, last_activity_at: null, turn_open: false },
+      // Turns waiting to run, and the newest turn if it failed — neither is in the transcript.
+      pending: jobs.filter(j => j.status === 'queued' || (j.status === 'running' && !t)).map(j => ({ job_id: j.id, text: j.user_message, status: j.status, kind: j.conversation_kind })),
+      last_problem: problemOf(jobs[0]),
+    }
+  }
+
+  async function sessionsForFolder(agentPath) {
+    if (!agentPath) throw fail(400, 'agent_path required')
+    const attached = new Map((await dbCall('listConversationsDb', { agent_path: agentPath, status: 'all', limit: 1000 })).map(c => [c.session_id, c.id]))
+    return listFolderSessions(agentPath, { limit: 20 }).map(s => ({ ...s, conversation_id: attached.get(s.session_id) ?? null }))
+  }
+
+  /** An answered question goes straight into the conversation that asked it, if it's still open. */
+  async function deliverAnswer(question) {
+    if (!question || question.status !== 'answered') return null
+    const conv = await dbCall('conversationForQuestionDb', question.id)
+    if (!conv) return null
+    await send(conv.id, answerDeliveryMessage(question))
+    await dbCall('markQuestionDeliveredDb', question.id)
+    return conv.id
+  }
+
+  /**
+   * Every minute: auto-pause Live terminals that have sat quiet past the idle window, and finish a
+   * Live Close whose reply said nothing is left open.
+   */
+  async function sweep() {
+    const settings = loadSettings() ?? {}
+    const idleMinutes = Number.isFinite(Number(settings.conversationIdleMinutes)) && Number(settings.conversationIdleMinutes) > 0
+      ? Number(settings.conversationIdleMinutes) : DEFAULT_IDLE_MINUTES
+    const open = await dbCall('listConversationsDb', { status: 'open', limit: 1000 })
+    for (const conv of open) {
+      if (!conv.live_terminal_id) continue
+      if (!liveRunning(conv)) {
+        await dbCall('updateConversationDb', conv.id, { live_terminal_id: null })
+        changed(conv.id)
+        continue
+      }
+      const t = transcriptFor(conv, { limit: 3 })
+      if (!t) continue
+      const quietMs = Date.now() - Date.parse(t.modified_at)
+      if (conv.closing && !t.turn_open) {
+        const reply = [...t.items].reverse().find(i => i.kind === 'assistant')
+        if (reply?.text?.includes(READY_TO_CLOSE)) {
+          try { terminalManager.killSession(conv.live_terminal_id, { remove: true }) } catch {}
+          await dbCall('closeConversationDb', conv.id)
+          changed(conv.id)
+          continue
+        }
+      }
+      if (!t.turn_open && quietMs > idleMinutes * 60 * 1000) {
+        try { terminalManager.killSession(conv.live_terminal_id, { remove: true }) } catch {}
+        await dbCall('updateConversationDb', conv.id, { live_terminal_id: null })
+        changed(conv.id)
+      }
+    }
+  }
+
+  return { list, get, send, pause, close, update, openTerminal, transcript, sessionsForFolder, deliverAnswer, sweep, enrich }
+}
+
+function problemOf(job) {
+  if (!job || !['failed', 'timed_out', 'orphaned'].includes(job.status)) return null
+  const text = String(job.result ?? '')
+  return { job_id: job.id, status: job.status, message: text.length > 1500 ? `${text.slice(0, 1500)}…` : text, at: job.completed_at }
+}

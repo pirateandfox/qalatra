@@ -119,6 +119,55 @@ async function main() {
       method: 'PUT', headers: authJson, body: JSON.stringify({ port: 999999 }),
     })
     if (badPort.status !== 400) throw new Error(`PUT mcp bad port expected 400, got ${badPort.status}`)
+
+    // Questions inbox routes: schema exists, list/counts answer, a missing question is 404.
+    const qList = await fetch(`http://127.0.0.1:${apiPort}/api/v1/questions`, { headers: authJson })
+      .then(async res => ({ res, data: await res.json().catch(() => ({})) }))
+    if (!qList.res.ok || !Array.isArray(qList.data.questions)) throw new Error(`GET questions failed: ${qList.res.status}`)
+    const qCounts = await fetch(`http://127.0.0.1:${apiPort}/api/v1/questions/counts`, { headers: authJson })
+      .then(async res => ({ res, data: await res.json().catch(() => ({})) }))
+    if (!qCounts.res.ok || qCounts.data.counts?.open !== 0) throw new Error(`GET questions/counts failed: ${qCounts.res.status}`)
+    const qMissing = await fetch(`http://127.0.0.1:${apiPort}/api/v1/questions/nope/answer`, {
+      method: 'POST', headers: authJson, body: JSON.stringify({ text: 'x' }),
+    })
+    if (qMissing.status !== 404) throw new Error(`Answer missing question expected 404, got ${qMissing.status}`)
+    const dir = await fetch(`http://127.0.0.1:${apiPort}/api/v1/agent-directory`, { headers: authJson })
+      .then(async res => ({ res, data: await res.json().catch(() => ({})) }))
+    if (!dir.res.ok || !Array.isArray(dir.data.directory?.agents) || dir.data.directory?.categories?.length !== 3) {
+      throw new Error(`GET agent-directory failed: ${dir.res.status}`)
+    }
+    const cat = await fetch(`http://127.0.0.1:${apiPort}/api/v1/agent-categories`, {
+      method: 'POST', headers: authJson, body: JSON.stringify({ name: 'Smoke' }),
+    }).then(async res => ({ res, data: await res.json().catch(() => ({})) }))
+    if (!cat.res.ok || cat.data.category?.id !== 'smoke') throw new Error(`POST agent-categories failed: ${cat.res.status}`)
+    const badPrimary = await fetch(`http://127.0.0.1:${apiPort}/api/v1/agent-categories/assistants`, { method: 'DELETE', headers: authJson })
+    if (badPrimary.status !== 400) throw new Error(`DELETE primary category expected 400, got ${badPrimary.status}`)
+    const badProfile = await fetch(`http://127.0.0.1:${apiPort}/api/v1/agent-directory/profile`, {
+      method: 'PATCH', headers: authJson, body: JSON.stringify({ agent_path: '/x', hue: 'red' }),
+    })
+    if (badProfile.status !== 400) throw new Error(`PATCH profile bad hue expected 400, got ${badProfile.status}`)
+    const convApi = (p, init = {}) => fetch(`http://127.0.0.1:${apiPort}/api/v1${p}`, { headers: authJson, ...init })
+      .then(async res => ({ res, data: await res.json().catch(() => ({})) }))
+    // A conversation needs a folder that exists (a missing one is refused up front).
+    const smokeAgent = path.join(dataDir, 'smoke-agent')
+    fs.mkdirSync(smokeAgent, { recursive: true })
+    const conv = await convApi('/conversations', { method: 'POST', body: JSON.stringify({ agent_path: smokeAgent, title: 'Smoke chat' }) })
+    if (!conv.res.ok || conv.data.conversation?.state !== 'paused') throw new Error(`POST conversations failed: ${conv.res.status}`)
+    const convId = conv.data.conversation.id
+    const convList = await convApi(`/conversations?agent_path=${encodeURIComponent(smokeAgent)}`)
+    if (!convList.res.ok || convList.data.conversations?.length !== 1) throw new Error(`GET conversations failed: ${convList.res.status}`)
+    const chat = await convApi(`/conversations/${convId}/transcript`)
+    if (!chat.res.ok || chat.data.chat?.transcript?.total !== 0) throw new Error(`GET conversation transcript failed: ${chat.res.status}`)
+    const sessions = await convApi(`/conversations/sessions?agent_path=${encodeURIComponent(smokeAgent)}`)
+    if (!sessions.res.ok || !Array.isArray(sessions.data.sessions)) throw new Error(`GET conversation sessions failed: ${sessions.res.status}`)
+    const emptyMsg = await convApi(`/conversations/${convId}/messages`, { method: 'POST', body: JSON.stringify({ text: ' ' }) })
+    if (emptyMsg.res.status !== 400) throw new Error(`Empty conversation message expected 400, got ${emptyMsg.res.status}`)
+    const closed = await convApi(`/conversations/${convId}/close`, { method: 'POST', body: JSON.stringify({ force: true }) })
+    if (!closed.res.ok || closed.data.conversation?.state !== 'closed') throw new Error(`Force close conversation failed: ${closed.res.status}`)
+    const cleared = await convApi('/conversations/clear-closed', { method: 'POST', body: JSON.stringify({ agent_path: smokeAgent }) })
+    if (!cleared.res.ok || cleared.data.cleared?.cleared !== 1) throw new Error(`Clear closed conversations failed: ${cleared.res.status}`)
+    const missingConv = await convApi('/conversations/nope')
+    if (missingConv.res.status !== 404) throw new Error(`Missing conversation expected 404, got ${missingConv.res.status}`)
     const badSettings = await fetch(`http://127.0.0.1:${apiPort}/api/v1/settings/import`, {
       method: 'POST', headers: authJson, body: JSON.stringify({ json: 'not json' }),
     })

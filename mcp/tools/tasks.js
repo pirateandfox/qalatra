@@ -90,6 +90,7 @@ export const toolDefs = [
         assigned_agent:  { type: 'string', description: 'Human-readable name of the agent assigned to this task (e.g. "Code Planner", "Research Agent"). Used to filter tasks by agent.' },
         links:           { type: 'array', items: { type: 'string' }, description: 'Array of URLs or file paths to attach to the task. Write workspace files relative to the workspace root (e.g. "projects/shi/desk.md") so the link opens on every machine.' },
         inbox:           { type: 'boolean', description: 'Mark as inbox item — surfaces in a separate Inbox section for human review before scheduling. Use when creating tasks on behalf of the user that need triage.' },
+        conversation_id: { type: 'string', description: 'If you are in a Qalatra conversation (your system prompt or QALATRA_CONVERSATION_ID gives its id): pass it, and the task is listed under that conversation.' },
       },
       required: ['title'],
     },
@@ -377,6 +378,17 @@ export const toolDefs = [
   },
 ];
 
+// A conversation id an agent passed, kept only if that conversation exists: a guessed or stale id
+// must not fail the task, it just goes unlinked.
+function knownConversation(db, id) {
+  if (typeof id !== 'string' || !id.trim()) return null;
+  try {
+    return db.prepare('SELECT id FROM conversations WHERE id = ?').get(id.trim())?.id ?? null;
+  } catch {
+    return null; // conversations table not created yet (server never started on this DB)
+  }
+}
+
 export const handlers = {
   create_task(args) {
     const db = openDb();
@@ -387,12 +399,12 @@ export const handlers = {
         id, title, description, status, my_priority, energy_required, context, project, tags,
         source, source_id, source_url, source_priority, due_date, hard_deadline, start_date, surface_after,
         created_at, updated_at, last_reviewed_at, ai_context, task_type, event_time, end_time, parent_id, recurrence,
-        agent_path, assigned_agent, links, inbox, time_estimate, missed_occurrence
+        agent_path, assigned_agent, links, inbox, time_estimate, missed_occurrence, conversation_id
       ) VALUES (
         @id, @title, @description, @status, @my_priority, @energy_required, @context, @project, @tags,
         @source, @source_id, @source_url, @source_priority, @due_date, @hard_deadline, @start_date, @surface_after,
         @created_at, @updated_at, @last_reviewed_at, @ai_context, @task_type, @event_time, @end_time, @parent_id, @recurrence,
-        @agent_path, @assigned_agent, @links, @inbox, @time_estimate, @missed_occurrence
+        @agent_path, @assigned_agent, @links, @inbox, @time_estimate, @missed_occurrence, @conversation_id
       )
     `).run({
       id,
@@ -427,6 +439,7 @@ export const handlers = {
       inbox:           args.inbox ? 1 : 0,
       time_estimate:   args.time_estimate   ?? null,
       missed_occurrence: normalizeMissedOccurrence(args.missed_occurrence),
+      conversation_id: knownConversation(db, args.conversation_id),
     });
     // Register the project so it appears in list/summary views (bug C22): those read exclusively
     // FROM the projects table, whose backfill runs only at server startup. Mirror db-worker.

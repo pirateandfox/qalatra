@@ -15,6 +15,7 @@ import { fileExists, findInheritedStyle, listDirectory, listWorkspaceRoots, read
 import { applyCors, parseBody, parseRawBody, sendBinary, sendJson, streamFile } from './http.js'
 import { handleThreadPeer, handleV1 } from './v1.js'
 import { startBackgroundWorkers, killRunningAgentProcesses, leaveAgentRunsForRestart } from './workers.js'
+import { createConversationService } from './conversation-service.js'
 import { startIntegrations } from './integrations/index.js'
 import { createTerminalManager } from './terminal-sessions.js'
 import { createBoxWebProxy } from './box-web.js'
@@ -23,6 +24,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
 const DATA_DIR = ensureDataDir(defaultDataDir())
 const SETTINGS_FILE = settingsPath(DATA_DIR)
+
+// Where this server runs, for the 💻/☁ badges. Settings `instanceLocation` ('laptop' | 'cloud')
+// wins; otherwise a headless Linux server is a cloud box and anything else (macOS, Windows, a Linux
+// desktop session) is a laptop.
+function instanceLocation(settings = {}) {
+  if (settings.instanceLocation === 'laptop' || settings.instanceLocation === 'cloud') return settings.instanceLocation
+  return process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? 'cloud' : 'laptop'
+}
 const DB_PATH = path.join(DATA_DIR, 'tasks.db')
 const API_PORT = parseInt(process.env.QALATRA_API_PORT || process.env.PORT || '3456', 10)
 const API_HOST = process.env.QALATRA_API_HOST || '127.0.0.1'
@@ -41,6 +50,7 @@ let mcpLastError = null
 let mcpRestartCount = 0
 let mcpConsecutiveStartFailures = 0
 let backupTimer = null
+let conversationTimer = null
 let shuttingDown = false
 const eventClients = new Set()
 
@@ -252,6 +262,8 @@ async function main() {
   }
   const ctx = { dbCall, loadSettings, saveSettings, dataDir: DATA_DIR, notify: publishEvent, startedAt: SERVER_STARTED_AT, peerKeys }
   const terminalManager = createTerminalManager({ dataDir: DATA_DIR, loadSettings })
+  ctx.terminalManager = terminalManager
+  ctx.conversations = createConversationService(ctx)
   const boxWebProxy = createBoxWebProxy()
   // NOTE: background workers are started only AFTER a successful port bind (in the
   // server.listen callback below). Binding the API port is the single-instance lock: a second
@@ -321,7 +333,8 @@ async function main() {
 
     try {
       if (url.pathname === '/api/instance' && req.method === 'GET') {
-        sendJson(res, 200, { ok: true, name: loadSettings().instanceName || 'Qalatra', started_at: SERVER_STARTED_AT })
+        const settings = loadSettings()
+        sendJson(res, 200, { ok: true, name: settings.instanceName || 'Qalatra', started_at: SERVER_STARTED_AT, location: instanceLocation(settings) })
         return
       }
 
@@ -581,6 +594,10 @@ async function main() {
     if (START_WORKERS) {
       startBackgroundWorkers(ctx)
       ctx.integrations = startIntegrations(ctx)
+      // Auto-pause quiet Live conversations, finish Live Close routines (server/conversation-service.js).
+      conversationTimer = setInterval(() => {
+        ctx.conversations.sweep().catch(e => console.error('[conversations] sweep failed:', e.message))
+      }, 60 * 1000)
       backupTimer = setInterval(() => {
         runBackup(ctx).catch(e => console.error('[backup] scheduled backup failed:', e.message))
       }, 60 * 60 * 1000)
@@ -593,6 +610,7 @@ async function main() {
     shuttingDown = true
     shutdownPromise = (async () => {
       if (backupTimer) clearInterval(backupTimer)
+      if (conversationTimer) clearInterval(conversationTimer)
       // Agent runs are detached, write to files and record their own exit status, so they outlive
       // this process: the next instance re-adopts them (recoverRunningJobs) instead of orphaning
       // live work on every update, deploy or restart. killAgentsOnShutdown restores the old

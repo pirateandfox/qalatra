@@ -113,11 +113,12 @@ function createBufferedConsumer(parse) {
 const claude = {
   label: 'Claude Code',
 
-  buildArgs({ baseArgs, prompt, resumeMessage, resumeId, stream = true }) {
+  buildArgs({ baseArgs, prompt, resumeMessage, resumeId, newSessionId = null, stream = true }) {
     const format = stream ? ['--output-format', 'stream-json', '--verbose'] : ['--output-format', 'json']
-    return resumeId
-      ? [...baseArgs, '--resume', resumeId, '-p', resumeMessage, ...format]
-      : [...baseArgs, '-p', prompt, ...format]
+    if (resumeId) return [...baseArgs, '--resume', resumeId, '-p', resumeMessage, ...format]
+    // --session-id names a new session up front (conversations reserve theirs at creation).
+    const named = newSessionId ? ['--session-id', newSessionId] : []
+    return [...baseArgs, ...named, '-p', prompt, ...format]
   },
 
   createConsumer({ stream = true } = {}) {

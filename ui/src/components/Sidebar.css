@@ -123,3 +123,8 @@
   font-size: 14px;
   flex-shrink: 0;
 }
+
+/* Something is waiting on the human: stronger than the running-jobs count. */
+.sidebar-badge.attention {
+  background: #8b45ff;
+}

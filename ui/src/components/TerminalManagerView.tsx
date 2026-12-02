@@ -13,6 +13,7 @@ import {
 import ComboBox, { type ComboOption } from './ComboBox'
 import ServerTerminal from './ServerTerminal'
 import './AgentIdeView.css'
+import LocationBadge from './agents/LocationBadge'
 
 function basename(filePath: string) {
   return filePath.split('/').filter(Boolean).pop() || filePath
@@ -223,7 +224,9 @@ export default function TerminalManagerView() {
         </div>
 
         <div className="ide-section terminal-tabs-section">
-          <div className="ide-section-title">Sessions</div>
+          <div className="ide-section-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            Sessions <LocationBadge />
+          </div>
           <div className="ide-session-list terminal-tabs">
             {sessions.map(session => (
               <button
@@ -238,7 +241,7 @@ export default function TerminalManagerView() {
                 <span className={`ide-session-dot ${session.status}`} />
                 <span className="ide-session-main">
                   <span className="ide-session-title">{session.title}</span>
-                  <span className="ide-session-meta">{basename(session.cwd)} · {timeLabel(session.lastActivityAt)}</span>
+                  <span className="ide-session-meta"><LocationBadge compact /> {basename(session.cwd)} · {timeLabel(session.lastActivityAt)}</span>
                 </span>
               </button>
             ))}

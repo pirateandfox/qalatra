@@ -304,6 +304,28 @@ export function createTerminalManager({ dataDir, loadSettings }) {
     return { path: file }
   }
 
+  function isRunning(id) {
+    try { return tmuxSessionExists(getSession(id).tmuxSession) } catch { return false }
+  }
+
+  // Type a message into a running session (a Live conversation's Claude TUI). Sent as one bracketed
+  // paste so newlines stay inside the message instead of submitting it line by line, then Enter.
+  function sendText(id, text, { submit = true } = {}) {
+    const session = getSession(id)
+    if (!tmuxSessionExists(session.tmuxSession)) throw new Error('Terminal session is not running.')
+    const buffer = `qalatra_send_${crypto.randomBytes(4).toString('hex')}`
+    const loaded = spawnSync('tmux', ['load-buffer', '-b', buffer, '-'], { input: String(text), encoding: 'utf8' })
+    if (loaded.status !== 0) throw new Error((loaded.stderr || 'tmux load-buffer failed').trim())
+    runTmux(['paste-buffer', '-p', '-d', '-b', buffer, '-t', session.tmuxSession])
+    if (submit) {
+      // A beat between paste and Enter, or the TUI can take the Enter as part of the paste.
+      spawnSync('sleep', ['0.15'])
+      runTmux(['send-keys', '-t', session.tmuxSession, 'Enter'])
+    }
+    touchSession(id, 'lastActivityAt', { force: true })
+    return { ok: true }
+  }
+
   function close() {
     for (const proc of activePtys) {
       try { proc.kill() } catch {}
@@ -319,6 +341,8 @@ export function createTerminalManager({ dataDir, loadSettings }) {
     killSession,
     attachWebSocket,
     saveImage,
+    isRunning,
+    sendText,
     close,
   }
 }

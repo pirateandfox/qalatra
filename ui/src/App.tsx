@@ -13,6 +13,9 @@ import Header from './components/Header'
 import TaskList from './components/TaskList'
 import BacklogView from './components/BacklogView'
 import CodeAgentsView from './components/CodeAgentsView'
+import AgentsView from './components/agents/AgentsView'
+import QuestionsView from './components/agents/QuestionsView'
+import { useWorkspaceBadges } from './components/agents/useAgentWorkspace'
 import ReadingView from './components/ReadingView'
 import ProjectDashboardView from './components/ProjectDashboardView'
 import DetailPanel from './components/DetailPanel'
@@ -68,6 +71,17 @@ function AppInner() {
   const [nav, setNav]               = useState<NavSection>(() => resolveInitialNav(sidebarConfig))
   const [backlogRefresh, setBacklogRefresh] = useState(0)
   const [codeRefresh, setCodeRefresh]       = useState(0)
+  // Tasks screen tabs. Background is what the old Code nav item showed (agent-run coding tasks).
+  const [tasksTab, setTasksTabState] = useState<'priority' | 'background'>(() =>
+    localStorage.getItem('qalatra.tasks.tab') === 'background' ? 'background' : 'priority')
+  const setTasksTab = useCallback((t: 'priority' | 'background') => {
+    setTasksTabState(t)
+    try { localStorage.setItem('qalatra.tasks.tab', t) } catch { /* non-fatal */ }
+  }, [])
+  const { openQuestions, agentsNeedingYou } = useWorkspaceBadges()
+  // Agents screen deep link (a question's "Open conversation").
+  const [agentsFocus, setAgentsFocus] = useState<{ agentPath: string; conversationId?: string | null } | null>(null)
+  const clearAgentsFocus = useCallback(() => setAgentsFocus(null), [])
   const [readingRefresh, setReadingRefresh] = useState(0)
   const [dailyNoteRefresh, setDailyNoteRefresh] = useState(0)
   const [taskData, setTaskData]     = useState<TaskData | null>(null)
@@ -237,11 +251,16 @@ function AppInner() {
     return unsub
   }, [])
 
+  // The Code nav item became Tasks → Background. A remembered 'code' tab (or landing) lands there.
+  useEffect(() => {
+    if (nav === 'code') { setNav('priority'); setTasksTab('background') }
+  }, [nav, setTasksTab])
+
   // Keyboard shortcuts
   useEffect(() => {
     const NAV_KEYS: Record<string, NavSection> = {
-      '1': 'priority', '2': 'code', '3': 'terminals', '4': 'files', '5': 'reading',
-      '6': 'project',  '7': 'backlog', '8': 'habits', '9': 'heartbeats',
+      '1': 'priority', '2': 'agents', '3': 'questions', '4': 'project', '5': 'terminals',
+      '6': 'files',    '7': 'reading', '8': 'backlog', '9': 'habits',
     }
 
     const handler = async (e: KeyboardEvent) => {
@@ -277,7 +296,7 @@ function AppInner() {
           setSelectedId(null)
           await updateTask(id, { status: 'archived', surface_after: null })
           if (nav === 'backlog') setBacklogRefresh(n => n + 1)
-          else if (nav === 'code') setCodeRefresh(n => n + 1)
+          else if (nav === 'priority' && tasksTab === 'background') setCodeRefresh(n => n + 1)
           else if (nav === 'reading') setReadingRefresh(n => n + 1)
           else load(date, true)
           return
@@ -393,7 +412,7 @@ function AppInner() {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [selectedId, meetingId, createOpen, shortcutsOpen, nav, date, load, toggleTerminal])
+  }, [selectedId, meetingId, createOpen, shortcutsOpen, nav, date, load, toggleTerminal, tasksTab])
 
   if (meetingId) {
     return (
@@ -410,6 +429,8 @@ function AppInner() {
         nav={nav}
         onNavChange={n => { setNav(n); setSelectedId(null) }}
         activeAgentCount={activeAgentCount}
+        agentsNeedingYou={agentsNeedingYou}
+        openQuestions={openQuestions}
         boxWebItem={boxWebItem}
         hiddenSections={sidebarConfig.hidden}
         onNewTask={() => setCreateOpen(true)}
@@ -464,13 +485,11 @@ function AppInner() {
                 onSelect={id => setSelectedId(id)}
                 onMutate={() => setBacklogRefresh(n => n + 1)}
               />
-            ) : nav === 'code' ? (
-              <CodeAgentsView
-                selectedId={selectedId}
-                onSelect={id => setSelectedId(id)}
-                onMutate={() => { setCodeRefresh(n => n + 1); load(date, true) }}
-                refreshToken={codeRefresh}
-              />
+            ) : nav === 'agents' ? (
+              <AgentsView onSelectTask={id => setSelectedId(id)} onOpenQuestions={() => { setNav('questions'); setSelectedId(null) }}
+                focus={agentsFocus} onFocusHandled={clearAgentsFocus} />
+            ) : nav === 'questions' ? (
+              <QuestionsView onOpenConversation={(agentPath, conversationId) => { setAgentsFocus({ agentPath, conversationId }); setNav('agents'); setSelectedId(null) }} />
             ) : nav === 'reading' ? (
               <ReadingView
                 selectedId={selectedId}
@@ -486,15 +505,29 @@ function AppInner() {
               />
             ) : (
               <>
-                {loading && <div style={{ color: 'var(--muted)', padding: '40px', textAlign: 'center' }}>Loading…</div>}
-                {!loading && apiError && (
+                <div className="tasks-tabs" role="tablist" aria-label="Task lists">
+                  <button type="button" role="tab" aria-selected={tasksTab === 'priority'} className={`tasks-tab${tasksTab === 'priority' ? ' is-on' : ''}`} onClick={() => setTasksTab('priority')}>Priority</button>
+                  <button type="button" role="tab" aria-selected={tasksTab === 'background'} className={`tasks-tab${tasksTab === 'background' ? ' is-on' : ''}`} onClick={() => setTasksTab('background')}>
+                    Background{activeAgentCount > 0 && <span className="tasks-tab-count">{activeAgentCount} running</span>}
+                  </button>
+                </div>
+                {tasksTab === 'priority' && loading && <div style={{ color: 'var(--muted)', padding: '40px', textAlign: 'center' }}>Loading…</div>}
+                {tasksTab === 'priority' && !loading && apiError && (
                   <div style={{ padding: '40px', color: '#e55', fontFamily: 'monospace', fontSize: 13 }}>
                     <div style={{ marginBottom: 8, fontWeight: 600 }}>Could not load tasks</div>
                     <div style={{ marginBottom: 12, opacity: 0.8 }}>Error: {apiError}</div>
                     <button onClick={() => load(date)} style={{ padding: '6px 14px', cursor: 'pointer' }}>Retry</button>
                   </div>
                 )}
-                {!loading && !apiError && taskData && (
+                {tasksTab === 'background' && (
+                  <CodeAgentsView
+                    selectedId={selectedId}
+                    onSelect={id => setSelectedId(id)}
+                    onMutate={() => { setCodeRefresh(n => n + 1); load(date, true) }}
+                    refreshToken={codeRefresh}
+                  />
+                )}
+                {tasksTab === 'priority' && !loading && !apiError && taskData && (
                   <TaskList
                     data={taskData}
                     view="priority"
@@ -513,14 +546,14 @@ function AppInner() {
             onClose={() => setSelectedId(null)}
             onMutate={() => {
               if (nav === 'backlog') setBacklogRefresh(n => n + 1)
-              else if (nav === 'code') setCodeRefresh(n => n + 1)
+              else if (nav === 'priority' && tasksTab === 'background') setCodeRefresh(n => n + 1)
               else if (nav === 'reading') setReadingRefresh(n => n + 1)
               else load(date, true)
             }}
             onDelete={() => {
               setSelectedId(null)
               if (nav === 'backlog') setBacklogRefresh(n => n + 1)
-              else if (nav === 'code') setCodeRefresh(n => n + 1)
+              else if (nav === 'priority' && tasksTab === 'background') setCodeRefresh(n => n + 1)
               else if (nav === 'reading') setReadingRefresh(n => n + 1)
               else load(date, true)
             }}

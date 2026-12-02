@@ -21,7 +21,7 @@ const ctx = {
   loadSettings: () => settings,
   notify: () => {},
   dbCall: async (method, ...args) => {
-    if (method === 'getQueuedJobs') return jobs.filter(j => j.state === 'queued').slice(0, args[0])
+    if (method === 'getQueuedJobs') return args[1]?.which === 'conversations' ? [] : jobs.filter(j => j.state === 'queued').slice(0, args[0])
     const job = jobs.find(j => j.id === args[0])
     if (method === 'startAgentJob') { job.state = 'running'; return { claimed: true } }
     if (method === 'getTask') return { title: jobs.find(j => j.task_id === args[0]).title }

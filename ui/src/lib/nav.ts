@@ -16,7 +16,7 @@
 import { getActiveInstanceId, getInstances, LOCAL_INSTANCE_ID } from '@qalatra/shared'
 
 export type NavSection =
-  | 'priority' | 'daily' | 'code' | 'terminals' | 'files' | 'boxWeb'
+  | 'priority' | 'agents' | 'questions' | 'daily' | 'code' | 'terminals' | 'files' | 'boxWeb'
   | 'reading' | 'project' | 'backlog' | 'habits' | 'heartbeats' | 'threads' | 'settings'
 
 export interface NavItem { key: NavSection; icon: string; label: string }
@@ -24,13 +24,17 @@ export interface NavItem { key: NavSection; icon: string; label: string }
 // The sidebar sections the user can show/hide and choose a default from.
 // Excludes the dynamic Tools/boxWeb item and the action buttons (Daily Note,
 // Settings, Theme), which are handled separately and are always available.
+//
+// 'code' is no longer listed: coding work moved to the Tasks screen's Background tab. The key stays
+// in NavSection so a stored landing/last tab of 'code' still parses (App redirects it there).
 export const NAV_ITEMS: NavItem[] = [
-  { key: 'priority',   icon: '★',  label: 'Priority' },
-  { key: 'code',       icon: '⌨',  label: 'Code' },
+  { key: 'priority',   icon: '★',  label: 'Tasks' },
+  { key: 'agents',     icon: '◉',  label: 'Agents' },
+  { key: 'questions',  icon: '?',  label: 'Questions' },
+  { key: 'project',    icon: '⊞',  label: 'Projects' },
   { key: 'terminals',  icon: '_$', label: 'Terminals' },
   { key: 'files',      icon: '▤',  label: 'Files' },
   { key: 'reading',    icon: '📖', label: 'Reading' },
-  { key: 'project',    icon: '⊞',  label: 'Projects' },
   { key: 'backlog',    icon: '≡',  label: 'Backlog' },
   { key: 'habits',     icon: '◎',  label: 'Habits' },
   { key: 'heartbeats', icon: '⚡', label: 'Heartbeats' },
@@ -156,6 +160,7 @@ function loadNavMap(): Record<string, NavSection> {
  */
 function isLandable(nav: NavSection, config: SidebarConfig): boolean {
   if (nav === 'daily') return true
+  if (nav === 'code') return true // redirected to Tasks → Background by App
   if (nav === 'boxWeb') return config.toolsEnabled
   return VALID.has(nav) && !config.hidden.includes(nav)
 }

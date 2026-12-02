@@ -15,6 +15,12 @@ Qalatra is Justin's personal task management system: a local SQLite database own
 │   └── http.js             ← Shared HTTP response, CORS, body parsing, and file streaming helpers
 │   └── threads.js          ← Agent-to-agent threads: schema + logic shared by db-worker and MCP; reply turns, peers, mirrors (docs/agent-to-agent-threads.md)
 │   └── thread-peers.js     ← Cross-box thread sync: polls peers, applies mirrors, delivers the outbox (pull only)
+│   └── questions.js        ← Questions inbox: schema + logic shared by db-worker and MCP (ask_question / get_answers); any agent, structured answers
+│   └── agent-profiles.js   ← Agents tab directory: categories (one primary), per-agent profile (name, blurb, category, favourite, hidden, colour, avatar) + live state
+│   └── add-agent.js        ← "Add agent": writes agent.config in a folder inside the scan root, then the route rescans
+│   └── conversations.js    ← Conversations: long-running chats with one agent, separate from tasks (schema, turns as task-less agent_jobs, close/wrap-up marker)
+│   └── conversation-service.js ← Server side of conversations: send (Turns job or typed into a Live tmux session), pause, close, idle sweep, answer delivery
+│   └── transcripts.js      ← Reads Claude session transcripts (~/.claude*/projects/…/<session>.jsonl) into chat items; cached incremental parse
 │   └── integrations/       ← Opt-in external orchestrators; flightdesk/ polls FlightDesk dispatches into jobs (see docs/flightdesk-integration.md)
 ├── db-worker.js            ← SQLite worker used by Qalatra Server; handles DB calls off the server event loop
 ├── s3.js                   ← S3/R2 attachment helpers
@@ -36,12 +42,14 @@ Qalatra is Justin's personal task management system: a local SQLite database own
 ├── ui/                     ← Vite + React + TypeScript frontend, port 5173
 │   └── src/
 │       ├── components/     ← TaskList, TaskRow, TaskSection, DetailPanel, Settings, etc.
+│       │   └── agents/     ← Agents, One agent and Questions screens (colour-tile design) + shared data hook
 │       ├── lib/            ← constants, utilities
 │       ├── mdpdf/          ← Markdown editor/PDF export overlay
 │       └── api.ts          ← frontend API client; talks to Qalatra Server by token-authenticated HTTP
 ├── plan/                   ← Planning docs
 │   ├── AGENT_OPERATING_LAYER_ROADMAP.md ← Strategic plan for personal vs agent-node roles, external intake, handoffs, and Qalatra-to-Qalatra messaging
 │   ├── EVOLUTION.md        ← Running log of shipped features and known gaps
+│   ├── AGENT_WORKSPACE_DESIGN_BRIEF.md ← Claude Design brief: Agents tab, conversations (Live/Turns, pause/lazy resume), Questions inbox, nav rework
 │   ├── ARCHITECTURE.md     ← v2 vision (Automerge, Tauri, sync relay)
 │   ├── EXPO_MOBILE_ROADMAP.md ← Plan to add Expo iOS/iPad/Android apps via a shared @qalatra/shared core (remote-only client; desktop unchanged)
 │   ├── WEB_AND_AUTH_ARCHITECTURE.md ← Deferred plan: hosted web app (ui/ at app.qalatra.com), accounts/billing via qalatra.com (NestledJS), paid tier + Apple IAP notes
@@ -387,7 +395,8 @@ RUNNING on the other side ("Report outbox" in that doc).
 
 ### Concurrency
 
-The persisted `maxConcurrentJobs` setting (default 3) is the box-wide ceiling. It accepts
+The persisted `maxConcurrentJobs` setting (default 3) is the box-wide ceiling for task jobs
+(conversation turns are exempt; see Conversations under Key Behaviors). It accepts
 nonnegative safe integers; 0 pauses new admissions while current runs drain. Invalid persisted
 values log and fall back to 3. A serialized admission loop reserves slots before asynchronous
 claims/worktree setup and rereads settings each pass (30 seconds) and between admissions.
@@ -485,6 +494,28 @@ it, because a shell-less reply profile cannot read the env var), never by a name
   `/api/v1/threads/peer/*`, and that path accepts nothing else, not even `full_access`. Pair boxes
   with `scripts/pair-thread-peers.mjs`, and never print a peer key. The sync cursor is the
   trigger-maintained `threads.sync_version`, not a timestamp.
+- **Conversations** (`server/conversations.js`, `server/conversation-service.js`) are free-flowing
+  chats with one agent and are never tasks: each turn is an `agent_jobs` row with `task_id` NULL
+  and `conversation_id` set, keyed `conversation:<id>` so it runs beside the folder's task jobs.
+  The Claude session id is reserved at creation and passed as `--session-id` on the first turn, so
+  the chat (read from the transcript, `server/transcripts.js`) is visible while that turn runs.
+  Turns and Live share one session; while a Live tmux session is running, messages are typed into
+  it, never started as a second process. Conversation turns are **not capped**: they have their own
+  admission pass (`processConversations` in `server/job-scheduler.js`) that starts them at once,
+  never takes a `maxConcurrentJobs` slot and ignores a 0 pause; one turn per conversation still
+  holds. `wakeAgentJobs` runs it as soon as a turn is queued. Every Claude turn (and the Live TUI)
+  gets `--append-system-prompt` naming the conversation, and MCP `create_task` takes
+  `conversation_id` (`tasks.conversation_id`), so tasks an agent creates while chatting are listed
+  under that conversation (`GET /conversations/:id/tasks`); an unknown id is dropped, not an error.
+  A conversation on a folder that no longer exists is refused up front. Files attached in the
+  composer are uploaded to the conversation's server (`POST /conversations/:id/files`, raw body,
+  50 MB) and saved in `<agent folder>/.qalatra/attachments/<conversation>/`, added to
+  `.git/info/exclude`; the message names their paths after an `Attached files:` marker. `agent.config`
+  `conversation_command` overrides the command (it must be a prompt-mode Claude command);
+  `conversationIdleMinutes` (default 30) pauses a quiet Live session. Close sends the agent's
+  close routine and closes when the reply contains `[[ready-to-close]]`. Live terminals carry
+  `QALATRA_CONVERSATION_ID`/`QALATRA_SESSION_ID`, and `ask_question` takes `conversation_id`, so
+  an answer is typed back into the conversation that asked. Covered by `npm run test:conversations`.
 - **Agent scan root:** `resolveAgentsRoot` in `server/agents.js` is the only place it is decided
   (`agentsRoot` → `workspaceRoot` → `terminalCwd`, `~` expanded). No root means no scan; never add
   a home-folder fallback back. The walk's skips and limits are listed in `docs/capabilities.md`.

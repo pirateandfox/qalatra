@@ -27,3 +27,14 @@ button, input, textarea, select {
   font-size: inherit;
   color: inherit;
 }
+
+/* Tasks screen: Priority | Background (Background replaced the old Code nav item). */
+.tasks-tabs { display: flex; gap: 6px; margin: 16px 24px 4px; padding: 4px; border-radius: 14px; background: var(--surface); width: fit-content; }
+.tasks-tab {
+  display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border-radius: 10px; border: none;
+  background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.tasks-tab:hover { color: var(--text); }
+.tasks-tab.is-on { background: var(--text); color: var(--bg); }
+.tasks-tab-count { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, #ff9f3b 22%, transparent); color: #ff9f3b; }
+.tasks-tab.is-on .tasks-tab-count { color: #b45309; }

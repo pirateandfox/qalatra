@@ -1,0 +1,320 @@
+// Claude session transcripts as chat. A conversation (server/conversations.js) is one Claude Code
+// session; Claude writes every turn to <config>/projects/<encoded cwd>/<session>.jsonl, and that
+// file is the record of the whole conversation — turns Qalatra ran, turns typed into a terminal on
+// the same session, compactions. This module finds that file and turns it into chat items:
+//
+//   { kind: 'user' | 'assistant', text, at }       what Justin said / what the agent said
+//   { kind: 'tools', calls: [{ name, summary, ok }], at }   a run of tool calls, one compact line each
+//   { kind: 'compact', at }                         Claude compacted the session here
+//
+// Parsing is incremental: a cached entry remembers how far into the file it read, so polling a
+// long, growing transcript reads only the new bytes. Reads never throw on a malformed line.
+
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+
+const MAX_TEXT = 40_000
+const CACHE_LIMIT = 24
+const cache = new Map() // file -> { size, mtimeMs, offset, carry, items, pendingTools, title, lastAt, lastKind, open }
+
+/** How Claude names a project folder: every non-alphanumeric character of the cwd becomes '-'. */
+export function encodeProjectDir(cwd) {
+  return String(cwd).replace(/[^a-zA-Z0-9]/g, '-')
+}
+
+/** Claude config dirs to look in: $CLAUDE_CONFIG_DIR, ~/.claude, and per-profile ~/.claude-* dirs. */
+export function claudeConfigDirs({ home = os.homedir(), env = process.env, extra = [] } = {}) {
+  const dirs = [...extra, env.CLAUDE_CONFIG_DIR, path.join(home, '.claude')].filter(Boolean)
+  try {
+    for (const name of fs.readdirSync(home)) {
+      if (name.startsWith('.claude-') && !name.endsWith('.json')) dirs.push(path.join(home, name))
+    }
+  } catch {}
+  return [...new Set(dirs.map(d => path.resolve(d)))].filter(d => {
+    try { return fs.statSync(path.join(d, 'projects')).isDirectory() } catch { return false }
+  })
+}
+
+const SESSION_RE = /^[a-zA-Z0-9-]{8,80}$/
+
+// Claude names the project folder after process.cwd(), which is the resolved path (on macOS /var is
+// /private/var, and agent folders are often reached through symlinks). Try both spellings.
+function cwdVariants(cwd) {
+  const out = [cwd]
+  try { const real = fs.realpathSync(cwd); if (real !== cwd) out.push(real) } catch {}
+  return out
+}
+
+/** Absolute path of a session's transcript, or null. Looks in the cwd's own folder first. */
+export function findTranscript(sessionId, { cwd = null, configDirs = null } = {}) {
+  if (!sessionId || !SESSION_RE.test(sessionId)) return null
+  const dirs = configDirs ?? claudeConfigDirs()
+  const file = `${sessionId}.jsonl`
+  if (cwd) {
+    for (const variant of cwdVariants(cwd)) {
+      for (const d of dirs) {
+        const p = path.join(d, 'projects', encodeProjectDir(variant), file)
+        if (fs.existsSync(p)) return p
+      }
+    }
+  }
+  for (const d of dirs) {
+    let projects = []
+    try { projects = fs.readdirSync(path.join(d, 'projects')) } catch { continue }
+    for (const proj of projects) {
+      const p = path.join(d, 'projects', proj, file)
+      if (fs.existsSync(p)) return p
+    }
+  }
+  return null
+}
+
+/**
+ * Recent sessions started in a folder (any config dir), newest first — the "continue a terminal
+ * session" picker. Title comes from Claude's own ai-title, else the first thing Justin typed.
+ */
+export function listFolderSessions(cwd, { limit = 15, configDirs = null } = {}) {
+  const dirs = configDirs ?? claudeConfigDirs()
+  const found = []
+  const seen = new Set()
+  for (const d of dirs) for (const variant of cwdVariants(cwd)) {
+    const dir = path.join(d, 'projects', encodeProjectDir(variant))
+    if (seen.has(dir)) continue
+    seen.add(dir)
+    let names = []
+    try { names = fs.readdirSync(dir) } catch { continue }
+    for (const name of names) {
+      if (!name.endsWith('.jsonl')) continue
+      try {
+        const st = fs.statSync(path.join(dir, name))
+        found.push({ session_id: name.slice(0, -6), file: path.join(dir, name), size: st.size, last_activity_at: st.mtime.toISOString() })
+      } catch {}
+    }
+  }
+  found.sort((a, b) => b.last_activity_at.localeCompare(a.last_activity_at))
+  return found.slice(0, limit).map(s => ({ ...s, title: peekTitle(s.file), file: undefined }))
+}
+
+// Claude rewrites its ai-title record as the session goes, so the newest one is near the end; the
+// first thing Justin typed is near the start. Read 256 KB from each end, never the whole file.
+function readSlice(fd, size, fromEnd) {
+  const len = Math.min(size, 256 * 1024)
+  const buf = Buffer.alloc(len)
+  const n = fs.readSync(fd, buf, 0, len, fromEnd ? size - len : 0)
+  return buf.subarray(0, n).toString('utf8').split('\n')
+}
+
+function peekTitle(file) {
+  let fd = null
+  try {
+    fd = fs.openSync(file, 'r')
+    const size = fs.fstatSync(fd).size
+    const tail = readSlice(fd, size, true)
+    for (let i = tail.length - 1; i >= 0; i--) {
+      if (!tail[i].includes('"ai-title"')) continue
+      try { const o = JSON.parse(tail[i]); if (o.aiTitle) return String(o.aiTitle).slice(0, 120) } catch {}
+    }
+    for (const line of readSlice(fd, size, false)) {
+      let o
+      try { o = JSON.parse(line) } catch { continue }
+      if (o.type === 'ai-title' && o.aiTitle) return String(o.aiTitle).slice(0, 120)
+      if (o.type === 'user' && !o.isMeta && !o.isSidechain) {
+        const text = userText(o.message?.content).replace(/<\/?pasted_content[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+        if (text) return text.slice(0, 120)
+      }
+    }
+    return null
+  } catch {
+    return null
+  } finally {
+    if (fd !== null) try { fs.closeSync(fd) } catch {}
+  }
+}
+
+// Text Justin typed, minus harness wrappers (slash-command echoes, system reminders, tool output).
+function userText(content) {
+  let text = ''
+  if (typeof content === 'string') text = content
+  else if (Array.isArray(content)) text = content.filter(b => b?.type === 'text').map(b => b.text).join('\n')
+  if (!text) return ''
+  if (/^\s*<(local-command-stdout|local-command-stderr|command-name|command-message|bash-stdout|bash-stderr)>/.test(text)) return ''
+  return text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').replace(/<[a-z-]+-hook[^>]*>[\s\S]*?<\/[a-z-]+-hook>/g, '').trim()
+}
+
+function clip(s, n = MAX_TEXT) {
+  return s.length > n ? `${s.slice(0, n)}\n\n[… ${s.length - n} more characters]` : s
+}
+
+function short(value, n = 90) {
+  const s = String(value ?? '').replace(/\s+/g, ' ').trim()
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s
+}
+
+function base(p) {
+  return p ? path.basename(String(p)) : ''
+}
+
+/** One line for a tool call: "Edited App.tsx", "Ran npm test", "Called FlightDesk: list_tasks". */
+export function summarizeTool(name, input = {}) {
+  const i = input && typeof input === 'object' ? input : {}
+  switch (name) {
+    case 'Read': return `Read ${base(i.file_path)}`
+    case 'Edit': case 'MultiEdit': return `Edited ${base(i.file_path)}`
+    case 'Write': return `Wrote ${base(i.file_path)}`
+    case 'NotebookEdit': return `Edited ${base(i.notebook_path)}`
+    case 'Bash': return i.description ? short(i.description) : `Ran ${short(i.command, 70)}`
+    case 'Grep': return `Searched for “${short(i.pattern, 50)}”`
+    case 'Glob': return `Listed ${short(i.pattern, 60)}`
+    case 'WebFetch': return `Fetched ${short(i.url, 70)}`
+    case 'WebSearch': return `Searched the web for “${short(i.query, 60)}”`
+    case 'Agent': case 'Task': return `Started a helper: ${short(i.description || i.prompt, 70)}`
+    case 'TodoWrite': return 'Updated its to-do list'
+    case 'Skill': return `Used skill ${short(i.skill ?? i.command, 50)}`
+    case 'ToolSearch': return 'Loaded tools'
+    default: {
+      const m = /^mcp__(.+?)__(.+)$/.exec(String(name))
+      if (m) return `Called ${m[1].replace(/^claude_ai_/, '').replace(/[_-]+/g, ' ')}: ${m[2]}`
+      return `Used ${name}`
+    }
+  }
+}
+
+function emptyState() {
+  return { size: 0, mtimeMs: 0, offset: 0, carry: '', items: [], pending: new Map(), title: null, lastAt: null, open: false }
+}
+
+function pushTools(state, call, at) {
+  const last = state.items[state.items.length - 1]
+  if (last?.kind === 'tools') {
+    last.calls.push(call)
+    last.at_end = at
+  } else {
+    state.items.push({ kind: 'tools', calls: [call], at, at_end: at })
+  }
+}
+
+// A compaction writes a boundary and a summary; show one marker.
+function pushCompact(state, at) {
+  if (state.items[state.items.length - 1]?.kind !== 'compact') state.items.push({ kind: 'compact', at })
+}
+
+function applyRecord(state, o) {
+  if (o.isSidechain) return
+  const at = o.timestamp ?? null
+  if (at) state.lastAt = at
+  if (o.type === 'ai-title' && o.aiTitle) { state.title = String(o.aiTitle).slice(0, 120); return }
+  if (o.type === 'system' && o.subtype === 'compact_boundary') { pushCompact(state, at); return }
+  if (o.type === 'user') {
+    if (o.isCompactSummary) { pushCompact(state, at); return }
+    const content = o.message?.content
+    if (Array.isArray(content)) {
+      for (const b of content) {
+        if (b?.type === 'tool_result' && b.tool_use_id && state.pending.has(b.tool_use_id)) {
+          state.pending.get(b.tool_use_id).ok = !b.is_error
+          state.pending.delete(b.tool_use_id)
+        }
+      }
+    }
+    if (o.isMeta) return
+    const text = userText(content)
+    if (text) { state.items.push({ kind: 'user', text: clip(text), at }); state.open = true }
+    return
+  }
+  if (o.type === 'assistant') {
+    const content = o.message?.content
+    if (!Array.isArray(content)) return
+    for (const b of content) {
+      if (b?.type === 'text' && b.text?.trim()) {
+        const last = state.items[state.items.length - 1]
+        // One assistant message is written as several lines (one per content block); join its text.
+        if (last?.kind === 'assistant' && last.message_id && last.message_id === o.message?.id) last.text = clip(`${last.text}\n\n${b.text.trim()}`)
+        else state.items.push({ kind: 'assistant', text: clip(b.text.trim()), at, message_id: o.message?.id ?? null })
+      } else if (b?.type === 'tool_use') {
+        const call = { name: b.name, summary: summarizeTool(b.name, b.input), ok: null }
+        if (b.id) state.pending.set(b.id, call)
+        pushTools(state, call, at)
+      }
+    }
+    // A turn ends when the model stops for something other than a tool call.
+    const stop = o.message?.stop_reason
+    if (stop && stop !== 'tool_use') state.open = false
+    else if (stop === 'tool_use') state.open = true
+  }
+}
+
+function readState(file) {
+  let st
+  try { st = fs.statSync(file) } catch { cache.delete(file); return null }
+  let state = cache.get(file)
+  if (!state || st.size < state.offset) state = emptyState()
+  if (st.size > state.offset) {
+    const fd = fs.openSync(file, 'r')
+    try {
+      const chunk = 4 * 1024 * 1024
+      const buf = Buffer.alloc(chunk)
+      while (state.offset < st.size) {
+        const n = fs.readSync(fd, buf, 0, Math.min(chunk, st.size - state.offset), state.offset)
+        if (n <= 0) break
+        state.offset += n
+        const text = state.carry + buf.subarray(0, n).toString('utf8')
+        const lines = text.split('\n')
+        state.carry = lines.pop() ?? ''
+        for (const line of lines) {
+          if (!line) continue
+          let o
+          try { o = JSON.parse(line) } catch { continue }
+          applyRecord(state, o)
+        }
+      }
+    } finally {
+      fs.closeSync(fd)
+    }
+  }
+  state.size = st.size
+  state.mtimeMs = st.mtimeMs
+  cache.delete(file)
+  cache.set(file, state)
+  while (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value)
+  return state
+}
+
+/**
+ * A page of a session's chat. Items are numbered from 0; `before` returns the `limit` items before
+ * that index (scrolling up), otherwise the newest `limit`. `after` returns only items from that
+ * index on (polling for new ones). Returns null when the transcript doesn't exist (yet).
+ */
+export function readTranscript(sessionId, { cwd = null, limit = 150, before = null, after = null, configDirs = null } = {}) {
+  const file = findTranscript(sessionId, { cwd, configDirs })
+  if (!file) return null
+  const state = readState(file)
+  if (!state) return null
+  const total = state.items.length
+  let start, end
+  if (after != null) { start = Math.max(0, Math.min(total, Number(after) || 0)); end = total }
+  else {
+    end = before != null ? Math.max(0, Math.min(total, Number(before) || 0)) : total
+    start = Math.max(0, end - Math.max(1, Math.min(1000, Number(limit) || 150)))
+  }
+  const items = state.items.slice(start, end).map((item, i) => {
+    const { message_id, ...rest } = item
+    return { index: start + i, ...rest, calls: item.calls ? item.calls.map(c => ({ ...c })) : undefined }
+  })
+  return {
+    session_id: sessionId,
+    total,
+    start,
+    items,
+    title: state.title,
+    last_activity_at: state.lastAt,
+    // Mid-turn by the transcript's own account: a prompt or tool call with no final reply yet.
+    turn_open: state.open,
+    modified_at: new Date(state.mtimeMs).toISOString(),
+  }
+}
+
+export function transcriptExists(sessionId, opts = {}) {
+  return Boolean(findTranscript(sessionId, opts))
+}
+
+export function _resetTranscriptCache() { cache.clear() }
