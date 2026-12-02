@@ -1,5 +1,50 @@
 # Qalatra — Evolution Notes
 
+## Live conversations: no silent stalls (2026-12-02)
+
+First real use on shi: a Live chat's first message went nowhere because the Claude TUI stopped on
+its bypass-permissions confirmation, which the chat cannot show. Claude was then restarted by hand
+in the same terminal, which put it on a new session, so the chat kept reading the reserved session
+(never created) and said "This session has no messages yet" while the work happened in the terminal.
+
+- Live terminals for bypass-mode commands pass `--settings '{"skipDangerousModePermissionPrompt":true}'`
+  (`withBypassPromptSkipped` in `server/conversation-service.js`); a command with its own
+  `--settings` is left alone. Verified against the fake TUI; on real Claude the gate is already
+  remembered on Justin's profiles, so it could not be shown to change behaviour there.
+- The chat follows the session that is really running: `server/live-session.js` walks the tmux
+  pane's process tree and reads Claude's `<config>/sessions/<pid>.json`; the conversation's
+  `session_id` moves to it (refused if another conversation owns that session). Claude's `busy`
+  status there also marks the conversation as working.
+- A message sent into a Live terminal shows at once as "Sent to the terminal" until the transcript
+  has it.
+- When the terminal can't be accounted for (no Claude process, no transcript after a few seconds,
+  or a sent message unrecorded while Claude is idle), the chat shows the terminal's screen and an
+  Open terminal button. This also covers Claude's "trust this folder" prompt, which appears in any
+  folder the Claude TUI has never opened and is not skipped by any flag here.
+- `scripts/test-conversation-e2e.mjs`: the fake TUI now writes session records, shows the bypass
+  gate without the setting, and can be restarted by hand; new checks cover the gate, the screen and
+  following a relaunch. Each check was confirmed to fail with its fix removed.
+
+## Project overview, cockpit layout (2026-12-02)
+
+Opening a project now shows design B from the project overview designs: a full-width page with the
+project's agents (live state, conversations, last activity), their open conversations and a recent
+activity feed on the left; questions waiting on you and every task on the right, grouped Today /
+Open / Upcoming / Background, with Backlog and Done recently collapsed. Questions are answered in
+place; an agent, a conversation or "Talk to an agent" opens it on the Agents screen. "New task"
+adds a task to the project (and its context) and opens it. Rename, repo flag, context, archive and
+delete moved into the ⋯ menu. When the page is narrower than about 880px it stacks, questions and
+tasks first.
+
+- `ui/src/components/ProjectOverview.tsx` (new); `ProjectDashboardView.tsx` renders it full width in
+  place of the old detail view; `App.tsx` passes `onOpenAgent`. Styles are the `pv-` rules in
+  `agents/AgentWorkspace.css`.
+- A project's agents are the ones the project detail lists (agent.config `project`, or a context
+  named like the project) plus any directory agent whose project matches; hidden agents are left out.
+- Activity is assembled in the browser from questions, open conversations, working agents and
+  recently done tasks. There is no server-side activity log yet.
+- The project list itself is unchanged.
+
 ## Conversations with agents (2026-12-02)
 
 **Why:** the Agents screen launched tasks, but Justin's real use of an agent is a long, free-flowing
@@ -50,7 +95,8 @@ stay out of Tasks.
   optionally create it; writes agent.config, never overwrites one, rescans), and an uploaded avatar
   picture (Edit agent; downscaled to 128px, stored as a ≤60k data URL).
 - Project overview: three layout options designed (A agents-first, B cockpit, C activity stream) as
-  a private Design canvas for Justin to pick from; not built.
+  a private Design canvas for Justin to pick from. B was chosen and built (see "Project overview,
+  cockpit layout" above).
 
 **Not built yet:** tool-permission cards in chat (Live runs with the folder's command, so the
 default `--dangerously-skip-permissions` applies), file attachments in the composer, the

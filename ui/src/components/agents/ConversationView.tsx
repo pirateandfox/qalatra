@@ -241,7 +241,23 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
             {start > 0 && (
               <button type="button" className="aw-btn ghost aw-self-center" onClick={() => void loadEarlier()}>Load earlier ({start} more)</button>
             )}
-            {items.length === 0 && chat.pending.length === 0 && (
+            {chat.live_screen && (
+              <div className="aw-problem aw-live-screen" role="status">
+                <strong>
+                  {chat.live_screen.reason === 'no_claude' ? 'Claude isn’t running in this conversation’s terminal.'
+                    : chat.live_screen.reason === 'not_started' ? 'Claude’s terminal is waiting for you.'
+                    : 'Claude hasn’t picked up your message.'}
+                </strong>
+                <span className="aw-dim aw-small">
+                  {chat.live_screen.reason === 'no_claude'
+                    ? 'It may have exited or stopped at a prompt. This is what the terminal shows:'
+                    : 'It may be asking something in the terminal. This is what it shows:'}
+                </span>
+                <pre>{chat.live_screen.text}</pre>
+                <button type="button" className="aw-btn soft aw-self-start" disabled={busy === 'terminal'} onClick={() => void showTerminal()}>Open terminal</button>
+              </div>
+            )}
+            {items.length === 0 && chat.pending.length === 0 && !chat.live_screen && (
               <div className="aw-empty">
                 {conv.session_started ? 'This session has no messages yet.' : `Say something to start talking to ${agent.name}.`}
               </div>
@@ -251,7 +267,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
               <div key={p.job_id} className="aw-bubble-row is-user">
                 <div className="aw-bubble user is-pending">
                   {p.text ? <span className="aw-pre">{p.kind === 'wrap_up' ? 'Wrap-up routine' : p.text}</span> : null}
-                  <div className="aw-bubble-status">{p.status === 'queued' ? 'Queued' : 'Starting…'}</div>
+                  <div className="aw-bubble-status">{p.status === 'queued' ? 'Queued' : p.status === 'sent' ? 'Sent to the terminal' : 'Starting…'}</div>
                 </div>
               </div>
             ))}

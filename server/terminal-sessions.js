@@ -304,6 +304,22 @@ export function createTerminalManager({ dataDir, loadSettings }) {
     return { path: file }
   }
 
+  /** Pids of the processes in the session's panes (the shell each pane started). */
+  function panePids(id) {
+    try {
+      const out = runTmux(['list-panes', '-t', getSession(id).tmuxSession, '-F', '#{pane_pid}'])
+      return out.split('\n').map(Number).filter(n => Number.isInteger(n) && n > 0)
+    } catch { return [] }
+  }
+
+  /** The visible screen as plain text, trailing blank lines dropped. */
+  function captureScreen(id, { lines = 40 } = {}) {
+    try {
+      const out = runTmux(['capture-pane', '-p', '-J', '-t', getSession(id).tmuxSession, '-S', `-${Math.max(1, lines)}`])
+      return out.replace(/\s+$/, '')
+    } catch { return '' }
+  }
+
   function isRunning(id) {
     try { return tmuxSessionExists(getSession(id).tmuxSession) } catch { return false }
   }
@@ -343,6 +359,8 @@ export function createTerminalManager({ dataDir, loadSettings }) {
     saveImage,
     isRunning,
     sendText,
+    panePids,
+    captureScreen,
     close,
   }
 }

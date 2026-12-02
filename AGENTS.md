@@ -20,6 +20,7 @@ Qalatra is Justin's personal task management system: a local SQLite database own
 │   └── add-agent.js        ← "Add agent": writes agent.config in a folder inside the scan root, then the route rescans
 │   └── conversations.js    ← Conversations: long-running chats with one agent, separate from tasks (schema, turns as task-less agent_jobs, close/wrap-up marker)
 │   └── conversation-service.js ← Server side of conversations: send (Turns job or typed into a Live tmux session), pause, close, idle sweep, answer delivery
+│   └── live-session.js     ← Which Claude session runs in a Live terminal (pane process tree → <config>/sessions/<pid>.json)
 │   └── transcripts.js      ← Reads Claude session transcripts (~/.claude*/projects/…/<session>.jsonl) into chat items; cached incremental parse
 │   └── integrations/       ← Opt-in external orchestrators; flightdesk/ polls FlightDesk dispatches into jobs (see docs/flightdesk-integration.md)
 ├── db-worker.js            ← SQLite worker used by Qalatra Server; handles DB calls off the server event loop
@@ -500,7 +501,15 @@ it, because a shell-less reply profile cannot read the env var), never by a name
   The Claude session id is reserved at creation and passed as `--session-id` on the first turn, so
   the chat (read from the transcript, `server/transcripts.js`) is visible while that turn runs.
   Turns and Live share one session; while a Live tmux session is running, messages are typed into
-  it, never started as a second process. Conversation turns are **not capped**: they have their own
+  it, never started as a second process. A Live terminal started with a bypass-permissions command gets
+  `--settings '{"skipDangerousModePermissionPrompt":true}'` (unless the command brings its own
+  `--settings`), because the TUI's one-time confirmation is invisible to the chat. The chat follows
+  the session actually running in the Live terminal (`server/live-session.js`: the pane's process
+  tree matched against Claude's `<config>/sessions/<pid>.json`), so a Claude restarted by hand is
+  picked up. A message typed into a Live terminal shows as "Sent to the terminal" until the
+  transcript records it, and when the terminal can't be accounted for (no Claude, no transcript, or
+  a message unrecorded while Claude is idle) the transcript response carries `live_screen`, the
+  terminal's text, which the chat shows with Open terminal. Conversation turns are **not capped**: they have their own
   admission pass (`processConversations` in `server/job-scheduler.js`) that starts them at once,
   never takes a `maxConcurrentJobs` slot and ignores a 0 pause; one turn per conversation still
   holds. `wakeAgentJobs` runs it as soon as a turn is queued. Every Claude turn (and the Live TUI)

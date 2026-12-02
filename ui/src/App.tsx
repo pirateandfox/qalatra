@@ -502,6 +502,7 @@ function AppInner() {
                 selectedId={selectedId}
                 onSelect={id => setSelectedId(id)}
                 onMutate={() => load(date, true)}
+                onOpenAgent={(agentPath, conversationId) => { setAgentsFocus({ agentPath, conversationId }); setNav('agents'); setSelectedId(null) }}
               />
             ) : (
               <>

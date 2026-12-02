@@ -160,6 +160,15 @@ export function updateConversation(db, id, patch = {}) {
     sets.push('linked_task_id = ?'); args.push(tid)
   }
   if (patch.live_terminal_id !== undefined) { sets.push('live_terminal_id = ?'); args.push(patch.live_terminal_id || null) }
+  // A Live terminal found running a different Claude session than the reserved one (the first
+  // launch was quit and Claude restarted by hand): follow it, unless another conversation owns it.
+  if (patch.session_id !== undefined && patch.session_id !== current.session_id) {
+    const sid = String(patch.session_id || '')
+    if (!/^[a-zA-Z0-9-]{8,80}$/.test(sid)) throw fail(400, 'invalid session id')
+    const owner = db.prepare('SELECT id FROM conversations WHERE session_id = ? AND id != ?').get(sid, current.id)
+    if (owner) throw fail(409, 'That session belongs to another conversation')
+    sets.push('session_id = ?'); args.push(sid)
+  }
   if (patch.session_started !== undefined) { sets.push('session_started = ?'); args.push(patch.session_started ? 1 : 0) }
   if (patch.auto_title !== undefined && !current.title_chosen) {
     const t = cleanTitle(patch.auto_title)

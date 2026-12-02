@@ -167,8 +167,14 @@ export interface ConversationTranscript {
 export interface ConversationChat {
   conversation: Conversation
   transcript: ConversationTranscript
-  pending: { job_id: string; text: string | null; status: string; kind: string | null }[]
+  pending: { job_id: string; text: string | null; status: string; kind: string | null }[] // status 'sent': typed into a Live terminal, not yet recorded
   last_problem: { job_id: string; status: string; message: string; at: string | null } | null
+  /**
+   * A Live terminal the chat can't account for: no Claude running in it, no transcript yet, or a
+   * sent message Claude hasn't recorded while idle. `text` is the terminal's screen, usually a
+   * prompt waiting for a keypress.
+   */
+  live_screen?: { reason: 'no_claude' | 'not_started' | 'not_received'; text: string } | null
 }
 
 export interface FolderSession {

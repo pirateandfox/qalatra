@@ -18,6 +18,8 @@ import {
 import {
   readTranscript, findTranscript, listFolderSessions, encodeProjectDir, summarizeTool, _resetTranscriptCache,
 } from '../server/transcripts.js'
+import { withBypassPromptSkipped } from '../server/conversation-service.js'
+import { descendants, claudeSessionForPid, claudeSessionInPane } from '../server/live-session.js'
 
 function freshDb() {
   const db = new Database(':memory:')
@@ -247,6 +249,40 @@ const A = '/w/shi'
   assert.equal(got.open_task_count, 1)
   assert.deepEqual(listConversationTasks(db, c.id).map(t => t.id), ['a', 'b'], 'active first')
   assert.match(conversationSystemNote(c.id), new RegExp(`conversation_id: "${c.id}"`))
+}
+
+// ── Live terminals: bypass confirmation, following the running session ───────
+{
+  const skip = `--settings '{"skipDangerousModePermissionPrompt":true}'`
+  assert.equal(withBypassPromptSkipped('claude --dangerously-skip-permissions'), `claude --dangerously-skip-permissions ${skip}`)
+  assert.equal(withBypassPromptSkipped(`'node' '/x/fake.cjs' '--dangerously-skip-permissions'`), `'node' '/x/fake.cjs' '--dangerously-skip-permissions' ${skip}`, 'argv form')
+  assert.equal(withBypassPromptSkipped('claude --permission-mode bypassPermissions'), `claude --permission-mode bypassPermissions ${skip}`)
+  assert.equal(withBypassPromptSkipped('claude --model opus'), 'claude --model opus', 'no bypass: untouched')
+  assert.equal(withBypassPromptSkipped('claude --dangerously-skip-permissions-x'), 'claude --dangerously-skip-permissions-x', 'not a lookalike flag')
+  assert.equal(withBypassPromptSkipped(`claude --dangerously-skip-permissions --settings /s.json`), `claude --dangerously-skip-permissions --settings /s.json`, 'own --settings kept')
+
+  const db = freshDb()
+  const c = createConversation(db, { agent_path: A })
+  const other = createConversation(db, { agent_path: A })
+  const sid = '11111111-2222-3333-4444-555555555555'
+  assert.equal(updateConversation(db, c.id, { session_id: sid, session_started: true }).session_id, sid)
+  throwsStatus(() => updateConversation(db, other.id, { session_id: sid }), 409)
+  throwsStatus(() => updateConversation(db, other.id, { session_id: '../etc' }), 400)
+
+  const children = new Map([[10, [11]], [11, [12, 13]], [12, [14]]])
+  assert.deepEqual(descendants([10], children), [10, 11, 12, 13, 14])
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'qalatra-live-'))
+  fs.mkdirSync(path.join(cfg, 'sessions'))
+  fs.writeFileSync(path.join(cfg, 'sessions', '12.json'), JSON.stringify({ pid: 12, sessionId: 'aaaaaaaa-0000-0000-0000-000000000001', status: 'idle' }))
+  fs.writeFileSync(path.join(cfg, 'sessions', '14.json'), JSON.stringify({ pid: 14, sessionId: 'aaaaaaaa-0000-0000-0000-000000000002', status: 'busy' }))
+  fs.writeFileSync(path.join(cfg, 'sessions', '13.json'), JSON.stringify({ pid: 99, sessionId: 'aaaaaaaa-0000-0000-0000-000000000003' }))
+  assert.equal(claudeSessionForPid(13, { configDirs: [cfg] }), null, 'a record for another pid is ignored')
+  const found = claudeSessionInPane([10], { children, configDirs: [cfg] })
+  assert.equal(found.sessionId, 'aaaaaaaa-0000-0000-0000-000000000002', 'the deepest Claude wins (relaunched inside)')
+  assert.equal(found.status, 'busy')
+  assert.equal(claudeSessionInPane([13], { children, configDirs: [cfg] }), null, 'no Claude in the pane')
+  assert.equal(claudeSessionInPane([], { children, configDirs: [cfg] }), null)
+  fs.rmSync(cfg, { recursive: true, force: true })
 }
 
 console.log('test-conversations: ok')

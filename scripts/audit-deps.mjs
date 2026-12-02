@@ -56,6 +56,8 @@ const SCOPES = {
       ['GHSA-qv2w-fc3h-pm27', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
       ['GHSA-rgjp-p5j7-w36x', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
       ['GHSA-wpwg-r92p-fjjh', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-9hmx-4f52-v64x', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-xm6h-2993-3ch9', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
     ]),
   },
   mobile: {

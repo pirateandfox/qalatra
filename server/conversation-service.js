@@ -14,6 +14,7 @@ import path from 'path'
 import { readTranscript, transcriptExists, listFolderSessions } from './transcripts.js'
 import { stopAgentJob, isArgvCommand, commandHasPlaceholder, wakeAgentJobs } from './workers.js'
 import { inferRuntime } from './agent-runtimes.js'
+import { claudeSessionInPane } from './live-session.js'
 import { READY_TO_CLOSE, answerDeliveryMessage, conversationSystemNote } from './conversations.js'
 
 const DEFAULT_IDLE_MINUTES = 30
@@ -44,7 +45,18 @@ export function liveCommandFor(agentPath, settings = {}) {
   if (runtime !== 'claude') throw fail(400, `Live mode runs Claude Code; this agent's conversation command runs ${runtime}. Use Turns mode, or set conversation_command in agent.config.`)
   const base = isArgvCommand(chosen) ? chosen.map(shellQuote).join(' ') : String(chosen).trim()
   // Prompt-mode flags make no sense in a TUI.
-  return base.replace(/\s(-p|--print)(?=\s|$)/g, ' ').replace(/\s--output-format\s+\S+/g, ' ').trim()
+  const tui = base.replace(/\s(-p|--print)(?=\s|$)/g, ' ').replace(/\s--output-format\s+\S+/g, ' ').trim()
+  return withBypassPromptSkipped(tui)
+}
+
+// The command already asks for bypass mode, but the TUI still stops on a one-time "are you sure"
+// screen the chat cannot show, so a first Live message went nowhere. Claude's own setting skips it;
+// pass it for this process only rather than writing the user's settings file. A command that brings
+// its own --settings is left alone (two would not merge).
+const BYPASS_RE = /(^|[\s'"])(--dangerously-skip-permissions|--permission-mode[\s=]+['"]?bypassPermissions)(?=$|[\s'"])/
+export function withBypassPromptSkipped(command) {
+  if (!BYPASS_RE.test(command) || /(^|[\s'"])--settings(?=$|[\s='"])/.test(command)) return command
+  return `${command} --settings ${shellQuote(JSON.stringify({ skipDangerousModePermissionPrompt: true }))}`
 }
 
 // Refuse up front rather than queue a turn the launcher will fail with "Agent path does not exist".
@@ -109,6 +121,33 @@ export function createConversationService(ctx) {
     return Boolean(conv.live_terminal_id && terminalManager?.isRunning(conv.live_terminal_id))
   }
 
+  // What the chat sent into a Live terminal and when, until the transcript shows Claude got it.
+  // In memory only: after a server restart the transcript is the record again.
+  const liveSent = new Map() // conversation id -> { text, kind, at }
+
+  /** The Claude process in the conversation's Live terminal: { sessionId, status } or null. */
+  function liveClaude(conv) {
+    if (!terminalManager?.panePids) return null
+    try { return claudeSessionInPane(terminalManager.panePids(conv.live_terminal_id)) } catch { return null }
+  }
+
+  /**
+   * Follow the session that is really running in the Live terminal. The reserved id is lost when
+   * the first launch is quit and Claude is started again by hand; without this the chat watched a
+   * session that never existed and said it had no messages.
+   */
+  async function followLiveSession(conv) {
+    if (!liveRunning(conv)) return { conv, claude: null }
+    const claude = liveClaude(conv)
+    if (claude && claude.sessionId !== conv.session_id) {
+      try {
+        conv = await dbCall('updateConversationDb', conv.id, { session_id: claude.sessionId, session_started: true })
+        changed(conv.id)
+      } catch { /* another conversation owns it: keep ours */ }
+    }
+    return { conv, claude }
+  }
+
   function transcriptFor(conv, opts = {}) {
     return readTranscript(conv.session_id, { cwd: conv.agent_path, ...opts })
   }
@@ -125,7 +164,8 @@ export function createConversationService(ctx) {
         if (t.last_activity_at && t.last_activity_at > lastActivity) lastActivity = t.last_activity_at
       }
     }
-    const working = conv.running_turns > 0 || conv.queued_turns > 0 || (live && turnOpen)
+    const busy = live && liveClaude(conv)?.status === 'busy'
+    const working = conv.running_turns > 0 || conv.queued_turns > 0 || (live && (turnOpen || busy))
     const state = conv.status === 'closed' ? 'closed'
       : conv.open_questions > 0 ? 'needs_you'
       : working ? 'working'
@@ -171,10 +211,12 @@ export function createConversationService(ctx) {
     assertFolder(conv.agent_path)
     if (liveRunning(conv)) {
       terminalManager.sendText(conv.live_terminal_id, body)
+      liveSent.set(conv.id, { text: body, kind, at: Date.now() })
       conv = await dbCall('noteLiveMessageDb', conv.id, { text: body, kind })
     } else if (conv.mode === 'live') {
       const terminalId = startLive(conv, { message: body })
       await dbCall('updateConversationDb', conv.id, { live_terminal_id: terminalId })
+      liveSent.set(conv.id, { text: body, kind, at: Date.now() })
       conv = await dbCall('noteLiveMessageDb', conv.id, { text: body, kind })
     } else {
       conv = (await dbCall('queueConversationTurnDb', conv.id, { text: body, kind })).conversation
@@ -235,8 +277,10 @@ export function createConversationService(ctx) {
   }
 
   async function transcript(id, opts = {}) {
-    const conv = await dbCall('getConversationDb', id)
+    const followed = await followLiveSession(await dbCall('getConversationDb', id))
+    const conv = followed.conv
     const t = transcriptFor(conv, opts)
+    const live = liveView(conv, t, followed.claude)
     if (t?.title && !conv.title_chosen && t.title !== conv.title) {
       try { await dbCall('updateConversationDb', conv.id, { auto_title: t.title }) } catch {}
     }
@@ -245,9 +289,39 @@ export function createConversationService(ctx) {
       conversation: enrich(conv),
       transcript: t ?? { session_id: conv.session_id, total: 0, start: 0, items: [], title: null, last_activity_at: null, turn_open: false },
       // Turns waiting to run, and the newest turn if it failed — neither is in the transcript.
-      pending: jobs.filter(j => j.status === 'queued' || (j.status === 'running' && !t)).map(j => ({ job_id: j.id, text: j.user_message, status: j.status, kind: j.conversation_kind })),
+      pending: [
+        ...jobs.filter(j => j.status === 'queued' || (j.status === 'running' && !t)).map(j => ({ job_id: j.id, text: j.user_message, status: j.status, kind: j.conversation_kind })),
+        ...(live.pending ? [live.pending] : []),
+      ],
       last_problem: problemOf(jobs[0]),
+      live_screen: live.screen,
     }
+  }
+
+  /**
+   * For a running Live terminal: the message the chat sent that Claude has not recorded yet, and
+   * the terminal's screen when the chat can't explain what is happening — no Claude running in it,
+   * no transcript yet, or a sent message still unrecorded while Claude sits idle. That screen is
+   * usually a prompt waiting for a keypress (trust this folder, a login, a permission question).
+   */
+  function liveView(conv, t, claude) {
+    if (!liveRunning(conv)) { liveSent.delete(conv.id); return { pending: null, screen: null } }
+    const sent = liveSent.get(conv.id) ?? null
+    const lastUserAt = Math.max(0, ...(t?.items ?? []).filter(i => i.kind === 'user' && i.at).map(i => Date.parse(i.at) || 0))
+    const delivered = sent && lastUserAt >= sent.at - 5_000
+    if (delivered) liveSent.delete(conv.id)
+    const waiting = sent && !delivered ? sent : null
+    const pending = waiting ? { job_id: `live-${waiting.at}`, text: waiting.text, status: 'sent', kind: waiting.kind } : null
+    // Claude takes a few seconds to start and write its records; don't flash the screen meanwhile.
+    const settled = !sent || Date.now() - sent.at > 6_000
+    const stuck = !settled ? null
+      : !claude ? 'no_claude'
+      : !t ? 'not_started'
+      : waiting && Date.now() - waiting.at > 8_000 && claude.status !== 'busy' ? 'not_received'
+      : null
+    if (!stuck) return { pending, screen: null }
+    const text = terminalManager?.captureScreen?.(conv.live_terminal_id) ?? ''
+    return { pending, screen: text ? { reason: stuck, text } : null }
   }
 
   async function sessionsForFolder(agentPath) {

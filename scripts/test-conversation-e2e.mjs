@@ -61,12 +61,23 @@ const fs = require('fs'), path = require('path'), os = require('os'), readline =
 const args = process.argv.slice(2)
 fs.appendFileSync(process.env.FAKE_ARGS_LOG, JSON.stringify(['tui', ...args]) + '\\n')
 const val = f => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : null }
-const sid = val('--resume') || val('--session-id')
-const flagged = new Set(['--resume', '--session-id', '--append-system-prompt'])
+// Started by hand with no session flag, like a plain \`claude\`: a fresh session of its own.
+const sid = val('--resume') || val('--session-id') || require('crypto').randomUUID()
+const flagged = new Set(['--resume', '--session-id', '--append-system-prompt', '--settings'])
 const positional = args.filter((a, i) => !a.startsWith('--') && !flagged.has(args[i - 1]))
 const dir = path.join(os.homedir(), '.claude', 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'))
 const file = path.join(dir, sid + '.jsonl')
 fs.mkdirSync(dir, { recursive: true })
+// Like Claude Code: a record per interactive process, with its session and whether it is busy.
+const sessions = path.join(os.homedir(), '.claude', 'sessions')
+fs.mkdirSync(sessions, { recursive: true })
+const record = status => fs.writeFileSync(path.join(sessions, process.pid + '.json'), JSON.stringify({ pid: process.pid, sessionId: sid, cwd: process.cwd(), status }))
+record('idle')
+// Like Claude Code: bypass mode stops on a one-time confirmation unless the setting skips it, and
+// nothing is recorded until it is accepted.
+const settings = (() => { try { return JSON.parse(val('--settings') || '{}') } catch { return {} } })()
+let gated = args.includes('--dangerously-skip-permissions') && !settings.skipDangerousModePermissionPrompt
+if (gated) console.log('WARNING: Claude Code running in Bypass Permissions mode. 1. No, exit  2. Yes, I accept')
 const turn = (prompt, reply) => {
   const now = new Date().toISOString()
   fs.appendFileSync(file, [
@@ -74,9 +85,10 @@ const turn = (prompt, reply) => {
     { type: 'assistant', timestamp: now, message: { id: 'a' + Date.now(), content: [{ type: 'text', text: reply }], stop_reason: 'end_turn' } },
   ].map(l => JSON.stringify(l)).join('\\n') + '\\n')
 }
-if (positional.length) turn(positional[positional.length - 1], 'echo: ' + positional[positional.length - 1])
+if (positional.length && !gated) turn(positional[positional.length - 1], 'echo: ' + positional[positional.length - 1])
 readline.createInterface({ input: process.stdin }).on('line', line => {
   const text = line.replace(/\\x1b\\[20[01]~/g, '').trim()
+  if (gated) { if (text === '2') gated = false; return }
   if (text) turn(text, 'live: ' + text)
 })
 setInterval(() => {}, 1 << 30)
@@ -276,6 +288,57 @@ async function main() {
       const tuiCalls = fs.readFileSync(argsLog, 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(a => a[0] === 'tui')
       check(tuiCalls[0].includes('--session-id') && tuiCalls[1].includes('--resume'), `live starts then resumes: ${JSON.stringify(tuiCalls)}`)
       await api(`/conversations/${live.id}/pause`, { method: 'POST', body: '{}' })
+      liveId = null
+
+      // Bypass mode: the TUI's one-time confirmation is skipped, so the first message gets through.
+      const bypassPath = path.join(home, 'workspaces', 'live-bypass')
+      fs.mkdirSync(bypassPath, { recursive: true })
+      fs.writeFileSync(path.join(bypassPath, 'agent.config'), JSON.stringify({ name: 'Bypass', command: ['node', tui, '--dangerously-skip-permissions'], runtime: 'claude' }))
+      const { conversation: bypass } = await api('/conversations', { method: 'POST', body: JSON.stringify({ agent_path: bypassPath, mode: 'live', message: 'past the gate' }) })
+      liveId = bypass.id
+      await waitFor('bypass first prompt', async () => {
+        const { chat } = await api(`/conversations/${bypass.id}/transcript`)
+        return chat.transcript.items.some(i => i.kind === 'assistant' && i.text === 'echo: past the gate')
+      })
+      await api(`/conversations/${bypass.id}/pause`, { method: 'POST', body: '{}' })
+
+      // A terminal stuck at a prompt (here: the command brings its own --settings, so the gate
+      // shows): the chat shows the message as sent and the terminal's screen, not "no messages".
+      const gatePath = path.join(home, 'workspaces', 'live-gate')
+      fs.mkdirSync(gatePath, { recursive: true })
+      fs.writeFileSync(path.join(gatePath, 'agent.config'), JSON.stringify({ name: 'Gate', command: ['node', tui, '--dangerously-skip-permissions', '--settings', '{}'], runtime: 'claude' }))
+      const { conversation: gate } = await api('/conversations', { method: 'POST', body: JSON.stringify({ agent_path: gatePath, mode: 'live', message: 'stuck behind a prompt' }) })
+      liveId = gate.id
+      const early = (await api(`/conversations/${gate.id}/transcript`)).chat
+      check(early.pending.some(p => p.status === 'sent' && p.text === 'stuck behind a prompt'), `sent message shows at once: ${JSON.stringify(early.pending)}`)
+      check(!early.live_screen, 'no screen while Claude is still starting')
+      const stuck = await waitFor('terminal screen', async () => {
+        const { chat } = await api(`/conversations/${gate.id}/transcript`)
+        return chat.live_screen ? chat : null
+      }, 15_000)
+      check(stuck.live_screen.reason === 'not_started' && stuck.live_screen.text.includes('Bypass Permissions mode'), `screen shown: ${JSON.stringify(stuck.live_screen)}`)
+
+      // Claude quit and started again by hand in the same terminal, on a session of its own: the
+      // chat follows the session that is really running.
+      const reserved = gate.session_id
+      const term = (await api(`/conversations/${gate.id}`)).conversation.live_terminal_id
+      const tmuxName = `qalatra_${term.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 48)}`
+      const tmux = (await import('child_process')).spawnSync
+      tmux('tmux', ['send-keys', '-t', tmuxName, 'C-c'])
+      await new Promise(r => setTimeout(r, 500))
+      tmux('tmux', ['send-keys', '-t', tmuxName, `node ${tui}`, 'C-m'])
+      const followed = await waitFor('followed relaunch', async () => {
+        const { conversation } = await api(`/conversations/${gate.id}/transcript`).then(r => r.chat)
+        return conversation.session_id !== reserved ? conversation : null
+      }, 15_000)
+      await api(`/conversations/${gate.id}/messages`, { method: 'POST', body: JSON.stringify({ text: 'after relaunch' }) })
+      const after = await waitFor('relaunched chat', async () => {
+        const { chat } = await api(`/conversations/${gate.id}/transcript`)
+        return chat.transcript.items.some(i => i.kind === 'assistant' && i.text === 'live: after relaunch') ? chat : null
+      })
+      check(after.transcript.session_id === followed.session_id && !after.live_screen, `chat reads the relaunched session: ${after.transcript.session_id}`)
+      check(!after.pending.some(p => p.status === 'sent'), 'sent message clears once recorded')
+      await api(`/conversations/${gate.id}/pause`, { method: 'POST', body: '{}' })
       liveId = null
     }
 

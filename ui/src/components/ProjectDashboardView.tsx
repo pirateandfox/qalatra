@@ -1,14 +1,15 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { fetchProjectSummaries, fetchProjectDetail, fetchAgentsDb, createProjectExplicit, renameProject, setProjectContext, archiveProject, deleteProject, updateProject, rescanAgents, type ProjectSummary, type ProjectDetail, type AgentRecord } from '../api'
+import { fetchProjectSummaries, fetchAgentsDb, createProjectExplicit, rescanAgents, type ProjectSummary, type AgentRecord } from '../api'
 import { useContexts } from '../lib/ContextsProvider'
-import TaskRow from './TaskRow'
-import TaskSection from './TaskSection'
+import ProjectOverview from './ProjectOverview'
 import './ProjectDashboardView.css'
 
 interface Props {
   selectedId: string | null
   onSelect: (id: string) => void
   onMutate: () => void
+  /** Open an agent (and optionally a conversation) on the Agents screen. */
+  onOpenAgent?: (agentPath: string, conversationId?: string | null) => void
 }
 
 function displayContextLabel(context: string, getLabel: (slug: string) => string) {
@@ -164,23 +165,6 @@ function ProjectList({ onDrillIn, onShowContextAgents }: {
   )
 }
 
-function CollapsibleSection({ title, icon, count, children, defaultOpen = false }: {
-  title: string; icon: string; count: number; children: React.ReactNode; defaultOpen?: boolean
-}) {
-  const [open, setOpen] = useState(defaultOpen)
-  if (count === 0) return null
-  return (
-    <div className="proj-detail-section">
-      <button className="proj-detail-toggle" onClick={() => setOpen(o => !o)}>
-        <span>{open ? '▾' : '▸'}</span>
-        <span>{icon} {title}</span>
-        <span className="count">{count}</span>
-      </button>
-      {open && <div>{children}</div>}
-    </div>
-  )
-}
-
 function AgentsSection({ agents }: { agents: AgentRecord[] }) {
   return (
     <div className="proj-detail-section">
@@ -253,185 +237,39 @@ function ContextAgentsView({ context, onBack }: { context: string; onBack: () =>
   )
 }
 
-function ProjectDetailView({ name, selectedId, onSelect, onMutate, onBack, onRename }: {
-  name: string
-  selectedId: string | null
-  onSelect: (id: string) => void
-  onMutate: () => void
-  onBack: () => void
-  onRename: (newName: string) => void
-}) {
-  const [detail, setDetail] = useState<ProjectDetail | null>(null)
-  const [renaming, setRenaming] = useState(false)
-  const [renameInput, setRenameInput] = useState(name)
-  const renameInputRef = useRef<HTMLInputElement>(null)
-  const { contexts } = useContexts()
-
-  const load = useCallback(async () => {
-    const d = await fetchProjectDetail(name)
-    setDetail(d)
-  }, [name])
-
-  useEffect(() => { load() }, [load])
-  useEffect(() => { if (renaming) { setRenameInput(name); renameInputRef.current?.focus() } }, [renaming, name])
-
-  async function handleRename() {
-    const newName = renameInput.trim()
-    if (!newName || newName === name) { setRenaming(false); return }
-    const result = await renameProject(name, newName)
-    setRenaming(false)
-    onRename(newName)
-    if (result.merged) onMutate()
-  }
-
-  async function handleContextChange(ctx: string) {
-    await setProjectContext(name, ctx)
-    load()
-    onMutate()
-  }
-
-  async function handleArchive() {
-    if (!window.confirm(`Archive project "${name}"? It will be hidden from the list but tasks are kept.`)) return
-    await archiveProject(name)
-    onBack()
-    onMutate()
-  }
-
-  async function handleDelete() {
-    if (!window.confirm(`Delete project "${name}"? Tasks will remain but lose their project assignment.`)) return
-    await deleteProject(name)
-    onBack()
-    onMutate()
-  }
-
-  if (!detail) return <div style={{ color: 'var(--muted)', padding: '40px', textAlign: 'center' }}>Loading…</div>
-
-  const total = detail.active.length + detail.coding.length + detail.backlog.length
-
-  return (
-    <div className="proj-detail">
-      <div className="proj-detail-header">
-        <button className="proj-back-btn" onClick={onBack}>‹ Projects</button>
-        <div className="proj-detail-title" style={{ flex: 1 }}>
-          {renaming ? (
-            <input
-              ref={renameInputRef}
-              className="detail-inline-input"
-              style={{ fontSize: 15, fontWeight: 600, flex: 1 }}
-              value={renameInput}
-              onChange={e => setRenameInput(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') handleRename(); if (e.key === 'Escape') setRenaming(false) }}
-              onBlur={handleRename}
-            />
-          ) : (
-            <>
-              <span className="proj-name" style={{ cursor: 'pointer' }} onClick={() => setRenaming(true)} title="Click to rename">
-                {detail.name}
-              </span>
-              <button
-                className="proj-back-btn"
-                style={{ fontSize: 11 }}
-                onClick={() => setRenaming(true)}
-              >Rename</button>
-            </>
-          )}
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <button
-            className="proj-back-btn"
-            style={detail.isRepo ? { fontSize: 11, background: 'color-mix(in srgb, var(--accent) 18%, transparent)', color: 'var(--accent)', borderColor: 'var(--accent)' } : { fontSize: 11 }}
-            onClick={async () => {
-              const next = !detail.isRepo
-              await updateProject(name, { is_repo: next ? 1 : 0 })
-              setDetail(d => d ? { ...d, isRepo: next } : d)
-            }}
-          >&lt;/&gt; {detail.isRepo ? 'repo ✓' : 'repo'}</button>
-          <select
-            className="detail-select"
-            style={{ fontSize: 11 }}
-            value={detail.context ?? ''}
-            onChange={e => handleContextChange(e.target.value)}
-          >
-            <option value="">No context</option>
-            {contexts.map(c => (
-              <option key={c.slug} value={c.slug}>{c.label}</option>
-            ))}
-          </select>
-          <button
-            className="proj-back-btn"
-            style={{ fontSize: 11, color: 'var(--muted)' }}
-            onClick={handleArchive}
-          >Archive</button>
-          <button
-            className="proj-back-btn"
-            style={{ fontSize: 11, color: '#ef4444', borderColor: '#ef4444' }}
-            onClick={handleDelete}
-          >Delete</button>
-        </div>
-      </div>
-
-      <AgentsSection agents={detail.agents} />
-
-      {total === 0 && detail.doneRecent.length === 0 && (
-        <div className="empty-state">No open tasks for this project.</div>
-      )}
-
-      {detail.active.length > 0 && (
-        <section className="task-section">
-          <h2>Active <span className="count">{detail.active.length}</span></h2>
-          {detail.active.map(t => (
-            <TaskRow key={t.id} task={t} selected={selectedId === t.id} onSelect={onSelect} onMutate={() => { load(); onMutate() }} />
-          ))}
-        </section>
-      )}
-
-      {detail.coding.length > 0 && (
-        <section className="task-section">
-          <h2>⌨ Code <span className="count">{detail.coding.length}</span></h2>
-          {detail.coding.map(t => (
-            <TaskRow key={t.id} task={t} selected={selectedId === t.id} onSelect={onSelect} onMutate={() => { load(); onMutate() }} />
-          ))}
-        </section>
-      )}
-
-      <CollapsibleSection title="Backlog" icon="≡" count={detail.backlog.length} defaultOpen={detail.active.length === 0 && detail.coding.length === 0}>
-        <TaskSection title="" icon="" tasks={detail.backlog} hideHeader selectedId={selectedId} onSelect={onSelect} onMutate={() => { load(); onMutate() }} />
-      </CollapsibleSection>
-
-      <CollapsibleSection title="Done recently" icon="✅" count={detail.doneRecent.length}>
-        <TaskSection title="" icon="" tasks={detail.doneRecent} hideHeader selectedId={selectedId} onSelect={onSelect} onMutate={() => { load(); onMutate() }} />
-      </CollapsibleSection>
-    </div>
-  )
-}
-
-export default function ProjectDashboardView({ selectedId, onSelect, onMutate }: Props) {
+export default function ProjectDashboardView({ selectedId, onSelect, onMutate, onOpenAgent }: Props) {
   const [drillTarget, setDrillTarget] = useState<
     { type: 'project'; name: string } |
     { type: 'context-agents'; context: string } |
     null
   >(null)
 
+  // The project overview is a full-width page like the Agents screen; the list views keep the task column.
+  if (drillTarget?.type === 'project') {
+    return (
+      <ProjectOverview
+        name={drillTarget.name}
+        onOpenAgent={onOpenAgent}
+        selectedId={selectedId}
+        onSelect={onSelect}
+        onMutate={onMutate}
+        onBack={() => setDrillTarget(null)}
+        onRename={newName => setDrillTarget({ type: 'project', name: newName })}
+      />
+    )
+  }
+
   return (
     <div className="task-list-container">
-      {drillTarget?.type === 'project'
-        ? <ProjectDetailView
-            name={drillTarget.name}
-            selectedId={selectedId}
-            onSelect={onSelect}
-            onMutate={onMutate}
+      {drillTarget?.type === 'context-agents'
+        ? <ContextAgentsView
+            context={drillTarget.context}
             onBack={() => setDrillTarget(null)}
-            onRename={newName => setDrillTarget({ type: 'project', name: newName })}
           />
-        : drillTarget?.type === 'context-agents'
-          ? <ContextAgentsView
-              context={drillTarget.context}
-              onBack={() => setDrillTarget(null)}
-            />
-          : <ProjectList
-              onDrillIn={name => setDrillTarget({ type: 'project', name })}
-              onShowContextAgents={context => setDrillTarget({ type: 'context-agents', context })}
-            />
+        : <ProjectList
+            onDrillIn={name => setDrillTarget({ type: 'project', name })}
+            onShowContextAgents={context => setDrillTarget({ type: 'context-agents', context })}
+          />
       }
     </div>
   )

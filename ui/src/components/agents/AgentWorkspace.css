@@ -387,3 +387,51 @@ button.aw-summary-tile { cursor: pointer; }
   .aw-add-agent-fields { grid-template-columns: 1fr; }
   .aw-agent-row .aw-chip, .aw-agent-row-time { display: none; }
 }
+
+/* ── One project, cockpit layout (design B) ──────────────────────────────── */
+.pv-page { gap: 22px; }
+.pv-head { display: flex; flex-direction: column; gap: 12px; }
+.pv-head-row { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.pv-head-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pv-title { cursor: text; font-size: 34px; font-weight: 700; }
+.pv-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pv-talk { background: var(--text); color: var(--bg); }
+.pv-menu-agent { display: flex !important; align-items: center; gap: 10px; }
+.pv-manage { min-width: 220px; }
+.pv-manage-field { display: flex; flex-direction: column; gap: 4px; padding: 6px 12px 8px; font-size: 12px; color: var(--muted); }
+.pv-manage-field .aw-input { min-height: 34px; padding: 4px 8px; font-size: 13px; }
+.aw-menu button.pv-danger { color: #f87171; }
+.pv-add { display: flex; gap: 8px; max-width: 640px; }
+.pv-columns { width: 100%; display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+.pv-left { flex: 1 1 320px; max-width: 420px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.pv-right { flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+/* Stack by the page's own width (sidebar and task panel take room), questions and tasks first. */
+.pv-columns { container-type: inline-size; }
+@container (max-width: 880px) { .pv-left { max-width: none; } .pv-right { order: -1; } }
+.pv-gap { margin-top: 10px; }
+.pv-agent { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; cursor: pointer; }
+.pv-agent:hover { transform: translateY(-1px); }
+.pv-agent:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.pv-agent-top { display: flex; align-items: center; gap: 12px; }
+.pv-agent-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pv-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-agent-foot { display: flex; justify-content: space-between; gap: 8px; }
+.pv-conv-avatar { padding-left: 8px; display: inline-flex; }
+.pv-act { display: flex; align-items: flex-start; gap: 12px; padding: 7px 6px; border: none; border-radius: 12px; background: none; color: var(--text); font: inherit; text-align: left; }
+.pv-act:not(:disabled) { cursor: pointer; }
+.pv-act:not(:disabled):hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.pv-act-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pv-act-text { font-size: 14px; }
+.pv-questions { display: flex; flex-direction: column; gap: 14px; }
+.pv-tasks { padding: 10px 8px 12px; border-radius: 22px; background: var(--aw-tile-bg); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 6%, transparent); }
+.pv-tasks-head { padding: 6px 12px 4px; }
+.pv-none { padding: 12px; }
+.pv-group { padding: 4px 0; }
+.pv-group-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 12px; border: none; border-radius: 12px; background: none; color: var(--text); font: inherit; font-size: 15px; cursor: pointer; text-align: left; }
+.pv-group-head:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.pv-caret { width: 12px; color: var(--muted); font-size: 12px; }
+@media (max-width: 640px) { .aw-page.pv-page { padding: 20px 14px 40px; } .pv-title { font-size: 28px; } }
+
+/* A Live terminal the chat can't account for: show what it's showing. */
+.aw-problem.aw-live-screen { background: color-mix(in srgb, var(--aw-working) 12%, transparent); }
+.aw-problem.aw-live-screen pre { color: var(--text); white-space: pre; max-height: 320px; padding: 10px; border-radius: 10px; background: color-mix(in srgb, var(--text) 6%, transparent); }
