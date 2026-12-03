@@ -435,8 +435,20 @@ jobs still serialize. `server/worktrees.js` owns it:
   runs), and a task that already has a session from a run in the folder (`run_cwd` NULL or the
   folder) — it could not resume from a new cwd, so it finishes where it started.
 - Removed (`git worktree remove --force` + `prune`) when the FlightDesk integration closes the task,
-  and by a 6-hourly sweep after `worktreeIdleDays` (setting, default 7) with no job. Never while a
-  job for that task is queued or running; creation and removal share a per-worktree lock.
+  and by an hourly sweep: at once when every task that ran in it is closed (done, archived, deleted
+  or gone; `worktreeTasksFinished`), which catches tasks closed by hand and failed removals, and
+  otherwise after `worktreeIdleDays` (setting, default 7) with no job. A folder git no longer tracks
+  ("is not a working tree", its record pruned) is deleted directly, only when it is a direct child
+  of `<repo>/.qalatra-worktrees`. Never while a job for that task is queued or running; creation
+  and removal share a per-worktree lock.
+- Docker: before removal, a Compose project that is the worktree's **own** (every compose file
+  inside it, no container bind-mounting anything outside it) is brought down with `down -v`. A
+  project also run from elsewhere is left running: mi-core's stack is one project ("mi-core") with
+  fixed container names and data in the main checkout, so stopping it would take down the shared dev
+  database. Files a container left root-owned (rm fails EACCES/EPERM/ENOTEMPTY) are deleted through
+  `docker run --rm -v <worktree>:/w alpine:3`, only for a real folder (not a symlink) directly under
+  `.qalatra-worktrees`; without Docker the result is `rm_failed` saying so. Removal logs the space
+  reclaimed.
 - The agent scan skips `.qalatra-worktrees`. `folderHasRunningJob`, the session-op gate, looks at
   the base key but only counts a running job for the op's own task (`task_ref` = the request's
   `taskId`), a job with no task identity (heartbeat, manual run), or a job on the op's session. A

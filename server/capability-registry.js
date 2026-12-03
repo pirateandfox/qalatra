@@ -4,7 +4,12 @@ import path from 'path'
 
 const JSON_ARRAY_FIELDS = ['provider_support', 'trigger_phrases', 'aliases']
 const JSON_OBJECT_FIELDS = ['permission_profile', 'metadata']
-const SECRET_PATH_RE = /(^|[/\\])(\.env|.*\.(pem|key|p8)|.*(password|secret|credential|token).*)$/i
+// Files that may hold credentials. Never registered as an agent's file, inferred or configured:
+// registered files are indexed for search and can be bundled into what an agent is given.
+// Covers .env and its variants (.env.local, .env.production), direnv's .envrc, keys and certificates, SSH private
+// keys, and anything named for a password, secret, credential or token.
+// The file name alone is matched: a folder named "token-service" does not make its files secret.
+export const SECRET_PATH_RE = /(^|[/\\])(\.env(\.[^/\\]*)?|\.envrc|[^/\\]*\.(pem|key|p8|p12|pfx)|id_(rsa|dsa|ecdsa|ed25519)|[^/\\]*(password|secret|credential|token)[^/\\]*)$/i
 
 function hashText(text) {
   return crypto.createHash('sha256').update(text).digest('hex')
@@ -99,6 +104,11 @@ function explicitCapabilityFiles(agentDir, capabilityBlock = {}) {
       const abs = path.isAbsolute(originalPath)
         ? normalizePath(originalPath)
         : normalizePath(path.resolve(agentDir, originalPath))
+      // Listing a secret file explicitly does not make it safe to register (see SECRET_PATH_RE).
+      if (SECRET_PATH_RE.test(abs)) {
+        console.warn(`[capabilities] ${agentDir}: skipped files entry "${originalPath}"; it looks like a credentials file, which is never registered`)
+        return null
+      }
       return {
         path: abs,
         role: f.role || fileRoleFor(originalPath),
@@ -112,6 +122,7 @@ function explicitCapabilityFiles(agentDir, capabilityBlock = {}) {
         },
       }
     })
+    .filter(Boolean)
 }
 
 function mergeCapabilityFiles(explicitFiles, inferredFiles) {

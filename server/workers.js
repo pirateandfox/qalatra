@@ -16,6 +16,7 @@ import { syncThreadPeers } from './thread-peers.js'
 import { createScopeMemoryMonitor, formatOomNotice, isOomKill } from './agent-memory.js'
 import { abandonedWork, EXITED_WITH_CHILDREN, formatAbandonedNotice } from './agent-leftovers.js'
 import { promptArgError } from './agent-prompt.js'
+import { sessionConfigDir } from './transcripts.js'
 import {
   agentRunDir, prepareRunDir, runFiles, writeRunMeta, readRunMeta, readExitStatus, removeRunDir, sweepRunDirs,
   withExitRecorder, processStartTime, runProcessAlive, createFileTail, lastOutputAt,
@@ -702,14 +703,14 @@ export function startBackgroundWorkers(ctx) {
     .then(() => processAgentJobs({ dbCall, loadSettings, notify, dataDir: ctx.dataDir }))
     .catch(err => console.error(`[workers] admission pass failed: ${err.message}`)), 30_000)
   setInterval(() => autoRunAgents({ dbCall }).catch(() => {}), 5 * 60_000)
-  // Per-task worktrees (agent.config `worktrees: true`) that ran nothing for worktreeIdleDays go,
-  // so an abandoned task does not hold a checkout forever. Finished FlightDesk tasks are removed
-  // sooner, when the integration closes them.
+  // Per-task worktrees (agent.config `worktrees: true`): a finished task's goes on the next pass
+  // (the FlightDesk integration also removes it when it closes the task), and one that ran nothing
+  // for worktreeIdleDays goes, so an abandoned task does not hold a checkout forever.
   const sweepWorktrees = () => sweepIdleWorktrees({ dbCall, idleDays: Number(loadSettings().worktreeIdleDays) || 7 })
-    .then(r => { if (r.removed) console.error(`[workers] removed ${r.removed} idle worktree(s)`) })
+    .then(r => { if (r.removed) console.error(`[workers] removed ${r.removed} worktree(s): ${r.finished} finished, ${r.removed - r.finished} idle`) })
     .catch(err => console.error(`[workers] worktree sweep failed: ${err.message}`))
   setTimeout(sweepWorktrees, 10 * 60_000)
-  setInterval(sweepWorktrees, 6 * 60 * 60_000)
+  setInterval(sweepWorktrees, 60 * 60_000)
   // Threads with no message for threads.abandonAfterDays close as 'abandoned'; expired ones close too.
   const sweepThreads = () => dbCall('sweepThreadsDb', { days: threadSettings(loadSettings()).abandonAfterDays })
     .then(r => { if (r.abandoned || r.expired) console.error(`[threads] closed ${r.abandoned} abandoned, ${r.expired} expired thread(s)`) })
@@ -1062,6 +1063,14 @@ async function launchAgentJob({ dbCall, notify, job, settings, release, dataDir 
     if (worktree) agentEnv.QALATRA_WORKTREE = worktree.worktree
     Object.assign(agentEnv, externalEnv(job))
     agentEnv.QALATRA_EXIT_FILE = run.files.exit
+    // A resumed session runs under the Claude profile that holds it (see sessionConfigDir).
+    if (job.prevSessionId) {
+      const profile = sessionConfigDir(job.prevSessionId, { cwd: runCwd, currentDir: agentEnv.CLAUDE_CONFIG_DIR })
+      if (profile) {
+        agentEnv.CLAUDE_CONFIG_DIR = profile
+        console.log(`[workers] job ${job.id}: resuming session ${job.prevSessionId} from ${profile}, the Claude profile that holds it`)
+      }
+    }
 
     // POSIX spawn shared by every command form: the exit recorder runs inside the per-job scope (so
     // it is killed with the run and is the tracked pid), and the scope wraps the whole invocation.

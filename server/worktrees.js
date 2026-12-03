@@ -202,6 +202,12 @@ async function withLock(key, fn) {
   }
 }
 
+/** `worktree` is exactly <repoRoot>/.qalatra-worktrees/<name>: the only thing ever deleted by hand. */
+function isOwnWorktreeDir(repoRoot, worktree) {
+  const parent = path.join(repoRoot, WORKTREES_DIR)
+  return path.dirname(path.resolve(worktree)) === path.resolve(parent) && path.basename(worktree) !== '..'
+}
+
 function isWorktree(dir) {
   try { return fs.statSync(path.join(dir, '.git')).isFile() } catch { return false }
 }
@@ -252,23 +258,169 @@ export async function ensureTaskWorktree({ agentPath, taskRef, cfg = null, meta 
   })
 }
 
+/** Run a command; resolves { stdout } or rejects with the command's stderr as the message. */
+function run(cmd, args, { cwd, timeout = 60_000 } = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { cwd, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) reject(Object.assign(new Error(String(stderr || '').trim() || err.message), { stdout: String(stdout ?? ''), code: err.code }))
+      else resolve({ stdout: String(stdout) })
+    })
+  })
+}
+
+// A nested file this user cannot delete surfaces from fs.rmSync as ENOTEMPTY on the top folder.
+const PERMISSION_ERROR = /EACCES|EPERM|ENOTEMPTY|permission denied|operation not permitted|not empty/i
+// Deletes everything inside the mounted folder as root. The folder itself stays (it is the mount
+// point); the Qalatra user removes it afterwards, since it owns the parent.
+const DOCKER_IMAGE = 'alpine:3'
+
+/** Is the Docker daemon reachable with this user's CLI? */
+async function dockerAvailable(exec) {
+  try { await exec('docker', ['version', '--format', '{{.Server.Version}}'], { timeout: 15_000 }); return true } catch { return false }
+}
+
+/**
+ * Stop the Compose projects that belong to this worktree alone (a task's own dev stack), so no
+ * container keeps writing into it or holds its files. A project belongs to it only when every one
+ * of its compose files is inside the worktree and none of its containers bind-mounts anything
+ * outside it. One project name is often shared: mi-core's stack is a single project ("mi-core")
+ * started from the main checkout and from worktrees, with fixed container names and data in the
+ * main checkout, so `down -v` there would stop the shared dev database and delete shared volumes.
+ * Those are left running. Failures are logged, never fatal: removal goes ahead either way.
+ */
+async function stopComposeStacks(worktree, { exec, log }) {
+  // Docker reports resolved paths; the worktree may be named through a symlink (/var → /private/var).
+  let real = worktree
+  try { real = fs.realpathSync(worktree) } catch {}
+  const roots = [...new Set([worktree, real])]
+  const inside = p => typeof p === 'string' && roots.some(r => p === r || p.startsWith(r + path.sep))
+  let projects = []
+  try {
+    const { stdout } = await exec('docker', ['compose', 'ls', '--all', '--format', 'json'], { timeout: 30_000 })
+    projects = JSON.parse(stdout || '[]')
+  } catch (err) {
+    log.error?.(`[worktrees] could not list Compose projects for ${worktree}: ${err.message}`)
+    return
+  }
+  for (const p of projects) {
+    const files = String(p.ConfigFiles ?? '').split(',').map(f => f.trim()).filter(Boolean)
+    if (!p.Name || !files.some(inside)) continue
+    if (!files.every(inside)) {
+      log.error?.(`[worktrees] left Compose project ${p.Name} running: it is also run from outside ${worktree}`)
+      continue
+    }
+    let mounts = []
+    try {
+      const ids = (await exec('docker', ['ps', '-aq', '--filter', `label=com.docker.compose.project=${p.Name}`], { timeout: 30_000 })).stdout.split(/\s+/).filter(Boolean)
+      if (ids.length) {
+        const { stdout } = await exec('docker', ['inspect', '--format', '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}}{{println}}{{end}}{{end}}', ...ids], { timeout: 30_000 })
+        mounts = stdout.split('\n').map(m => m.trim()).filter(Boolean)
+      }
+    } catch (err) {
+      log.error?.(`[worktrees] left Compose project ${p.Name} running: could not inspect its containers: ${err.message}`)
+      continue
+    }
+    const outside = mounts.filter(m => !inside(m))
+    if (outside.length) {
+      log.error?.(`[worktrees] left Compose project ${p.Name} running: it uses ${outside[0]}, outside ${worktree}`)
+      continue
+    }
+    try {
+      await exec('docker', ['compose', '-p', p.Name, 'down', '-v', '--remove-orphans'], { cwd: worktree, timeout: 180_000 })
+      log.error?.(`[worktrees] stopped Compose project ${p.Name}, which ran from ${worktree}`)
+    } catch (err) {
+      log.error?.(`[worktrees] docker compose down for ${p.Name} (${worktree}) failed: ${err.message}`)
+    }
+  }
+}
+
+/** Size of a folder in bytes (du; what it cannot read is left out), or null. */
+async function folderSize(dir, exec) {
+  let stdout = ''
+  try { stdout = (await exec('du', ['-sk', dir], { timeout: 120_000 })).stdout } catch (err) { stdout = err.stdout ?? '' }
+  const kb = Number.parseInt(stdout.trim().split(/\s+/)[0], 10)
+  return Number.isFinite(kb) ? kb * 1024 : null
+}
+
+function formatSize(bytes) {
+  if (bytes == null) return 'unknown size'
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(0)} MB`
+  return `${Math.ceil(bytes / 1024)} KB`
+}
+
+/**
+ * Delete a leftover worktree folder that git did not (or could not) delete. A container in the
+ * task's dev stack can leave root-owned files (a Postgres data dir) that the Qalatra user cannot
+ * delete; those go through a throwaway root container instead. The Qalatra user is in the docker
+ * group on fleet boxes, so it may. Only ever a real directory that is a direct child of the repo's
+ * worktrees folder, never a symlink, so the bind mount cannot point anywhere else.
+ */
+async function deleteLeftover(repoRoot, worktree, { exec, log }) {
+  try {
+    fs.rmSync(worktree, { recursive: true, force: true })
+    return { ok: true }
+  } catch (rmErr) {
+    if (!PERMISSION_ERROR.test(`${rmErr.code ?? ''} ${rmErr.message}`)) return { ok: false, error: rmErr.message }
+    const stat = fs.lstatSync(worktree, { throwIfNoEntry: false })
+    const parent = path.join(repoRoot, WORKTREES_DIR)
+    const real = stat && !stat.isSymbolicLink() && stat.isDirectory() ? fs.realpathSync(worktree) : null
+    if (!real || path.dirname(real) !== fs.realpathSync(parent)) {
+      return { ok: false, error: `${rmErr.message} (not deleting through Docker: not a plain folder under ${parent})` }
+    }
+    if (!(await dockerAvailable(exec))) {
+      return { ok: false, error: `${rmErr.message}. Some files are owned by another user (often root, from a Docker container) and Docker is not available to delete them; remove ${worktree} by hand.` }
+    }
+    try {
+      await exec('docker', ['run', '--rm', '--network', 'none', '-v', `${real}:/w`, DOCKER_IMAGE,
+        'find', '/w', '-mindepth', '1', '-maxdepth', '1', '-exec', 'rm', '-rf', '{}', '+'], { timeout: 600_000 })
+      fs.rmSync(worktree, { recursive: true, force: true })
+      log.error?.(`[worktrees] deleted files in ${worktree} that the Qalatra user could not (through a Docker container)`)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: `${rmErr.message}; deleting through Docker also failed: ${err.message}` }
+    }
+  }
+}
+
 /**
  * Remove a worktree unless a queued or running job still needs it. The check runs inside the same
  * lock creation takes, so it cannot race a job that is being launched into this worktree.
+ * `exec` runs docker/du (injectable for tests).
  */
-export async function removeWorktree({ repoRoot, worktree, isBusy, log = console }) {
+export async function removeWorktree({ repoRoot, worktree, isBusy, log = console, exec: execArg }) {
+  const exec = execArg ?? run
   return withLock(worktree, async () => {
     if (!fs.existsSync(worktree)) return { removed: false, reason: 'missing' }
     if (await isBusy()) return { removed: false, reason: 'job_pending' }
+    const own = isOwnWorktreeDir(repoRoot, worktree)
+    if (own && (await dockerAvailable(exec))) await stopComposeStacks(worktree, { exec, log })
+    const size = await folderSize(worktree, exec)
+    let gitErr = null
     try {
       await gitRetryingLocks(['worktree', 'remove', '--force', worktree], { cwd: repoRoot })
     } catch (err) {
-      log.error?.(`[worktrees] git worktree remove ${worktree} failed: ${err.message}`)
-      return { removed: false, reason: 'git_failed', error: err.message }
+      gitErr = err
+    }
+    if (fs.existsSync(worktree)) {
+      // Left behind: git no longer knows the folder (its record was pruned, or the repo was
+      // re-cloned), or it could not delete files owned by another user. It is still Qalatra's own
+      // folder, so delete it directly, but only a direct child of the repo's worktrees folder.
+      const recoverable = !gitErr || /not a working tree/i.test(gitErr.message) || PERMISSION_ERROR.test(gitErr.message)
+      if (!own || !recoverable) {
+        const message = gitErr?.message ?? 'git left the folder in place'
+        log.error?.(`[worktrees] git worktree remove ${worktree} failed: ${message}`)
+        return { removed: false, reason: 'git_failed', error: message }
+      }
+      const deleted = await deleteLeftover(repoRoot, worktree, { exec, log })
+      if (!deleted.ok) {
+        log.error?.(`[worktrees] could not delete ${worktree}: ${deleted.error}`)
+        return { removed: false, reason: 'rm_failed', error: deleted.error }
+      }
     }
     try { await gitRetryingLocks(['worktree', 'prune'], { cwd: repoRoot }) } catch {}
-    log.error?.(`[worktrees] removed ${worktree}`)
-    return { removed: true }
+    log.error?.(`[worktrees] removed ${worktree}, reclaiming ${formatSize(size)}`)
+    return { removed: true, bytes: size }
   })
 }
 
@@ -286,22 +438,24 @@ function isUnder(target, root) {
 }
 
 /** A task finished: drop its worktree from the repo that holds this agent folder. */
-export async function removeTaskWorktree({ dbCall, agentPath, taskRef, log = console }) {
+export async function removeTaskWorktree({ dbCall, agentPath, taskRef, log = console, exec }) {
   const dirName = worktreeDirName(taskRef)
   if (!dirName || !agentPath || !fs.existsSync(agentPath)) return { removed: false, reason: 'unbound' }
   let repoRoot
   try { repoRoot = await repoRootFor(agentPath) } catch { return { removed: false, reason: 'not_a_repo' } }
   const worktree = path.join(repoRoot, WORKTREES_DIR, dirName)
-  return removeWorktree({ repoRoot, worktree, log, isBusy: () => taskRefBusy(dbCall, repoRoot, dirName) })
+  return removeWorktree({ repoRoot, worktree, log, exec, isBusy: () => taskRefBusy(dbCall, repoRoot, dirName) })
 }
 
 /**
- * Periodic sweep: a worktree that has run nothing for `idleDays` goes, so an abandoned task does not
- * hold a checkout and its node_modules forever. Last activity comes from the jobs that ran there,
- * or the directory's mtime when none are recorded.
+ * Periodic sweep. A worktree goes when its work is finished (every task that ran there is closed
+ * and nothing is queued or running), however recently it ran, which catches tasks closed by hand
+ * or a removal that failed when the task closed. Otherwise it goes after `idleDays` with nothing
+ * run, so an abandoned task does not hold a checkout and its node_modules forever. Last activity
+ * comes from the jobs that ran there, or the directory's mtime when none are recorded.
  */
-export async function sweepIdleWorktrees({ dbCall, idleDays = 7, now = Date.now(), log = console }) {
-  const summary = { checked: 0, removed: 0 }
+export async function sweepIdleWorktrees({ dbCall, idleDays = 7, now = Date.now(), log = console, exec }) {
+  const summary = { checked: 0, removed: 0, finished: 0 }
   const agents = await dbCall('listWorktreeAgents')
   const roots = new Set()
   for (const agent of agents) {
@@ -315,15 +469,23 @@ export async function sweepIdleWorktrees({ dbCall, idleDays = 7, now = Date.now(
     for (const entry of entries) {
       summary.checked++
       const worktree = path.join(dir, entry.name)
+      const finished = await dbCall('worktreeTasksFinished', worktree)
+      if (finished) {
+        const r = await removeWorktree({ repoRoot, worktree, log, exec, isBusy: () => taskRefBusy(dbCall, repoRoot, entry.name) })
+        if (r.removed) { summary.removed++; summary.finished++ }
+        continue
+      }
       const last = await dbCall('lastJobActivityUnder', worktree)
       let lastMs = last ? Date.parse(`${String(last).replace(' ', 'T')}${/[zZ]|[+-]\d\d:?\d\d$/.test(last) ? '' : 'Z'}`) : NaN
       if (!Number.isFinite(lastMs)) {
         try { lastMs = fs.statSync(worktree).mtimeMs } catch { continue }
       }
       if (now - lastMs < idleDays * 86_400_000) continue
-      const r = await removeWorktree({ repoRoot, worktree, log, isBusy: () => taskRefBusy(dbCall, repoRoot, entry.name) })
+      const r = await removeWorktree({ repoRoot, worktree, log, exec, isBusy: () => taskRefBusy(dbCall, repoRoot, entry.name) })
       if (r.removed) summary.removed++
     }
+    // Drop git's records of worktrees whose folders are gone.
+    try { await gitRetryingLocks(['worktree', 'prune'], { cwd: repoRoot }) } catch {}
   }
   return summary
 }

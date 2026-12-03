@@ -53,9 +53,11 @@ try {
 
   let active = [] // what listActiveTaskRefs returns
   let lastActivity = null
+  const finishedTrees = new Set() // worktree names whose tasks are all closed
   const dbCall = async (method, ...args) => {
     if (method === 'listActiveTaskRefs') return active
     if (method === 'lastJobActivityUnder') return lastActivity
+    if (method === 'worktreeTasksFinished') return finishedTrees.has(path.basename(args[0]))
     if (method === 'listWorktreeAgents') return [{ path: agentDir }]
     throw new Error(`unexpected dbCall ${method} ${JSON.stringify(args)}`)
   }
@@ -151,6 +153,134 @@ try {
     assert.ok(!fs.existsSync(path.join(repo, WORKTREES_DIR, 'fd-old')))
     assert.ok(fs.existsSync(path.join(repo, WORKTREES_DIR, 'fd-new')))
     assert.equal(calls.length, 2)
+  })
+
+  await test('the sweep removes a finished task\'s worktree at once, however recent', async () => {
+    await ensureTaskWorktree({ agentPath: agentDir, taskRef: 'fd-finished', cfg, log: quiet })
+    finishedTrees.add('fd-finished')
+    lastActivity = new Date().toISOString() // ran a minute ago
+    try {
+      const r = await sweepIdleWorktrees({ dbCall, idleDays: 7, log: quiet })
+      assert.equal(r.finished, 1)
+      assert.ok(!fs.existsSync(path.join(repo, WORKTREES_DIR, 'fd-finished')))
+      assert.ok(fs.existsSync(path.join(repo, WORKTREES_DIR, 'fd-new')), 'an unfinished recent one stays')
+      assert.ok(!git(repo, 'worktree', 'list').includes('fd-finished'))
+    } finally { finishedTrees.clear(); lastActivity = null }
+  })
+
+  await test('a finished task\'s worktree with a queued job stays', async () => {
+    await ensureTaskWorktree({ agentPath: agentDir, taskRef: 'fd-busy', cfg, log: quiet })
+    finishedTrees.add('fd-busy')
+    active = [{ agent_path: agentDir, task_ref: 'fd-busy' }]
+    try {
+      const r = await sweepIdleWorktrees({ dbCall, idleDays: 7, log: quiet })
+      assert.equal(r.removed, 0)
+      assert.ok(fs.existsSync(path.join(repo, WORKTREES_DIR, 'fd-busy')))
+    } finally { finishedTrees.clear(); active = [] }
+  })
+
+  await test('a worktree folder git no longer tracks is deleted, and only that folder', async () => {
+    const tree = path.join(repo, WORKTREES_DIR, 'fd-orphan')
+    await ensureTaskWorktree({ agentPath: agentDir, taskRef: 'fd-orphan', cfg, log: quiet })
+    // Git forgets it (as when its record is pruned): the folder stays, git refuses to remove it.
+    fs.rmSync(path.join(repo, '.git', 'worktrees', 'fd-orphan'), { recursive: true, force: true })
+    assert.throws(() => git(repo, 'worktree', 'remove', '--force', tree), /not a working tree/)
+    finishedTrees.add('fd-orphan')
+    try {
+      const r = await sweepIdleWorktrees({ dbCall, idleDays: 7, log: quiet })
+      assert.equal(r.finished, 1)
+      assert.ok(!fs.existsSync(tree))
+      assert.ok(fs.existsSync(path.join(repo, 'agents', 'pipeline', 'agent.config')), 'the main tree is untouched')
+    } finally { finishedTrees.clear() }
+  })
+
+  // A fake docker/du runner: records calls; `docker` answers from `handlers`, or fails (no Docker).
+  const fakeExec = (handlers = null) => {
+    const calls = []
+    const exec = async (cmd, args, opts = {}) => {
+      calls.push({ cmd, args, cwd: opts.cwd })
+      if (cmd === 'du') return { stdout: execFileSync('du', args, { encoding: 'utf8' }) }
+      if (!handlers) throw new Error('Cannot connect to the Docker daemon')
+      const key = args[0] === 'compose' ? `compose ${args.includes('ls') ? 'ls' : 'down'}` : args[0]
+      const h = handlers[key]
+      if (!h) throw new Error(`unexpected docker ${args.join(' ')}`)
+      return { stdout: (await h(args, opts)) ?? '' }
+    }
+    return { exec, calls }
+  }
+  // A container's root-owned data dir, simulated: a folder this user cannot delete entries from.
+  const lockedDir = tree => {
+    const data = path.join(tree, '.dev', 'tmp', 'postgres')
+    fs.mkdirSync(data, { recursive: true })
+    fs.writeFileSync(path.join(data, 'PG_VERSION'), '16\n')
+    fs.chmodSync(data, 0o555)
+    return data
+  }
+
+  await test("removal stops a Compose stack that is the worktree's own, never a shared one", async () => {
+    const tree = path.join(repo, WORKTREES_DIR, 'fd-compose')
+    await ensureTaskWorktree({ agentPath: agentDir, taskRef: 'fd-compose', cfg, log: quiet })
+    const containers = { own: ['c1'], 'own-but-mounts-main': ['c2'] }
+    const mounts = { c1: [path.join(tree, '.dev/tmp/postgres')], c2: [path.join(repo, '.dev/tmp/postgres')] }
+    const { exec, calls } = fakeExec({
+      version: () => '27.0.0',
+      'compose ls': () => JSON.stringify([
+        { Name: 'own', ConfigFiles: path.join(tree, '.dev/docker-compose.yml') },
+        // mi-core's shape: one project run from the main checkout and from worktrees.
+        { Name: 'shared', ConfigFiles: `${path.join(tree, '.dev/docker-compose.yml')},${path.join(repo, '.dev/docker-compose.yml')}` },
+        { Name: 'own-but-mounts-main', ConfigFiles: path.join(tree, 'docker-compose.yml') },
+        { Name: 'elsewhere', ConfigFiles: path.join(repo, 'docker-compose.yml') },
+        { Name: 'prefix-trap', ConfigFiles: `${tree}-2/docker-compose.yml` },
+      ]),
+      ps: args => (containers[args.at(-1).split('=').at(-1)] ?? []).join('\n'),
+      inspect: args => args.slice(3).flatMap(id => mounts[id] ?? []).join('\n'),
+      'compose down': () => '',
+    })
+    const r = await removeTaskWorktree({ dbCall, agentPath: agentDir, taskRef: 'fd-compose', log: quiet, exec })
+    assert.equal(r.removed, true)
+    const downs = calls.filter(c => c.args[0] === 'compose' && c.args.includes('down'))
+    assert.deepEqual(downs.map(c => c.args), [['compose', '-p', 'own', 'down', '-v', '--remove-orphans']])
+    assert.ok(!fs.existsSync(tree))
+  })
+
+  await test('root-owned files a container left are deleted through Docker', async () => {
+    const tree = path.join(repo, WORKTREES_DIR, 'fd-pg')
+    await ensureTaskWorktree({ agentPath: agentDir, taskRef: 'fd-pg', cfg, log: quiet })
+    const data = lockedDir(tree)
+    const { exec, calls } = fakeExec({
+      version: () => '27.0.0',
+      'compose ls': () => '[]',
+      // Stands in for the root container: everything inside the mount goes.
+      run: args => {
+        const mount = args[args.indexOf('-v') + 1].replace(/:\/w$/, '')
+        fs.chmodSync(data, 0o755)
+        for (const child of fs.readdirSync(mount)) fs.rmSync(path.join(mount, child), { recursive: true, force: true })
+      },
+    })
+    try {
+      const r = await removeTaskWorktree({ dbCall, agentPath: agentDir, taskRef: 'fd-pg', log: quiet, exec })
+      assert.equal(r.removed, true, JSON.stringify(r))
+      assert.ok(r.bytes > 0)
+      assert.ok(!fs.existsSync(tree), 'no folder left under .qalatra-worktrees')
+      const runCall = calls.find(c => c.args[0] === 'run')
+      assert.ok(runCall.args.includes(`${fs.realpathSync(path.join(repo, WORKTREES_DIR))}/fd-pg:/w`) || runCall.args.some(a => a.endsWith('/fd-pg:/w')))
+      assert.ok(!git(repo, 'worktree', 'list').includes('fd-pg'), "git's record is pruned")
+    } finally { if (fs.existsSync(data)) fs.chmodSync(data, 0o755) }
+  })
+
+  await test('without Docker, root-owned files leave rm_failed with a clear message', async () => {
+    const tree = path.join(repo, WORKTREES_DIR, 'fd-nodocker')
+    await ensureTaskWorktree({ agentPath: agentDir, taskRef: 'fd-nodocker', cfg, log: quiet })
+    const data = lockedDir(tree)
+    try {
+      const r = await removeTaskWorktree({ dbCall, agentPath: agentDir, taskRef: 'fd-nodocker', log: quiet, exec: fakeExec().exec })
+      assert.equal(r.reason, 'rm_failed')
+      assert.match(r.error, /Docker is not available/)
+    } finally {
+      fs.chmodSync(data, 0o755)
+      fs.rmSync(tree, { recursive: true, force: true })
+      git(repo, 'worktree', 'prune')
+    }
   })
 
   await test('a bad base ref fails the launch instead of falling back to the folder', async () => {

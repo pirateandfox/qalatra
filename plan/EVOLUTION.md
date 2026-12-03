@@ -1,5 +1,41 @@
 # Qalatra — Evolution Notes
 
+## Worktrees clean up after finished tasks; credentials files never registered (2026-12-03)
+
+Forge had 56 worktrees in mi-core: 48 for tasks still open in FlightDesk, and 8 finished weeks ago
+that the idle sweep tried and failed to remove every pass, because git no longer tracked them ("is
+not a working tree"). The sweep now runs hourly, removes a worktree as soon as every task that ran in
+it is closed (not only after 7 idle days), deletes a folder git no longer tracks when it is a direct
+child of `.qalatra-worktrees`, and prunes git's records afterwards.
+
+The capability registry applied its credentials-file filter only to files it found itself; a
+`.env` listed in `capability.files` was registered (indexed for search, bundleable). Listed files
+now go through the same filter, which also covers `.env.*`, `.envrc`, `.p12`/`.pfx` and SSH private
+keys, and matches the file name only (it used to block every file under a folder named like
+`token-service`). Found by the Vault design note (FlightDesk task 0bc5e2f7).
+
+The chat's Terminal tab now shows only on Live chats (or while a Live terminal is still running after
+a switch back to Turns). Turns run headless, so the tab had nothing to show: mid-turn it failed with
+"A turn is running", and when idle it quietly started a Live terminal on a chat marked Turns.
+
+A chat whose session lives in another Claude profile (`~/.claude-<name>`, e.g. picked up from a
+terminal running that profile) died on its first Turn: Qalatra finds and follows sessions in every
+profile, but resumed them with no `CLAUDE_CONFIG_DIR`, so Claude looked in `~/.claude` and failed
+with "No conversation found with session ID". A resumed turn and a Live start now pass the profile
+that holds the session (`sessionConfigDir` in `server/transcripts.js`). Seen on the drift chat,
+where every earlier message had gone through a Live terminal (no turn had ever run), most likely paused for idleness, so the next message was the first real turn.
+
+Worktree removal now copes with Docker. A task's dev stack could leave root-owned files (a Postgres
+data dir) in its worktree: git dropped its record but not the folder, the later direct delete failed
+with EACCES, and the folder was never reclaimed (8 orphans of about 3 GB on one box). Leftovers that
+the Qalatra user cannot delete now go through a throwaway root container (`alpine:3`, bind-mounting
+only that worktree), and a Compose stack that is the worktree's own is brought down first. The
+proposal said `docker compose down -v` in the worktree; on forge that would have been destructive,
+because mi-core's stack is one shared project ("mi-core") whose containers, started from a worktree
+or the main checkout alike, keep their data in the main checkout. So only a project whose compose
+files and bind mounts are all inside the worktree is stopped. mi-core itself no longer writes data
+into worktrees (`MI_CORE_DEV_DATA_DIR`), and no forge worktree holds root-owned files today.
+
 ## All chats: every server's open chats in one view (2026-12-03)
 
 An **All chats** tab sits before the server tabs (shown when there are two or more places to
@@ -2990,3 +3026,15 @@ _Add notes here after real sessions — what felt clunky, what was missing, what
 - **Weekly review** — `week_in_review` MCP tool or just a prompt pattern: what was completed, what slipped, what's been in backlog too long. Probably just a good system prompt, not a code change.
 
 _Sync layer, Reflect integration, and Slack/Missive intake were originally deferred to FUTURE_IDEAS.md. The newer agent operating layer roadmap supersedes the "MCP is enough" assumption for high-volume autonomous intake: external systems should feed durable intake records, actions, and handoffs instead of polluting the personal task list._
+
+### Live chats that never started (2026-12-03)
+
+A new Live chat on the laptop showed "No conversation found". Two causes. The terminal manager typed
+the start command into the new shell before its line editor was ready, and macOS cuts such a line at
+1024 bytes; the chat's system note (837 characters since 1.9.78) pushed the command to ~1,450 bytes,
+so the shell got half a command and Claude never started. And launching Live marked the session
+started regardless, so every later turn or Live start ran `--resume` on a session Claude never
+created. Now a command over 512 bytes or with a newline is written to a private script under
+`<dataDir>/terminal-commands/` that the shell sources (it deletes itself first), and a conversation
+resumes only a session that exists: a transcript in any Claude profile, or a turn that reported a
+session id (codex). Otherwise the reserved id is created.

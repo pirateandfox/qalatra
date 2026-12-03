@@ -46,6 +46,20 @@ function cwdVariants(cwd) {
   return out
 }
 
+/**
+ * The CLAUDE_CONFIG_DIR a session must be resumed with, when that is not the one Claude would use
+ * anyway (`currentDir`, default ~/.claude); null otherwise. A session started under another profile
+ * (~/.claude-<name>, e.g. picked from a terminal that runs that profile) is only found there:
+ * `claude --resume <id>` without it fails with "No conversation found with session ID".
+ */
+export function sessionConfigDir(sessionId, { cwd = null, currentDir = null, home = os.homedir(), configDirs = null } = {}) {
+  const file = findTranscript(sessionId, { cwd, configDirs })
+  if (!file) return null
+  const dir = path.resolve(path.dirname(file), '..', '..')
+  const current = path.resolve(currentDir || path.join(home, '.claude'))
+  return dir === current ? null : dir
+}
+
 /** Absolute path of a session's transcript, or null. Looks in the cwd's own folder first. */
 export function findTranscript(sessionId, { cwd = null, configDirs = null } = {}) {
   if (!sessionId || !SESSION_RE.test(sessionId)) return null

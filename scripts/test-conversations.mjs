@@ -16,7 +16,7 @@ import {
   answerDeliveryMessage, READY_TO_CLOSE, DEFAULT_WRAP_UP, listConversationTasks, conversationSystemNote,
 } from '../server/conversations.js'
 import {
-  readTranscript, findTranscript, listFolderSessions, encodeProjectDir, summarizeTool, _resetTranscriptCache,
+  readTranscript, findTranscript, sessionConfigDir, listFolderSessions, encodeProjectDir, summarizeTool, _resetTranscriptCache,
 } from '../server/transcripts.js'
 import { withBypassPromptSkipped } from '../server/conversation-service.js'
 import { descendants, claudeSessionForPid, claudeSessionInPane } from '../server/live-session.js'
@@ -84,8 +84,14 @@ const A = '/w/shi'
   // …unless Claude already wrote it (a first turn that died after starting).
   assert.deepEqual(conversationTurnSession(db, job, { transcriptExists: () => true }), { prevSessionId: c.session_id, newSessionId: null })
 
+  // A Live terminal marks the session started on launch; if Claude never wrote it, a turn still
+  // creates it rather than resuming a session that does not exist.
+  db.prepare('UPDATE conversations SET session_started = 1 WHERE id = ?').run(c.id)
+  assert.deepEqual(conversationTurnSession(db, job), { prevSessionId: null, newSessionId: c.session_id })
+  db.prepare('UPDATE conversations SET session_started = 0 WHERE id = ?').run(c.id)
+
   // Finish: session started; later turns resume it; title stays.
-  db.prepare(`UPDATE agent_jobs SET status = 'done' WHERE id = ?`).run(job_id)
+  db.prepare(`UPDATE agent_jobs SET status = 'done', session_id = ? WHERE id = ?`).run(c.session_id, job_id)
   noteConversationTurnFinished(db, job_id, { status: 'done', result: 'ok', sessionId: c.session_id })
   const after = getConversation(db, c.id)
   assert.equal(after.session_started, true)
@@ -207,6 +213,10 @@ const A = '/w/shi'
   assert.equal(findTranscript(sid, { cwd, configDirs }), file)
   assert.equal(findTranscript(sid, { configDirs }), file, 'found by scanning when the cwd is unknown')
   assert.equal(findTranscript('../etc/passwd', { configDirs }), null)
+  // A session in a non-default profile is resumed with that profile; in the default one, with nothing.
+  assert.equal(sessionConfigDir(sid, { cwd, configDirs, currentDir: path.join(home, 'elsewhere') }), path.resolve(config))
+  assert.equal(sessionConfigDir(sid, { cwd, configDirs, currentDir: config }), null)
+  assert.equal(sessionConfigDir('missing-session-id', { cwd, configDirs }), null)
   const t = readTranscript(sid, { cwd, configDirs })
   assert.deepEqual(t.items.map(i => i.kind), ['user', 'assistant', 'tools', 'compact', 'assistant'])
   assert.equal(t.items[0].text, 'Triage my inbox')

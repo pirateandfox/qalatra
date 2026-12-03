@@ -253,7 +253,10 @@ export function conversationTurnSession(db, job, { transcriptExists = () => fals
   const conv = db.prepare('SELECT session_id, session_started, agent_path FROM conversations WHERE id = ?').get(job.conversation_id)
   if (!conv) return { prevSessionId: null, newSessionId: null }
   const prior = db.prepare(`SELECT 1 FROM agent_jobs WHERE conversation_id = ? AND id != ? AND session_id IS NOT NULL LIMIT 1`).get(job.conversation_id, job.id)
-  const started = conv.session_started || prior || transcriptExists(conv.session_id, conv.agent_path)
+  // Not `session_started` alone: a Live terminal sets it on launch, and if Claude never started there
+  // (or exited before the first message) no session exists, so --resume would fail with "No
+  // conversation found". A turn that ran (codex keeps no Claude transcript) or a transcript counts.
+  const started = prior || transcriptExists(conv.session_id, conv.agent_path)
   return started ? { prevSessionId: conv.session_id, newSessionId: null } : { prevSessionId: null, newSessionId: conv.session_id }
 }
 

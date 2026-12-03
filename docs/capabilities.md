@@ -416,6 +416,13 @@ Put durable memory in the future memory index sources:
 
 Do not put secrets or credentials in capability metadata.
 
+Credentials files are never registered as an agent's files, whether found by the scan or listed in
+`capability.files`: `.env` and its variants (`.env.local`, `.env.production`), `.envrc`, keys and
+certificates (`.pem`, `.key`, `.p8`, `.p12`, `.pfx`), SSH private keys (`id_rsa` and the like), and
+any file named for a password, secret, credential or token. Registered files are indexed for search
+and can be bundled into what an agent is given, so a listed one is skipped with a warning in the
+server log. The rule looks at the file name only, so a folder named `token-service` is fine.
+
 Do not put long prompts directly in the `capability` block. Use `AGENTS.md`, `CLAUDE.md`, or `SKILL.md`.
 
 Do not put live task state in capabilities. Use tasks, notes, and agent jobs.

@@ -105,6 +105,13 @@ function safeTitle(title, cwd) {
   return path.basename(cwd) || cwd
 }
 
+// Well under the 1024-byte canonical line limit, leaving room for the prompt the shell prints.
+const MAX_TYPED_BYTES = 512
+
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`
+}
+
 export function createTerminalManager({ dataDir, loadSettings }) {
   const storeFile = path.join(dataDir, 'terminal-sessions.json')
   const activePtys = new Set()
@@ -147,6 +154,22 @@ export function createTerminalManager({ dataDir, loadSettings }) {
     saveStore({ sessions: next })
   }
 
+  /**
+   * What to type to run `command`. The keys arrive before the shell has set up its line editor, while
+   * the terminal still cuts a line at its canonical limit (1024 bytes on macOS), so a long command (a
+   * Live chat's system note plus its first message) would reach the shell half-typed with an open
+   * quote. A long or multi-line command is written to a private script the shell sources instead;
+   * the script deletes itself first, and runs in the interactive shell, so aliases and PATH apply.
+   */
+  function typedCommand(id, command) {
+    if (Buffer.byteLength(command) <= MAX_TYPED_BYTES && !/[\r\n]/.test(command)) return command
+    const dir = path.join(dataDir, 'terminal-commands')
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const file = path.join(dir, `${id}.sh`)
+    fs.writeFileSync(file, `command rm -f -- ${shellQuote(file)}\n${command}\n`, { mode: 0o600 })
+    return `. ${shellQuote(file)}`
+  }
+
   function createSession(input = {}) {
     const status = tmuxAvailable()
     if (!status.ok) throw new Error('tmux is required for persistent remote terminal sessions. Install tmux on the Qalatra server.')
@@ -184,7 +207,7 @@ export function createTerminalManager({ dataDir, loadSettings }) {
 
     const command = String(input.command || '').trim()
     if (command) {
-      runTmux(['send-keys', '-t', tmuxSession, command, 'C-m'])
+      runTmux(['send-keys', '-t', tmuxSession, typedCommand(id, command), 'C-m'])
     }
 
     return enrich(session)

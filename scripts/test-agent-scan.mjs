@@ -15,7 +15,7 @@ import path from 'node:path'
 import Database from 'better-sqlite3'
 import { resolveAgentsRoot, expandHome, scanAgentTree, scanAgents, shouldEnter } from '../server/agents.js'
 import { scanConfiguredAgents } from '../server/workers.js'
-import { syncScannedAgents } from '../server/capability-registry.js'
+import { buildCapabilityFromAgentConfig, syncScannedAgents } from '../server/capability-registry.js'
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'qalatra-agent-scan-')))
 const home = os.homedir()
@@ -174,6 +174,25 @@ try {
     const full = syncScannedAgents(db, [row(inRoot)], { root, pruneOutsideRoot: true })
     assert.deepEqual(full.removedAgents, [stray])
     assert.deepEqual(paths(), [inRoot])
+  })
+
+  await test('a credentials file listed explicitly in files is not registered', async () => {
+    const dir = path.join(tmp, 'secret-agent')
+    fs.mkdirSync(dir, { recursive: true })
+    for (const f of ['.env', '.env.local', '.envrc', 'notes.md']) fs.writeFileSync(path.join(dir, f), 'X=1\n')
+    const config = { name: 'Secret', capability: { files: [
+      { path: '.env', include_in_bundle: true }, { path: '.env.local' }, { path: '.envrc' },
+      { path: path.join(dir, 'deploy.pem') }, { path: 'notes.md', include_in_bundle: true },
+    ] } }
+    const warn = console.warn
+    const warned = []
+    console.warn = msg => warned.push(msg)
+    let cap
+    try { cap = buildCapabilityFromAgentConfig({ agentDir: dir, config, configText: JSON.stringify(config), root: tmp, relativePath: 'secret-agent', folder: 'secret-agent' }) }
+    finally { console.warn = warn }
+    const names = cap.files.map(f => path.basename(f.path)).sort()
+    assert.deepEqual(names, ['notes.md'])
+    assert.equal(warned.length, 4)
   })
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true })

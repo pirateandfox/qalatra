@@ -11,7 +11,7 @@
 
 import fs from 'fs'
 import path from 'path'
-import { readTranscript, transcriptExists, listFolderSessions } from './transcripts.js'
+import { readTranscript, transcriptExists, listFolderSessions, sessionConfigDir } from './transcripts.js'
 import { stopAgentJob, isArgvCommand, commandHasPlaceholder, wakeAgentJobs } from './workers.js'
 import { inferRuntime } from './agent-runtimes.js'
 import { claudeSessionInPane } from './live-session.js'
@@ -188,11 +188,15 @@ export function createConversationService(ctx) {
     const tmux = terminalManager.status()
     if (!tmux.ok) throw fail(400, `Live mode needs tmux on this server: ${tmux.error}`)
     const base = liveCommandFor(conv.agent_path, loadSettings())
-    const started = conv.session_started || transcriptExists(conv.session_id, { cwd: conv.agent_path })
+    // Resume only a session Claude wrote (see conversationTurnSession); otherwise create it.
+    const started = transcriptExists(conv.session_id, { cwd: conv.agent_path })
     const sessionFlag = started ? `--resume ${shellQuote(conv.session_id)}` : `--session-id ${shellQuote(conv.session_id)}`
     // The first message rides in as the TUI's initial prompt, so nothing is typed before it is ready.
     // The env lets the agent tag ask_question with this conversation, so answers come straight back.
+    // A session held by another Claude profile is resumed under that profile (see sessionConfigDir).
+    const profile = started ? sessionConfigDir(conv.session_id, { cwd: conv.agent_path, currentDir: process.env.CLAUDE_CONFIG_DIR }) : null
     const env = `QALATRA_CONVERSATION_ID=${shellQuote(conv.id)} QALATRA_SESSION_ID=${shellQuote(conv.session_id)}`
+      + (profile ? ` CLAUDE_CONFIG_DIR=${shellQuote(profile)}` : '')
     const note = `--append-system-prompt ${shellQuote(conversationSystemNote(conv.id))}`
     const command = `${env} ${base} ${note} ${sessionFlag}${message ? ` ${shellQuote(message)}` : ''}`
     const session = terminalManager.createSession({

@@ -61,6 +61,10 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
 
   const conv = chat?.conversation ?? null
   const active = conv ? conv.state === 'working' || conv.state === 'live' || conv.closing : false
+  // Turns run headless, one process per message, so there is no terminal to show. The tab is for
+  // Live, or for a terminal still running after the chat was switched back to Turns.
+  const hasTerminal = !!conv && (conv.mode === 'live' || conv.live_running)
+  useEffect(() => { if (conv && !hasTerminal && view === 'terminal') setView('chat') }, [conv, hasTerminal, view])
 
   // First load: the newest page. Later: everything from the last item on (it may have grown).
   const load = useCallback(async (mode: 'initial' | 'poll' = 'poll') => {
@@ -205,12 +209,14 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
             </div>
           </div>
           <div className="aw-conv-actions">
-            <div className="aw-segmented" role="tablist" aria-label="View">
-              <button type="button" role="tab" aria-selected={view === 'chat'} className={view === 'chat' ? 'is-on' : ''} onClick={() => setView('chat')}>Chat</button>
-              <button type="button" role="tab" aria-selected={view === 'terminal'} className={view === 'terminal' ? 'is-on' : ''}
-                disabled={busy === 'terminal' || closed} onClick={() => void showTerminal()}
-                title="The raw Claude terminal on this same session">Terminal</button>
-            </div>
+            {hasTerminal && (
+              <div className="aw-segmented" role="tablist" aria-label="View">
+                <button type="button" role="tab" aria-selected={view === 'chat'} className={view === 'chat' ? 'is-on' : ''} onClick={() => setView('chat')}>Chat</button>
+                <button type="button" role="tab" aria-selected={view === 'terminal'} className={view === 'terminal' ? 'is-on' : ''}
+                  disabled={busy === 'terminal' || closed} onClick={() => void showTerminal()}
+                  title="The raw Claude terminal on this same session">Terminal</button>
+              </div>
+            )}
             {(conv.state === 'working' || conv.state === 'live' || conv.closing) && (
               <button type="button" className="aw-btn soft" disabled={busy === 'pause'} title="Stop what's running. Nothing restarts until you send a message."
                 onClick={() => void act('pause', () => pauseConversation(conv.id))}>❚❚ Pause</button>

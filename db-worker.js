@@ -1476,6 +1476,23 @@ function lastJobActivityUnder(cwd) {
   `).get({ cwd, prefix: `${cwd.replace(/[\\%_]/g, m => `\\${m}`)}/%` })
   return row?.last ?? null
 }
+/**
+ * True when every task that ran a job in this worktree is closed (done, archived or deleted, or
+ * gone) and none of its jobs is queued or running: its work is finished, so the checkout can go.
+ * False when no task job ran there (nothing to judge by; the idle rule decides).
+ */
+function worktreeTasksFinished(cwd) {
+  const where = `(j.run_cwd = @cwd OR j.run_cwd LIKE @prefix ESCAPE '\\')`
+  const params = { cwd, prefix: `${cwd.replace(/[\\%_]/g, m => `\\${m}`)}/%` }
+  const row = db.prepare(`
+    SELECT COUNT(DISTINCT j.task_id) AS tasks,
+           COUNT(DISTINCT CASE WHEN t.id IS NOT NULL AND t.status NOT IN ('done', 'archived', 'deleted') THEN t.id END) AS open,
+           SUM(CASE WHEN j.status IN ('queued', 'running') THEN 1 ELSE 0 END) AS pending
+    FROM agent_jobs j LEFT JOIN tasks t ON t.id = j.task_id
+    WHERE j.task_id IS NOT NULL AND ${where}
+  `).get(params)
+  return !!row && row.tasks > 0 && row.open === 0 && !row.pending
+}
 function listWorktreeAgents() {
   return db.prepare('SELECT path, concurrency_key FROM agents WHERE worktrees = 1').all()
 }
@@ -1883,7 +1900,7 @@ const METHODS = {
   queueExternalJob: body => queueExternalJob(body), getAgentJobByExternalRef, findTaskByOrchestratorRef, bindTaskOrchestrator, listOpenOrchestratedTasks, closeOrchestratedTask,
   recordExternalOp, getExternalOp, folderHasRunningJob,
   enqueueExternalReport, getExternalReport, listDueExternalReports, countExternalReports, ackExternalReport, deferExternalReport,
-  setAgentJobRunCwd, listActiveTaskRefs, lastJobActivityUnder, listWorktreeAgents,
+  setAgentJobRunCwd, listActiveTaskRefs, lastJobActivityUnder, worktreeTasksFinished, listWorktreeAgents,
   listHeartbeats, createHeartbeat, updateHeartbeat, deleteHeartbeat, toggleHeartbeat,
   getDueHeartbeats, fireHeartbeat, listHeartbeatJobs,
   listQuestionsDb, getQuestionDb, countOpenQuestionsDb, answerQuestionDb, withdrawQuestionDb,
