@@ -10,7 +10,7 @@
 //
 // Run: node scripts/test-conversation-e2e.mjs
 
-import { spawn } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import fs from 'fs'
 import net from 'net'
 import os from 'os'
@@ -108,6 +108,7 @@ async function main() {
   fs.writeFileSync(path.join(agentPath, 'agent.config'), JSON.stringify({ name: 'Helper', command: ['node', fake], runtime: 'claude' }))
   fs.writeFileSync(argsLog, '')
 
+  const tmuxDir = fs.mkdtempSync('/tmp/qalatra-e2e-tmux-') // short: tmux socket paths are length-limited
   const apiPort = await freePort()
   const mcpPort = await freePort()
   const child = spawn(process.execPath, ['server/index.js'], {
@@ -116,6 +117,9 @@ async function main() {
     env: {
       ...process.env,
       HOME: home,
+      // A tmux server of its own: a terminal started on the user's running tmux server gets that
+      // server's environment (real HOME, none of the FAKE_* settings), not this test server's.
+      TMUX_TMPDIR: tmuxDir,
       CLAUDE_CONFIG_DIR: '',
       FAKE_ARGS_LOG: argsLog,
       NODE_ENV: 'test',
@@ -343,7 +347,7 @@ async function main() {
       const reserved = gate.session_id
       const term = (await api(`/conversations/${gate.id}`)).conversation.live_terminal_id
       const tmuxName = `qalatra_${term.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 48)}`
-      const tmux = (await import('child_process')).spawnSync
+      const tmux = (cmd, args) => spawnSync(cmd, args, { env: { ...process.env, TMUX_TMPDIR: tmuxDir } })
       tmux('tmux', ['send-keys', '-t', tmuxName, 'C-c'])
       await new Promise(r => setTimeout(r, 500))
       tmux('tmux', ['send-keys', '-t', tmuxName, `node ${tui}`, 'C-m'])
@@ -371,6 +375,8 @@ async function main() {
     child.kill('SIGTERM')
     await new Promise(r => setTimeout(r, 300))
     fs.rmSync(tmp, { recursive: true, force: true })
+    spawnSync('tmux', ['kill-server'], { env: { ...process.env, TMUX_TMPDIR: tmuxDir }, stdio: 'ignore' })
+    fs.rmSync(tmuxDir, { recursive: true, force: true })
   }
 }
 
