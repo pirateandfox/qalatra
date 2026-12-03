@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import {
   closeConversation, conversationHome, fetchConversationChat, fetchConversationQuestions, listTerminalSessions, openConversationTerminal,
   pauseConversation, reopenConversation, sendConversationMessage, subscribeServerEvents, updateConversation,
-  type ChatItem, type ConversationChat, type DirectoryAgent, type Question, type TerminalSession, type ToolCall,
+  type ChatItem, type ConversationChat, type DirectoryAgent, type QalatraInstance, type Question, type TerminalSession, type ToolCall,
 } from '../../api'
 import AgentAvatar from './AgentAvatar'
 import ChatMarkdown from './ChatMarkdown'
@@ -21,7 +21,11 @@ interface Props {
   conversationId: string
   agent: DirectoryAgent
   onBack: () => void
-  onSelectTask?: (taskId: string) => void
+  /**
+   * Open a task. `on` is the server that holds it when that is not the one the app is on; the
+   * conversation id lets the caller land on this chat there.
+   */
+  onSelectTask?: (taskId: string, on?: QalatraInstance, conversationId?: string) => void
   /** Text of the back link; the agent's name by default. */
   backLabel?: string
   /** Open the agent's page (avatar click). */
@@ -31,7 +35,8 @@ interface Props {
 const PAGE = 150
 
 /** One conversation: the chat (from Claude's transcript), its questions, a composer, and the raw terminal. */
-export default function ConversationView({ conversationId, agent, onBack, onSelectTask, backLabel, onOpenAgent }: Props) {
+export default function ConversationView({ conversationId, agent, onBack, onSelectTask: selectTask, backLabel, onOpenAgent }: Props) {
+  const onSelectTask = selectTask ? (taskId: string, on?: QalatraInstance) => selectTask(taskId, on, conversationId) : undefined
   const back = backLabel ?? agent.name
   // Set when this chat runs on another server than the one the app is on (a laptop copy, or All chats).
   const home = conversationHome(conversationId)
@@ -194,7 +199,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
                 ☑ {conv.task_count ? `${conv.open_task_count} open · ${conv.task_count} tasks` : 'Tasks'}
               </button>
               {conv.linked_task_id && (
-                <button type="button" className="aw-chip aw-chip-btn" onClick={() => onSelectTask?.(conv.linked_task_id!)}>↳ {conv.linked_task_title ?? 'Linked task'}</button>
+                <button type="button" className="aw-chip aw-chip-btn" onClick={() => onSelectTask?.(conv.linked_task_id!, home)}>↳ {conv.linked_task_title ?? 'Linked task'}</button>
               )}
               <span className="aw-dim aw-small">{relativeTime(conv.last_activity_at)}</span>
             </div>

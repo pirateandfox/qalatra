@@ -1,6 +1,8 @@
 // Agents tab + Questions inbox (plan/AGENT_WORKSPACE_DESIGN_BRIEF.md). Shapes match
 // server/agent-profiles.js and server/questions.js.
 
+import type { QalatraInstance } from './instance'
+
 export type AgentState = 'needs_you' | 'working' | 'queued' | 'idle'
 
 /** One agent as the Agents tab sees it: scanned definition + the human's profile + live activity. */
@@ -145,6 +147,8 @@ export interface ConversationTask {
   context: string | null
   project: string | null
   created_at: string
+  /** Set by the client: the server that holds the task, when it is not the one the app is on. */
+  on?: QalatraInstance
 }
 
 export interface ToolCall { name: string; summary: string; ok: boolean | null }

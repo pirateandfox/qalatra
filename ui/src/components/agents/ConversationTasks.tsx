@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { fetchConversationTasks, type Conversation, type ConversationTask } from '../../api'
+import { fetchConversationTasks, type Conversation, type ConversationTask, type QalatraInstance } from '../../api'
 
 /**
  * The tasks an agent created in this conversation. They are ordinary tasks — they live under
@@ -7,7 +7,7 @@ import { fetchConversationTasks, type Conversation, type ConversationTask } from
  */
 export default function ConversationTasks({ conv, onSelectTask, onClose }: {
   conv: Conversation
-  onSelectTask?: (taskId: string) => void
+  onSelectTask?: (taskId: string, on?: QalatraInstance) => void
   onClose: () => void
 }) {
   const [tasks, setTasks] = useState<ConversationTask[] | null>(null)
@@ -37,7 +37,7 @@ export default function ConversationTasks({ conv, onSelectTask, onClose }: {
         <ul className="aw-conv-task-list">
           {tasks.map(t => (
             <li key={t.id}>
-              <button type="button" className={`aw-conv-task${t.status === 'active' ? '' : ' is-done'}`} onClick={() => onSelectTask?.(t.id)}>
+              <button type="button" className={`aw-conv-task${t.status === 'active' ? '' : ' is-done'}`} onClick={() => onSelectTask?.(t.id, t.on)}>
                 <span className="aw-conv-task-check" aria-hidden="true">{t.status === 'done' ? '✓' : t.status === 'active' ? '○' : '–'}</span>
                 <span className="aw-conv-task-title">{t.title}</span>
                 {t.status !== 'active' && t.status !== 'done' && <span className="aw-chip">{t.status}</span>}

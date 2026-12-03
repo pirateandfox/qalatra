@@ -7,7 +7,7 @@ import { ConversationBadge, NewConversation } from './ConversationList'
 import LocationBadge from './LocationBadge'
 import { activeBackendKey } from '../../lib/nav'
 import { relativeTime, useAgentDirectory, useLiveReload } from './useAgentWorkspace'
-import { useLocalCopies, type LocalCopies } from './useLocalCopies'
+import { useLocalCopiesState, type LocalCopies } from './useLocalCopies'
 import './AgentWorkspace.css'
 
 // The open chat is remembered per server: conversation ids belong to one server, and a chat
@@ -19,7 +19,8 @@ const store = (key: string, value: string | null) => {
 }
 
 interface Props {
-  onSelectTask?: (taskId: string) => void
+  /** Open a task; `on` and the chat are set when the task is on another server. */
+  onSelectTask?: (taskId: string, on?: QalatraInstance, conversationId?: string) => void
   onOpenQuestions?: () => void
   /** Arrive on a conversation (opens it here) or an agent (opens it under All agents). */
   focus?: { agentPath: string; conversationId?: string | null } | null
@@ -45,15 +46,16 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
   const [directoryFocus, setDirectoryFocus] = useState<{ agentPath: string } | null>(null)
   const [showDirectory, setShowDirectory] = useState(false)
   // Chats on this computer's copies of this server's agents (Settings → Instances → Local copy).
-  const copies = useLocalCopies(directory?.agents ?? null)
+  const { copies, ready: copiesReady } = useLocalCopiesState(directory?.agents ?? null)
   const [laptopOpen, setLaptopOpen] = useState<Conversation[]>([])
   const [laptopClosed, setLaptopClosed] = useState<Conversation[]>([])
   const [laptopError, setLaptopError] = useState<string | null>(null)
-  const [laptopLoaded, setLaptopLoaded] = useState(false)
+  // The copies the laptop list was last loaded for: it counts as loaded only for the current ones.
+  const [laptopLoadedFor, setLaptopLoadedFor] = useState<LocalCopies | null | undefined>(undefined)
 
   const refresh = useLiveReload(async () => {
     const loadLaptop = async () => {
-      if (!copies) { setLaptopOpen([]); setLaptopClosed([]); setLaptopLoaded(true); return }
+      if (!copies) { setLaptopOpen([]); setLaptopClosed([]); setLaptopLoadedFor(null); return }
       try {
         const on = copies.instance
         const mine = (list: Conversation[]) => list.filter(c => copies.byLocal.has(c.agent_path))
@@ -66,7 +68,7 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
       } catch (e) {
         setLaptopError(e instanceof Error ? e.message : String(e))
       } finally {
-        setLaptopLoaded(true)
+        setLaptopLoadedFor(copies)
       }
     }
     const loadHere = async () => {
@@ -126,7 +128,7 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
   const selectedAgentPath = current?.agent_path ?? null
   // Wait for both lists before opening a remembered chat: a laptop chat's calls must go to this
   // computer's server, which is only known once its list has loaded.
-  const listsLoaded = open !== null && (!copies || laptopLoaded)
+  const listsLoaded = open !== null && copiesReady && (!copies || laptopLoadedFor === copies)
   // A remembered chat that isn't in the lists (deleted, or closed with Closed folded away) is
   // dropped rather than opened as an error. One picked in this visit (from Questions, say) opens.
   useEffect(() => {

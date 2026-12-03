@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  LOCAL_INSTANCE_ID, canRunLocally, fetchAgentDirectory, fetchConversations, getHideLocalInstance, getInstances, localServerInstance,
+  LOCAL_INSTANCE_ID, canRunLocally, fetchAgentDirectory, getActiveInstanceId, setConversationPeer, fetchConversations, getHideLocalInstance, getInstances, localServerInstance,
   onInstanceConfigChange, setConversationHome, type Conversation, type DirectoryAgent, type QalatraInstance,
 } from '../../api'
 import ConversationView from './ConversationView'
@@ -40,8 +40,8 @@ async function listServers(): Promise<QalatraInstance[]> {
  * same view as on its own server's Agents screen.
  */
 export default function AllChatsView({ onOpenOnServer }: {
-  /** Leave All chats for this chat's server, on its Agents screen. */
-  onOpenOnServer?: (serverId: string, conversationId: string) => void
+  /** Leave All chats for a server's Agents screen on this chat, optionally with a task open. */
+  onOpenOnServer?: (serverId: string, conversationId: string, taskId?: string) => void
 }) {
   const [servers, setServers] = useState<QalatraInstance[] | null>(null)
   const [sources, setSources] = useState<Map<string, Source>>(new Map())
@@ -104,6 +104,15 @@ export default function AllChatsView({ onOpenOnServer }: {
     return () => { live = false }
   }, [servers, directories])
 
+  // A laptop chat's agent reports tasks and questions to the server it is a copy of; pair them so
+  // the chat lists those and a task opens on that server.
+  const pairedServer = (path: string) => {
+    for (const [id, copies] of copiesByServer) {
+      if (copies.byLocal.has(path)) return servers?.find(s => s.id === id) ?? null
+    }
+    return null
+  }
+
   const agentMaps = useMemo(() => new Map([...directories].map(([id, list]) => [id, new Map(list.map(a => [a.path, a]))])), [directories])
   const agentFor = (serverId: string, path: string) => {
     const own = agentMaps.get(serverId)?.get(path)
@@ -137,6 +146,8 @@ export default function AllChatsView({ onOpenOnServer }: {
     || agentFor(server.id, c.agent_path).name.toLowerCase().includes(q)
     || server.name.toLowerCase().includes(q))
   const current = selected ? rows.find(r => r.c.id === selected) ?? null : null
+  // Register the pairing before the chat's view asks for its tasks and questions.
+  if (current?.server.id === LOCAL_INSTANCE_ID) setConversationPeer(current.c.id, pairedServer(current.c.agent_path))
   const errors = [...sources.values()].filter(s => s.error)
   // A remembered chat that no server lists any more (closed, deleted) is dropped, not left loading.
   useEffect(() => {
@@ -188,6 +199,7 @@ export default function AllChatsView({ onOpenOnServer }: {
         backLabel="All chats"
         onBack={() => select(null)}
         onOpenAgent={onOpenOnServer ? () => onOpenOnServer(current.server.id, current.c.id) : undefined}
+        onSelectTask={onOpenOnServer ? (taskId, on) => onOpenOnServer(on?.id ?? getActiveInstanceId() ?? LOCAL_INSTANCE_ID, current.c.id, taskId) : undefined}
       />
     )
 

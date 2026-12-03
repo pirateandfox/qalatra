@@ -51,7 +51,13 @@ export async function resolveLocalCopies(agents: DirectoryAgent[], folder: strin
  * run a server here.
  */
 export function useLocalCopies(agents: DirectoryAgent[] | null, server?: QalatraInstance | null): LocalCopies | null {
+  return useLocalCopiesState(agents, server).copies
+}
+
+/** As useLocalCopies, plus `ready`: false until the copies are known (none counts as known). */
+export function useLocalCopiesState(agents: DirectoryAgent[] | null, server?: QalatraInstance | null): { copies: LocalCopies | null; ready: boolean } {
   const [copies, setCopies] = useState<LocalCopies | null>(null)
+  const [ready, setReady] = useState(false)
   const [configTick, setConfigTick] = useState(0)
   useEffect(() => onInstanceConfigChange(() => setConfigTick(t => t + 1)), [])
 
@@ -61,14 +67,15 @@ export function useLocalCopies(agents: DirectoryAgent[] | null, server?: Qalatra
     // An instance entry is re-read so a changed local copy applies at once.
     const entry = server ? getInstances().find(i => i.id === server.id) ?? server : getActiveInstance()
     const folder = entry?.localFolder?.trim()
-    if (!agents || !folder || !canRunLocally()) { setCopies(null); return }
+    if (!folder || !canRunLocally()) { setCopies(null); setReady(true); return }
+    if (!agents) { setReady(false); return }
     resolveLocalCopies(agents, folder)
-      .then(c => { if (live) setCopies(c) })
-      .catch(() => { if (live) setCopies(null) })
+      .then(c => { if (live) { setCopies(c); setReady(true) } })
+      .catch(() => { if (live) { setCopies(null); setReady(true) } })
     return () => { live = false }
     // `key` stands for `agents`: refetch when the list's paths change, not on every poll.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, configTick, server?.id])
 
-  return copies
+  return { copies, ready }
 }

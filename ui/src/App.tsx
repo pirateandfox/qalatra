@@ -35,6 +35,7 @@ import MdView from './mdpdf/MdView'
 import './index.css'
 
 const ALL_CHATS_KEY = 'qalatra.allChats.on'
+const PENDING_TASK_KEY = 'qalatra.openTaskAfterSwitch'
 const DailyNote = lazy(() => import('./components/DailyNote'))
 const TerminalManagerView = lazy(() => import('./components/TerminalManagerView'))
 const WorkspaceFilesView = lazy(() => import('./components/WorkspaceFilesView'))
@@ -78,16 +79,26 @@ function AppInner() {
     setAllChatsState(on)
     try { if (on) sessionStorage.setItem(ALL_CHATS_KEY, '1'); else sessionStorage.removeItem(ALL_CHATS_KEY) } catch { /* non-fatal */ }
   }, [])
-  /** From All chats to one chat on its own server's Agents screen. */
-  const openOnServer = useCallback((serverId: string, conversationId: string) => {
-    try { localStorage.setItem(chatsSelectedKey(serverId), conversationId) } catch { /* non-fatal */ }
+  /**
+   * To a server's Agents screen on one chat, optionally with a task open: from All chats, or for a
+   * chat's task that lives on another server. Switching server reloads, so the task waits in
+   * sessionStorage.
+   */
+  const openOnServer = useCallback((serverId: string, conversationId?: string, taskId?: string) => {
+    try { if (conversationId) localStorage.setItem(chatsSelectedKey(serverId), conversationId) } catch { /* non-fatal */ }
     saveLastNav('agents', serverId)
     setAllChats(false)
     const target = serverId === LOCAL_INSTANCE_ID ? null : serverId
-    if (target === getActiveInstanceId()) { setNav('agents'); setSelectedId(null); return }
+    if (target === getActiveInstanceId()) { setNav('agents'); setSelectedId(taskId ?? null); return }
+    try { if (taskId) sessionStorage.setItem(PENDING_TASK_KEY, taskId) } catch { /* non-fatal */ }
     setActiveInstance(target)
     window.location.reload()
   }, [setAllChats])
+  /** A chat's task: here when it is on this server, otherwise on its own server. */
+  const openChatTask = useCallback((taskId: string, on?: { id: string }, conversationId?: string) => {
+    if (on && on.id !== (getActiveInstanceId() ?? LOCAL_INSTANCE_ID)) openOnServer(on.id, conversationId, taskId)
+    else setSelectedId(taskId)
+  }, [openOnServer])
   const [backlogRefresh, setBacklogRefresh] = useState(0)
   const [codeRefresh, setCodeRefresh]       = useState(0)
   // Tasks screen tabs. Background is what the old Code nav item showed (agent-run coding tasks).
@@ -104,7 +115,14 @@ function AppInner() {
   const [readingRefresh, setReadingRefresh] = useState(0)
   const [dailyNoteRefresh, setDailyNoteRefresh] = useState(0)
   const [taskData, setTaskData]     = useState<TaskData | null>(null)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // A task opened from a chat on another server waits here across the switch's reload.
+  const [selectedId, setSelectedId] = useState<string | null>(() => {
+    try {
+      const pending = sessionStorage.getItem(PENDING_TASK_KEY)
+      sessionStorage.removeItem(PENDING_TASK_KEY)
+      return pending
+    } catch { return null }
+  })
   const [terminalMode, setTerminalMode] = useState<'closed' | 'docked' | 'fullscreen'>('closed')
   const [terminalLaunch, setTerminalLaunch] = useState<TerminalLaunch | null>(null)
   const [previewPath, setPreviewPath]   = useState<string | null>(null)
@@ -532,7 +550,7 @@ function AppInner() {
                 onMutate={() => setBacklogRefresh(n => n + 1)}
               />
             ) : nav === 'agents' ? (
-              <ChatsView onSelectTask={id => setSelectedId(id)} onOpenQuestions={() => { setNav('questions'); setSelectedId(null) }}
+              <ChatsView onSelectTask={openChatTask} onOpenQuestions={() => { setNav('questions'); setSelectedId(null) }}
                 focus={agentsFocus} onFocusHandled={clearAgentsFocus} />
             ) : nav === 'questions' ? (
               <QuestionsView onOpenConversation={(agentPath, conversationId) => { setAgentsFocus({ agentPath, conversationId }); setNav('agents'); setSelectedId(null) }} />

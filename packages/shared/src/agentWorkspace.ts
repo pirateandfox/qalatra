@@ -7,7 +7,7 @@ import type {
   Conversation, ConversationChat, ConversationMode, ConversationTask, FolderSession, QalatraInstance,
 } from './types'
 import {
-  canRunLocally, conversationHome, currentServerInstance, enc, getActiveInstance, httpJson, jsonRequest,
+  canRunLocally, conversationHome, conversationPeer, currentServerInstance, enc, getActiveInstance, httpJson, jsonRequest,
   localServerInstance, v1,
 } from './runtime'
 
@@ -181,11 +181,14 @@ export async function uploadConversationFile(id: string, file: Blob, name: strin
  */
 export async function fetchConversationTasks(id: string): Promise<ConversationTask[]> {
   const home = conversationHome(id)
+  const peer = conversationPeer(id)
   const path = `/conversations/${enc(id)}/tasks`
-  if (!home) return (await v1(path, { method: 'GET' })).tasks ?? []
+  if (!home && !peer) return (await v1(path, { method: 'GET' })).tasks ?? []
+  // Each task is tagged with the server that holds it (none: the one the app is on).
   const [here, there] = await Promise.all([
-    httpJson(home, `/api/v1${path}`, { method: 'GET' }).then(d => d.tasks ?? []),
-    v1(path, { method: 'GET' }).then(d => d.tasks ?? []).catch(() => []), // older server: unknown chat
+    v1On(home, path, { method: 'GET' }).then(d => (d.tasks ?? []).map((t: ConversationTask) => ({ ...t, on: home }))),
+    v1On(peer, path, { method: 'GET' }).then(d => (d.tasks ?? []).map((t: ConversationTask) => ({ ...t, on: peer })))
+      .catch(() => [] as ConversationTask[]), // older server: unknown chat
   ])
   const seen = new Set<string>()
   return [...here, ...there].filter((t: ConversationTask) => !seen.has(t.id) && !!seen.add(t.id))
@@ -194,15 +197,17 @@ export async function fetchConversationTasks(id: string): Promise<ConversationTa
 /** Questions the chat's agent asked; for a chat on another server, from both (see tasks above). */
 export async function fetchConversationQuestions(id: string, opts: { sessionId?: string | null } = {}): Promise<Question[]> {
   const home = conversationHome(id)
+  const peer = conversationPeer(id)
   const path = `/conversations/${enc(id)}/questions`
-  if (!home) return (await v1(path, { method: 'GET' })).questions ?? []
+  if (!home && !peer) return (await v1(path, { method: 'GET' })).questions ?? []
   const remote = `${path}${opts.sessionId ? `?session_id=${encodeURIComponent(opts.sessionId)}` : ''}`
   const [here, there] = await Promise.all([
-    httpJson(home, `/api/v1${path}`, { method: 'GET' }).then(d => (d.questions ?? []) as Question[]),
-    v1(remote, { method: 'GET' }).then(d => (d.questions ?? []) as Question[]).catch(() => [] as Question[]),
+    v1On(home, path, { method: 'GET' }).then(d => (d.questions ?? []) as Question[]),
+    v1On(peer, remote, { method: 'GET' }).then(d => (d.questions ?? []) as Question[]).catch(() => [] as Question[]),
   ])
-  for (const q of here) questionHomes.set(q.id, home)
-  for (const q of there) questionHomes.delete(q.id)
+  const remember = (q: Question, on: QalatraInstance | undefined) => { if (on) questionHomes.set(q.id, on); else questionHomes.delete(q.id) }
+  for (const q of there) remember(q, peer)
+  for (const q of here) remember(q, home)
   const seen = new Set<string>()
   return [...here, ...there]
     .filter(q => !seen.has(q.id) && !!seen.add(q.id))

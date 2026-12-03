@@ -293,7 +293,13 @@ export function noteConversationTurnFinished(db, jobId, { status, result, sessio
 export function conversationSystemNote(conversationId) {
   return `You are in a Qalatra conversation (id ${conversationId}) with the person you are talking to. ` +
     `When you create a task with the Qalatra create_task tool, pass conversation_id: "${conversationId}" ` +
-    `so it is listed under this conversation. If you ask the person something with ask_question, pass the same conversation_id.`
+    `so it is listed under this conversation, where the person can open it. ` +
+    `For an ordinary question, just ask it in your reply. Use the Qalatra ask_question tool, with the same ` +
+    `conversation_id, when you need a decision before you can go on, especially one with clear options: ` +
+    `it shows in the chat with answer buttons and in the person's Questions inbox, so they can answer later ` +
+    `or from another screen. After asking, end your turn; the answer is sent back into this conversation as ` +
+    `a message, so there is no need to wait or poll for it. ` +
+    `If the Qalatra tools are not available to you, ask in your reply instead.`
 }
 
 /** Tasks created in a conversation, newest first. */

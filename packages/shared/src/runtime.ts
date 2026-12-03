@@ -237,6 +237,19 @@ export function conversationHome(conversationId: string): QalatraInstance | unde
   return conversationHomes.get(conversationId)
 }
 
+// The other server a chat's agent may report tasks and questions to, when that is not the one the
+// app is on: All chats pairs a laptop chat with the server whose local copy it runs in.
+const conversationPeers = new Map<string, QalatraInstance>()
+
+export function setConversationPeer(conversationId: string, instance: QalatraInstance | null) {
+  if (instance) conversationPeers.set(conversationId, instance)
+  else conversationPeers.delete(conversationId)
+}
+
+export function conversationPeer(conversationId: string): QalatraInstance | undefined {
+  return conversationPeers.get(conversationId)
+}
+
 export async function currentServerInstance(): Promise<QalatraInstance> {
   const active = getActiveInstance() ?? (await resolveLocalInstance())
   if (!active) throw new Error('No Qalatra server is available')

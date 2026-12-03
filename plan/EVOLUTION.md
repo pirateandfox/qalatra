@@ -11,7 +11,16 @@ server's Agents screen. Choosing any server tab leaves All chats. The tab's stat
 (sessionStorage). `fetchAgentDirectory`, `LocationBadge` and `useLocalCopies` take a server. New chat
 offers Run on Laptop for a server's local copies, and laptop chats show as that server's agent.
 The tab shows with two or more servers, the Local tab, or any local copy. Known limits: no closed
-chats, and task links in a chat from another server don't open the task panel.
+chats.
+
+**Tasks from All chats (after 1.9.77).** Conversation tasks are tagged with the server that holds
+them (`ConversationTask.on`, client-side). Clicking one in a chat on another server switches to that
+server's Chats screen on the chat with the task panel open; the task id survives the reload in
+sessionStorage. All chats pairs a laptop chat with the server whose local copy it runs in
+(`setConversationPeer`), so its tasks and questions come from that server rather than whichever
+one was open last. Chats waits for the local-copy check before dropping a remembered chat (a laptop
+chat used to be dropped on arrival). The chat system note now tells the agent when to ask in its
+reply and when to use ask_question, and that the answer comes back into the chat.
 
 The Chats screen now remembers the open chat per server (`qalatra.chats.selected:<server>`); one
 shared key let a chat from another server open as "Conversation … not found". A remembered chat
