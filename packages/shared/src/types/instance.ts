@@ -8,6 +8,13 @@ export interface QalatraInstance {
   url: string
   token: string
   /**
+   * Desktop only: the folder on this computer that holds a copy of this server's agents folder
+   * (its Agents scan root). Agents whose folder also exists under it can run a chat here
+   * ("Run on: Laptop") while the chat stays listed with this server. Kept per device, never sent
+   * to the server.
+   */
+  localFolder?: string
+  /**
    * @deprecated The "Tools" (boxWeb) sidebar item is now a per-backend client nav
    * preference (toolsEnabled/toolsLabel in each client's nav config), not connection
    * config. These fields remain only so existing values can be seeded into that config

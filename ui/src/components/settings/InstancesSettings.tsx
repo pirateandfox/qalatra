@@ -1,14 +1,14 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
 import {
-  createAccessToken, getAccessTokenExpiryLabel, getActiveInstanceId, getDefaultInstanceId,
-  getHideLocalInstance, getInstances,
+  canRunLocally, checkFolders, createAccessToken, getAccessTokenExpiryLabel, getActiveInstanceId, getDefaultInstanceId,
+  getHideLocalInstance, getInstances, httpJson, localServerInstance,
   getLocalServerServiceStatus, getLocalServerStatus, installLocalServerService,
   listAccessTokens, removeInstance, reorderInstances, restartLocalServer, restartLocalServerService,
   revokeAccessToken, saveSettings, setActiveInstance, setDefaultInstance,
   setHideLocalInstance, startLocalServer, startLocalServerService, stopLocalServerService,
-  testInstanceConnection, tokenIsExpired, uninstallLocalServerService, upsertInstance,
+  testInstanceConnection, tokenIsExpired, uninstallLocalServerService, updateInstance, upsertInstance,
   type AccessToken, type LocalServerServiceStatus, type LocalServerStatus,
-  type QalatraInstance,
+  type DirectoryAgent, type QalatraInstance,
 } from '../../api'
 
 const TOKEN_EXPIRY_OPTIONS = [
@@ -409,6 +409,23 @@ export function InstancesSettings({ settings, setSettings, markSaved }: Instance
         </div>
       )}
 
+      {instances.length > 0 && canRunLocally() && (
+        <div className="settings-row">
+          <label className="settings-label">Local Copies</label>
+          <span className="settings-hint">
+            If this computer has copies of a server's agent folders, enter the folder here that matches that
+            server's Agents scan root: the same layout below it, so an agent at team/helper on the server is
+            at team/helper here. Those agents get “Run on: Laptop” in New chat; the chats run on this
+            computer's own Qalatra Server and stay listed with that server. Leave empty for none.
+          </span>
+          <div className="instance-order-list">
+            {instances.map(instance => (
+              <LocalCopyRow key={instance.id} instance={instance} onSaved={refreshInstances} />
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* The "Tools" (boxWeb) sidebar item moved to Settings → Sidebar, where it's
           configured per backend alongside the rest of the nav (show/hide + label),
           so it's no longer set here. */}
@@ -570,5 +587,65 @@ export function InstancesSettings({ settings, setSettings, markSaved }: Instance
         {instanceMsg && <span className="settings-hint" style={{ color: instanceMsg.includes('Connected') || instanceMsg.includes('Saved') ? '#4ade80' : '#ef4444' }}>{instanceMsg}</span>}
       </div>
     </>
+  )
+}
+
+/** One server's local-copy folder; saved on blur or Enter, stored only on this device. */
+function LocalCopyRow({ instance, onSaved }: { instance: QalatraInstance; onSaved: () => void }) {
+  const [value, setValue] = useState(instance.localFolder ?? '')
+  const [msg, setMsg] = useState<string | null>(null)
+  const [match, setMatch] = useState<string | null>(null)
+  useEffect(() => { setValue(instance.localFolder ?? '') }, [instance.localFolder])
+
+  // How the saved folder lines up with this server's agents, so a wrong level is obvious.
+  useEffect(() => {
+    let live = true
+    const folder = instance.localFolder?.trim()
+    setMatch(null)
+    if (!folder) return
+    void (async () => {
+      const dir = await httpJson(instance, '/api/v1/agent-directory', { method: 'GET' })
+      const agents = ((dir.directory?.agents ?? []) as DirectoryAgent[]).filter(a => a.relative_path)
+      const local = await localServerInstance()
+      if (!local || !live) return
+      const join = (rel: string) => `${folder.replace(/[\\/]+$/, '')}/${rel}`
+      const found = await checkFolders(local, agents.slice(0, 1000).map(a => join(a.relative_path!)))
+      if (!live) return
+      const example = agents.find(a => !a.coding)?.relative_path ?? agents[0]?.relative_path
+      setMatch(found.size
+        ? `${found.size} of ${agents.length} agents have a copy here`
+        : `No agents found. This folder should match ${instance.name}'s scan root${example ? `, e.g. contain ${example}` : ''}.`)
+    })().catch(e => { if (live) setMatch(`Could not check: ${e instanceof Error ? e.message : String(e)}`) })
+    return () => { live = false }
+  }, [instance])
+
+  function save() {
+    const next = value.trim()
+    if (next === (instance.localFolder ?? '')) return
+    if (next && !/^(~([\\/]|$)|\/|[A-Za-z]:[\\/]|\\\\)/.test(next)) {
+      setMsg('Use a full path, or one starting with ~')
+      return
+    }
+    updateInstance(instance.id, { localFolder: next || undefined })
+    setMsg(next ? 'Saved' : 'Cleared')
+    onSaved()
+  }
+
+  return (
+    <div className="local-copy-row">
+      <strong style={{ color: 'var(--text)' }}>{instance.name}</strong>
+      <input
+        className="settings-input"
+        type="text"
+        value={value}
+        placeholder="Folder on this computer, e.g. ~/Agents"
+        aria-label={`Local copy of ${instance.name}'s agents folder`}
+        onChange={e => { setValue(e.target.value); setMsg(null) }}
+        onBlur={save}
+        onKeyDown={e => { if (e.key === 'Enter') save() }}
+      />
+      {msg ? <span className="settings-hint" style={{ color: msg.startsWith('Use') ? '#ef4444' : '#4ade80' }}>{msg}</span> : <span />}
+      {match && <span className="settings-hint local-copy-match">{match}</span>}
+    </div>
   )
 }

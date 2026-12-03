@@ -35,6 +35,7 @@ import type {
   OpenThreadInput,
   ThreadPeerListing,
   WorkspaceRoot,
+  QalatraInstance,
 } from './types'
 import { currentServerInstance, enc, httpJson, jsonRequest, v1 } from './runtime'
 
@@ -90,8 +91,9 @@ export async function listDirectory(path: string): Promise<{ path: string; entri
   return { path: data.path, entries: data.entries ?? [] }
 }
 
-export async function listTerminalSessions(): Promise<TerminalStatus> {
-  const active = await currentServerInstance()
+/** `on`: another server's terminals (a chat that runs on this computer's server). */
+export async function listTerminalSessions(on?: QalatraInstance): Promise<TerminalStatus> {
+  const active = on ?? await currentServerInstance()
   const data = await httpJson(active, '/api/terminal/sessions', { method: 'GET' })
   return { tmux: data.tmux, sessions: data.sessions ?? [] }
 }
@@ -122,8 +124,8 @@ export async function removeTerminalSession(id: string): Promise<void> {
  *  writes it to a temp file ON THE SERVER and returns that path. The path is
  *  reachable by the pty/CLI — which on a remote backend runs on a different
  *  machine than the client — unlike a client-local file path. */
-export async function saveTerminalImage(id: string, bytes: Uint8Array, ext: string): Promise<string> {
-  const active = await currentServerInstance()
+export async function saveTerminalImage(id: string, bytes: Uint8Array, ext: string, on?: QalatraInstance): Promise<string> {
+  const active = on ?? await currentServerInstance()
   const data = await httpJson(active, `/api/terminal/sessions/${encodeURIComponent(id)}/image?ext=${encodeURIComponent(ext)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
@@ -132,8 +134,8 @@ export async function saveTerminalImage(id: string, bytes: Uint8Array, ext: stri
   return data.path as string
 }
 
-export async function terminalSocketUrl(id: string, cols: number, rows: number): Promise<string> {
-  const active = await currentServerInstance()
+export async function terminalSocketUrl(id: string, cols: number, rows: number, on?: QalatraInstance): Promise<string> {
+  const active = on ?? await currentServerInstance()
   const url = new URL(active.url)
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
   url.pathname = `/api/terminal/sessions/${encodeURIComponent(id)}/socket`

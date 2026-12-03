@@ -21,6 +21,7 @@ Qalatra is Justin's personal task management system: a local SQLite database own
 │   └── conversations.js    ← Conversations: long-running chats with one agent, separate from tasks (schema, turns as task-less agent_jobs, close/wrap-up marker)
 │   └── conversation-service.js ← Server side of conversations: send (Turns job or typed into a Live tmux session), pause, close, idle sweep, answer delivery
 │   └── live-session.js     ← Which Claude session runs in a Live terminal (pane process tree → <config>/sessions/<pid>.json)
+│   └── folders.js          ← Folder existence check the app uses to pair a remote server's agents with their local copies
 │   └── transcripts.js      ← Reads Claude session transcripts (~/.claude*/projects/…/<session>.jsonl) into chat items; cached incremental parse
 │   └── integrations/       ← Opt-in external orchestrators; flightdesk/ polls FlightDesk dispatches into jobs (see docs/flightdesk-integration.md)
 ├── db-worker.js            ← SQLite worker used by Qalatra Server; handles DB calls off the server event loop
@@ -43,7 +44,7 @@ Qalatra is Justin's personal task management system: a local SQLite database own
 ├── ui/                     ← Vite + React + TypeScript frontend, port 5173
 │   └── src/
 │       ├── components/     ← TaskList, TaskRow, TaskSection, DetailPanel, Settings, etc.
-│       │   └── agents/     ← Agents, One agent and Questions screens (colour-tile design) + shared data hook
+│       │   └── agents/     ← Agents screen: ChatsView (default: open chats left, selected chat right, New chat agent picker) → All agents directory; AllChatsView (header "All chats" tab: every server's chats, full window), One agent, Questions + shared data hook
 │       ├── lib/            ← constants, utilities
 │       ├── mdpdf/          ← Markdown editor/PDF export overlay
 │       └── api.ts          ← frontend API client; talks to Qalatra Server by token-authenticated HTTP
@@ -524,7 +525,13 @@ it, because a shell-less reply profile cannot read the env var), never by a name
   `conversationIdleMinutes` (default 30) pauses a quiet Live session. Close sends the agent's
   close routine and closes when the reply contains `[[ready-to-close]]`. Live terminals carry
   `QALATRA_CONVERSATION_ID`/`QALATRA_SESSION_ID`, and `ask_question` takes `conversation_id`, so
-  an answer is typed back into the conversation that asked. Covered by `npm run test:conversations`.
+  an answer is typed back into the conversation that asked. A desktop app can run a remote server's agent in this computer's copy of its folder
+  (Settings → Instances → Local copies, `QalatraInstance.localFolder`, matched by the agent's
+  `relative_path`): the chat is created on the local server and listed with the remote one, and the
+  client routes its calls with `setConversationHome`. Tasks/questions may land on either server
+  (wherever the agent's MCP points), so `create_task` keeps a well-formed unknown conversation id,
+  the conversation tasks/questions routes answer for unknown ids, and the app forwards answers
+  (`deliver-answer`, then `questions/:id/delivered`). Covered by `npm run test:conversations`.
 - **Agent scan root:** `resolveAgentsRoot` in `server/agents.js` is the only place it is decided
   (`agentsRoot` → `workspaceRoot` → `terminalCwd`, `~` expanded). No root means no scan; never add
   a home-folder fallback back. The walk's skips and limits are listed in `docs/capabilities.md`.

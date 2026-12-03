@@ -1,5 +1,52 @@
 # Qalatra — Evolution Notes
 
+## All chats: every server's open chats in one view (2026-12-03)
+
+An **All chats** tab sits before the server tabs (shown when there are two or more places to
+look). It replaces the whole window, sidebar included, with the chat screen, listing open chats
+from every connected instance (plus this computer's server when its tab is shown or a server has a
+local copy here). Each row names its server. A chat opens in the same ConversationView, routed to
+its server with `setConversationHome`. New chat asks which server first. The avatar opens the chat on its own
+server's Agents screen. Choosing any server tab leaves All chats. The tab's state is per window
+(sessionStorage). `fetchAgentDirectory`, `LocationBadge` and `useLocalCopies` take a server. New chat
+offers Run on Laptop for a server's local copies, and laptop chats show as that server's agent.
+The tab shows with two or more servers, the Local tab, or any local copy. Known limits: no closed
+chats, and task links in a chat from another server don't open the task panel.
+
+The Chats screen now remembers the open chat per server (`qalatra.chats.selected:<server>`); one
+shared key let a chat from another server open as "Conversation … not found". A remembered chat
+that is no longer listed is dropped instead of shown as an error.
+
+## Run a server's agents on this computer: local copies (2026-12-03)
+
+A desktop app connected to a cloud server can run chats in this computer's copy of that server's
+agents folder, without switching to the Local tab. Settings → Instances → **Local copies** takes one
+folder per server (`QalatraInstance.localFolder`, kept on this device only; `~` allowed). An agent's
+copy is that folder plus its `relative_path` under the server's scan root; `POST
+/agent-directory/folders` on the local server says which exist. Those agents get **Run on: ☁ server
+/ 💻 Laptop** in New chat. Laptop chats are created on the app's own local server (started on
+demand, even with the Local tab hidden), listed in the server's Chats marked Laptop, and every call
+for them (chat, terminal, files) goes there via `setConversationHome` in `@qalatra/shared`.
+
+- Tasks and questions go wherever the agent's MCP points (on Justin's Mac, shi). `create_task` now
+  keeps a well-formed conversation id this server doesn't know, and `/conversations/:id/tasks` and
+  `/questions` answer for such ids, so the chat lists them from both servers.
+- An answer to a question stored elsewhere is typed into the laptop chat by the app (`POST
+  /conversations/:id/deliver-answer` on the chat's server, then `POST /questions/:id/delivered` on
+  the question's), from the chat or from the inbox.
+- Instance edits other than switching servers no longer send the app back to its start tab.
+- Not done: the Local tab still lists laptop chats as its own; chats can't move between machines.
+
+## Agents screen opens on Chats (2026-12-02)
+
+The Agents nav item now opens a chat list, like Claude or ChatGPT: open conversations across every
+agent on the left (waiting-on-you first, then newest), the selected one on the right. **New chat**
+shows an agent picker (search, favourites first, coding agents in their own group), then the usual
+Turns/Live form. **All agents** at the foot of the list opens the existing agent directory, which
+gained a Rescan button and a "‹ Chats" link; opening a conversation from an agent page, Questions or
+a project now lands in Chats. The selected chat is remembered. Under ~720px the list and the chat
+take turns. Settings → Agents (a read-only list plus Rescan) is removed as a duplicate of All agents.
+
 ## Live conversations: no silent stalls (2026-12-02)
 
 First real use on shi: a Live chat's first message went nowhere because the Claude TUI stopped on

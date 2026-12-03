@@ -20,6 +20,8 @@ interface Props {
   onSelectTask?: (taskId: string) => void
   /** Open straight onto one of this agent's conversations (from Questions, say). */
   initialConversationId?: string | null
+  /** Open a conversation in Chats instead of inside this page. */
+  onOpenConversation?: (conversationId: string) => void
 }
 
 const JOB_STATUS: Record<string, string> = {
@@ -27,7 +29,7 @@ const JOB_STATUS: Record<string, string> = {
   orphaned: 'Interrupted', cancelled: 'Cancelled', launch_failed: 'Could not start',
 }
 
-export default function AgentDetailView({ agentPath, onBack, onSelectTask, initialConversationId = null }: Props) {
+export default function AgentDetailView({ agentPath, onBack, onSelectTask, initialConversationId = null, onOpenConversation }: Props) {
   const [conversationId, setConversationId] = useState<string | null>(initialConversationId)
   const { directory, error, refresh } = useAgentDirectory(agentPath)
   const { questions, refresh: refreshQuestions } = useQuestions({ status: 'open,answered', agentPath })
@@ -44,7 +46,7 @@ export default function AgentDetailView({ agentPath, onBack, onSelectTask, initi
 
   if (error) return <div className="aw-page"><BackLink onBack={onBack} /><div className="aw-error" role="alert">Could not load this agent: {error}</div></div>
   if (!directory) return <div className="aw-page"><BackLink onBack={onBack} /><div className="aw-empty">Loading…</div></div>
-  if (!agent) return <div className="aw-page"><BackLink onBack={onBack} /><div className="aw-empty">This agent is no longer in the scan. Rescan in Settings → Agents.</div></div>
+  if (!agent) return <div className="aw-page"><BackLink onBack={onBack} /><div className="aw-empty">This agent is no longer in the scan. Rescan under All agents.</div></div>
 
   if (conversationId) {
     return <ConversationView conversationId={conversationId} agent={agent} onBack={() => { setConversationId(null); refresh() }} onSelectTask={onSelectTask} />
@@ -87,7 +89,7 @@ export default function AgentDetailView({ agentPath, onBack, onSelectTask, initi
 
       <div className="aw-columns">
         <section className="aw-col-main">
-          <ConversationList agent={agent} onOpen={setConversationId} />
+          <ConversationList agent={agent} onOpen={onOpenConversation ?? setConversationId} />
 
           <h2 className="aw-h2">{open.length ? `Waiting on you · ${open.length}` : 'Questions'}</h2>
           {open.length === 0 && <div className="aw-dim">Nothing waiting on you from {agent.name}.</div>}

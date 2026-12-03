@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef } from 'react'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
-import { saveTerminalImage, terminalSocketUrl, type TerminalSession } from '../api'
+import { saveTerminalImage, terminalSocketUrl, type QalatraInstance, type TerminalSession } from '../api'
 import './ServerTerminal.css'
 
 interface Props {
   session: TerminalSession | null
+  /** The server that owns the session, when it is not the one the app is on. */
+  instance?: QalatraInstance
   reconnectKey?: number
   className?: string
   emptyText?: string
@@ -40,6 +42,7 @@ function extForType(mime: string): string {
 
 export default function ServerTerminal({
   session,
+  instance,
   reconnectKey = 0,
   className = 'server-terminal-xterm',
   emptyText = 'Create or select a terminal session.',
@@ -52,6 +55,8 @@ export default function ServerTerminal({
   // handlers read the live session id from this ref instead of a stale closure.
   const sessionIdRef = useRef<string | null>(null)
   sessionIdRef.current = session?.id ?? null
+  const instanceRef = useRef(instance)
+  instanceRef.current = instance
 
   const sendResize = useCallback(() => {
     const term = termRef.current
@@ -140,7 +145,7 @@ export default function ServerTerminal({
       const id = sessionIdRef.current
       if (!id) return null
       try {
-        return await saveTerminalImage(id, await fileBytes(file), extForType(file.type))
+        return await saveTerminalImage(id, await fileBytes(file), extForType(file.type), instanceRef.current)
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         // Surface failures in the terminal (display-only) instead of dropping
@@ -251,7 +256,7 @@ export default function ServerTerminal({
       if (cancelled) return
       const isRetry = retryCount > 0
       term.write(`\x1b[2m${isRetry ? 'Reconnecting...' : `Connecting to ${activeSession.title}...`}\x1b[0m\r\n`)
-      terminalSocketUrl(activeSession.id, term.cols || 100, term.rows || 30)
+      terminalSocketUrl(activeSession.id, term.cols || 100, term.rows || 30, instanceRef.current)
         .then(url => {
           if (cancelled) return
           const ws = new WebSocket(url)

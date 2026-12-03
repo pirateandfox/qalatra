@@ -231,6 +231,26 @@ async function main() {
     const { tasks: convTasks } = await api(`/conversations/${c.id}/tasks`)
     check(convTasks.length === 1 && convTasks[0].title === 'Book the review', `conversation tasks: ${JSON.stringify(convTasks)}`)
     check((await api(`/conversations/${c.id}`)).conversation.open_task_count === 1, 'open task count on the conversation')
+
+    // A chat on another server (a laptop copy) whose agent's MCP points here: the task keeps the
+    // chat's id and is listed under it here, though this server has no such conversation.
+    const elsewhere = '0f0e0d0c-0b0a-4908-8706-050403020100'
+    taskTools.create_task({ title: 'From the laptop chat', conversation_id: elsewhere })
+    const { tasks: foreignTasks } = await api(`/conversations/${elsewhere}/tasks`)
+    check(foreignTasks.length === 1 && foreignTasks[0].title === 'From the laptop chat', `foreign conversation tasks: ${JSON.stringify(foreignTasks)}`)
+    const { questions: foreignQs } = await api(`/conversations/${elsewhere}/questions?session_id=11111111-2222-4333-8444-555555555555`)
+    check(Array.isArray(foreignQs) && foreignQs.length === 0, 'foreign conversation questions list (empty)')
+    const status = async (p, body) => (await fetch(`${base}/api/v1${p}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).status
+    check(await status(`/conversations/${c.id}/deliver-answer`, {}) === 400, 'deliver-answer needs an answered question')
+    check(await status(`/conversations/${elsewhere}/deliver-answer`, { question: { id: 'q1', title: 'T', status: 'answered', answer: { labels: ['Yes'] } } }) === 404,
+      'deliver-answer into a chat this server lacks is 404')
+
+    check(await status('/questions/no-such-question/delivered', {}) === 404, 'delivered needs an existing question')
+
+    // Folder check for pairing a server's agents with their copies on this machine.
+    const { folders } = await api('/agent-directory/folders', { method: 'POST', body: JSON.stringify({ paths: [agentPath, path.join(agentPath, 'no-such'), 'relative/path'] }) })
+    check(folders[0].exists && folders[0].resolved === path.resolve(agentPath) && !folders[1].exists && !folders[2].exists && folders[2].resolved === null,
+      `folder check: ${JSON.stringify(folders)}`)
     const turnArgs = fs.readFileSync(argsLog, 'utf8').trim().split('\n').map(l => JSON.parse(l)).find(a => a[0] !== 'tui')
     check(turnArgs[turnArgs.indexOf('--append-system-prompt') + 1]?.includes(c.id), 'turns tell Claude which conversation it is in')
 

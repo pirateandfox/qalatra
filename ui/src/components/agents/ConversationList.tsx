@@ -1,7 +1,7 @@
 import { useState, type CSSProperties } from 'react'
 import {
-  clearClosedConversations, createConversation, fetchFolderSessions, pauseConversation, reopenConversation,
-  type Conversation, type ConversationMode, type DirectoryAgent, type FolderSession,
+  clearClosedConversations, createConversation, fetchFolderSessions, pauseConversation, reopenConversation, setConversationHome,
+  type Conversation, type ConversationMode, type DirectoryAgent, type FolderSession, type QalatraInstance,
 } from '../../api'
 import { relativeTime, useConversations } from './useAgentWorkspace'
 import LocationBadge from './LocationBadge'
@@ -47,7 +47,7 @@ export default function ConversationList({ agent, onOpen }: Props) {
       </div>
       {agent.missing && (
         <div className="aw-error" role="alert">
-          This agent's folder no longer exists ({agent.path}), so nothing can run here. Move it back, or point Settings → Agents root at where your agents live now and rescan.
+          This agent's folder no longer exists ({agent.path}), so nothing can run here. Move it back, or point the Agents scan root in Settings → General at where your agents live now and rescan.
         </div>
       )}
 
@@ -118,7 +118,19 @@ export default function ConversationList({ agent, onOpen }: Props) {
   )
 }
 
-function NewConversation({ agent, onCancel, onStarted }: { agent: DirectoryAgent; onCancel: () => void; onStarted: (id: string) => void }) {
+/**
+ * Start (or continue) a conversation with an agent. `on` + `folder`: run it on another server, in
+ * that server's folder for this agent (this computer's copy); the chat is then routed there.
+ */
+export function NewConversation({ agent, on, folder, onCancel, onStarted }: {
+  agent: DirectoryAgent
+  on?: QalatraInstance
+  folder?: string
+  onCancel: () => void
+  onStarted: (id: string) => void
+}) {
+  const agentPath = folder ?? agent.path
+  const opened = (id: string) => { if (on) setConversationHome(id, on); onStarted(id) }
   const [message, setMessage] = useState('')
   const [mode, setMode] = useState<ConversationMode>(() => (localStorage.getItem('qalatra.conversation.mode') === 'live' ? 'live' : 'turns'))
   const [busy, setBusy] = useState(false)
@@ -135,11 +147,11 @@ function NewConversation({ agent, onCancel, onStarted }: { agent: DirectoryAgent
     setBusy(true); setError(null)
     try {
       const c = await createConversation({
-        agentPath: agent.path, mode, sessionId: sessionId ?? null,
+        agentPath, mode, sessionId: sessionId ?? null,
         title: sessionId ? title ?? null : null,
         message: sessionId ? null : (message.trim() || null),
-      })
-      onStarted(c.id)
+      }, on)
+      opened(c.id)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -149,7 +161,7 @@ function NewConversation({ agent, onCancel, onStarted }: { agent: DirectoryAgent
 
   async function loadSessions() {
     setLoadingSessions(true); setError(null)
-    try { setSessions(await fetchFolderSessions(agent.path)) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setLoadingSessions(false) }
+    try { setSessions(await fetchFolderSessions(agentPath, on)) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setLoadingSessions(false) }
   }
 
   return (
@@ -187,13 +199,13 @@ function NewConversation({ agent, onCancel, onStarted }: { agent: DirectoryAgent
             ? <div className="aw-dim aw-small">No Claude sessions found for this folder.</div>
             : (
               <div className="aw-session-list">
-                <div className="aw-dim aw-small">Claude sessions started in {agent.relative_path ?? agent.path}:</div>
+                <div className="aw-dim aw-small">Claude sessions started in {folder ?? agent.relative_path ?? agent.path}:</div>
                 {sessions.map(s => (
                   <div key={s.session_id} className="aw-session-row">
                     <span className="aw-session-title">{s.title || s.session_id}</span>
                     <span className="aw-dim aw-small">{relativeTime(s.last_activity_at)} · {formatSize(s.size)}</span>
                     {s.conversation_id
-                      ? <button type="button" className="aw-btn ghost" onClick={() => onStarted(s.conversation_id!)}>Open</button>
+                      ? <button type="button" className="aw-btn ghost" onClick={() => opened(s.conversation_id!)}>Open</button>
                       : <button type="button" className="aw-btn soft" disabled={busy} onClick={() => void start(s.session_id, s.title)}>Continue here</button>}
                   </div>
                 ))}

@@ -380,13 +380,18 @@ export const toolDefs = [
 
 // A conversation id an agent passed, kept only if that conversation exists: a guessed or stale id
 // must not fail the task, it just goes unlinked.
+const CONVERSATION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// A conversation id is kept when this server has that conversation, or when it has the shape of
+// one: a chat can run on another Qalatra (a laptop copy of this agent's folder) while its agent's
+// MCP points here, and the app lists the task under that chat by id. Anything else is dropped.
 function knownConversation(db, id) {
   if (typeof id !== 'string' || !id.trim()) return null;
+  const trimmed = id.trim();
   try {
-    return db.prepare('SELECT id FROM conversations WHERE id = ?').get(id.trim())?.id ?? null;
-  } catch {
-    return null; // conversations table not created yet (server never started on this DB)
-  }
+    if (db.prepare('SELECT id FROM conversations WHERE id = ?').get(trimmed)) return trimmed;
+  } catch { /* conversations table not created yet (server never started on this DB) */ }
+  return CONVERSATION_ID_RE.test(trimmed) ? trimmed.toLowerCase() : null;
 }
 
 export const handlers = {

@@ -1,0 +1,368 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { fetchConversations, getActiveInstance, setConversationHome, type Conversation, type DirectoryAgent, type QalatraInstance } from '../../api'
+import AgentAvatar from './AgentAvatar'
+import AgentsView from './AgentsView'
+import ConversationView from './ConversationView'
+import { ConversationBadge, NewConversation } from './ConversationList'
+import LocationBadge from './LocationBadge'
+import { activeBackendKey } from '../../lib/nav'
+import { relativeTime, useAgentDirectory, useLiveReload } from './useAgentWorkspace'
+import { useLocalCopies, type LocalCopies } from './useLocalCopies'
+import './AgentWorkspace.css'
+
+// The open chat is remembered per server: conversation ids belong to one server, and a chat
+// remembered from another one would open here as "not found".
+export const chatsSelectedKey = (backend: string = activeBackendKey()) => `qalatra.chats.selected:${backend}`
+const stored = (key: string) => { try { return localStorage.getItem(key) } catch { return null } }
+const store = (key: string, value: string | null) => {
+  try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key) } catch { /* non-fatal */ }
+}
+
+interface Props {
+  onSelectTask?: (taskId: string) => void
+  onOpenQuestions?: () => void
+  /** Arrive on a conversation (opens it here) or an agent (opens it under All agents). */
+  focus?: { agentPath: string; conversationId?: string | null } | null
+  onFocusHandled?: () => void
+}
+
+/**
+ * The Agents screen's default view: open chats on the left, the selected one on the right, like
+ * any chat app. "New chat" picks an agent; "All agents" leads to the agent directory.
+ */
+export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null, onFocusHandled }: Props) {
+  const { directory } = useAgentDirectory()
+  const [open, setOpen] = useState<Conversation[] | null>(null)
+  const [closed, setClosed] = useState<Conversation[]>([])
+  const [showClosed, setShowClosed] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [selected, setSelectedState] = useState<string | null>(() => stored(chatsSelectedKey()))
+  // True while `selected` is the chat remembered from last time, not one picked in this visit.
+  const restored = useRef(selected !== null)
+  const [picking, setPicking] = useState(false)
+  const [filter, setFilter] = useState('')
+  // The directory (All agents), optionally opened on one agent.
+  const [directoryFocus, setDirectoryFocus] = useState<{ agentPath: string } | null>(null)
+  const [showDirectory, setShowDirectory] = useState(false)
+  // Chats on this computer's copies of this server's agents (Settings → Instances → Local copy).
+  const copies = useLocalCopies(directory?.agents ?? null)
+  const [laptopOpen, setLaptopOpen] = useState<Conversation[]>([])
+  const [laptopClosed, setLaptopClosed] = useState<Conversation[]>([])
+  const [laptopError, setLaptopError] = useState<string | null>(null)
+  const [laptopLoaded, setLaptopLoaded] = useState(false)
+
+  const refresh = useLiveReload(async () => {
+    const loadLaptop = async () => {
+      if (!copies) { setLaptopOpen([]); setLaptopClosed([]); setLaptopLoaded(true); return }
+      try {
+        const on = copies.instance
+        const mine = (list: Conversation[]) => list.filter(c => copies.byLocal.has(c.agent_path))
+        const [o, c] = await Promise.all([
+          fetchConversations({ status: 'open' }, on).then(mine),
+          showClosed ? fetchConversations({ status: 'closed' }, on).then(mine) : Promise.resolve([] as Conversation[]),
+        ])
+        for (const conv of [...o, ...c]) setConversationHome(conv.id, on)
+        setLaptopOpen(o); setLaptopClosed(c); setLaptopError(null)
+      } catch (e) {
+        setLaptopError(e instanceof Error ? e.message : String(e))
+      } finally {
+        setLaptopLoaded(true)
+      }
+    }
+    const loadHere = async () => {
+      try {
+        const [o, c] = await Promise.all([
+          fetchConversations({ status: 'open' }),
+          showClosed ? fetchConversations({ status: 'closed' }) : Promise.resolve([] as Conversation[]),
+        ])
+        setOpen(o); setClosed(c); setError(null)
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e))
+      }
+    }
+    await Promise.all([loadHere(), loadLaptop()])
+  }, 10_000)
+  useEffect(() => { refresh() }, [showClosed, copies, refresh])
+
+  function select(id: string | null) {
+    restored.current = false
+    setSelectedState(id)
+    store(chatsSelectedKey(), id)
+    if (id) setPicking(false)
+  }
+
+  useEffect(() => {
+    if (!focus) return
+    if (focus.conversationId) {
+      setShowDirectory(false)
+      select(focus.conversationId)
+    } else {
+      setDirectoryFocus({ agentPath: focus.agentPath })
+      setShowDirectory(true)
+    }
+    onFocusHandled?.()
+  }, [focus, onFocusHandled])
+
+  const agents = useMemo(() => new Map((directory?.agents ?? []).map(a => [a.path, a])), [directory])
+  // A laptop chat's agent_path is the folder here; it is shown as the server's agent.
+  const laptopIds = useMemo(() => new Set([...laptopOpen, ...laptopClosed].map(c => c.id)), [laptopOpen, laptopClosed])
+  const agentFor = (path: string) => {
+    const remote = copies?.byLocal.get(path)
+    return agents.get(remote ?? path) ?? fallbackAgent(path)
+  }
+
+  const allOpen = useMemo(() => (open ? [...open, ...laptopOpen] : null), [open, laptopOpen])
+  const allClosed = useMemo(() => [...closed, ...laptopClosed].sort((a, b) => (b.closed_at ?? '').localeCompare(a.closed_at ?? '')), [closed, laptopClosed])
+  const sorted = useMemo(() => sortChats(allOpen ?? []), [allOpen])
+  const q = filter.trim().toLowerCase()
+  const matches = (c: Conversation) => !q
+    || (c.title ?? '').toLowerCase().includes(q)
+    || agentFor(c.agent_path).name.toLowerCase().includes(q)
+  const shownOpen = sorted.filter(matches)
+  const shownClosed = allClosed.filter(matches)
+
+  // A remembered chat that no longer exists (cleared, other server) is dropped once the list loads.
+  const current = selected ? [...(allOpen ?? []), ...allClosed].find(c => c.id === selected) ?? null : null
+  const selectedAgentPath = current?.agent_path ?? null
+  // Wait for both lists before opening a remembered chat: a laptop chat's calls must go to this
+  // computer's server, which is only known once its list has loaded.
+  const listsLoaded = open !== null && (!copies || laptopLoaded)
+  // A remembered chat that isn't in the lists (deleted, or closed with Closed folded away) is
+  // dropped rather than opened as an error. One picked in this visit (from Questions, say) opens.
+  useEffect(() => {
+    if (restored.current && listsLoaded && selected && !current && !error && !laptopError) select(null)
+  }, [listsLoaded, selected, current, error, laptopError])
+
+  if (showDirectory) {
+    return (
+      <div className="aw-chats-directory">
+      <AgentsView
+        onSelectTask={onSelectTask}
+        onOpenQuestions={onOpenQuestions}
+        focus={directoryFocus}
+        onFocusHandled={() => setDirectoryFocus(null)}
+        onBackToChats={() => { setShowDirectory(false); refresh() }}
+        onOpenConversation={id => { setShowDirectory(false); select(id); refresh() }}
+      />
+      </div>
+    )
+  }
+
+  const rightPane = picking || !selected
+    ? (
+      <NewChatPicker
+        agents={directory?.agents ?? null}
+        hasChats={(allOpen?.length ?? 0) > 0}
+        copies={copies}
+        onCancel={selected ? () => setPicking(false) : undefined}
+        onStarted={id => { select(id); refresh() }}
+        onAllAgents={() => setShowDirectory(true)}
+      />
+    )
+    : !current && (!listsLoaded || restored.current)
+      ? <div className="aw-page"><div className="aw-empty">Loading…</div></div>
+      : (
+      <ConversationView
+        key={selected}
+        conversationId={selected}
+        agent={agentFor(selectedAgentPath ?? '')}
+        backLabel="Chats"
+        onBack={() => select(null)}
+        onOpenAgent={path => { setDirectoryFocus({ agentPath: path }); setShowDirectory(true) }}
+        onSelectTask={onSelectTask}
+      />
+    )
+
+  return (
+    <div className="aw-chats-wrap">
+    <div className={`aw-chats${selected || picking ? ' has-selection' : ''}`}>
+      <aside className="aw-chats-list" aria-label="Chats">
+        <div className="aw-chats-head">
+          <h1 className="aw-chats-title">Chats</h1>
+          <LocationBadge compact />
+          <button type="button" className="aw-btn primary aw-chats-new" onClick={() => { setPicking(true) }}>＋ New chat</button>
+        </div>
+        {(allOpen?.length ?? 0) > 6 && (
+          <input className="aw-input aw-chats-filter" type="search" placeholder="Filter chats" aria-label="Filter chats"
+            value={filter} onChange={e => setFilter(e.target.value)} />
+        )}
+        <div className="aw-chats-scroll">
+          {error && <div className="aw-error" role="alert">Could not load chats: {error}</div>}
+          {laptopError && <div className="aw-error" role="alert">Could not load chats on this computer: {laptopError}</div>}
+          {!open && !error && <div className="aw-dim aw-small aw-chats-note">Loading…</div>}
+          {allOpen && allOpen.length === 0 && (
+            <div className="aw-dim aw-small aw-chats-note">No open chats. Start one with New chat.</div>
+          )}
+          {shownOpen.map(c => (
+            <ChatRow key={c.id} c={c} agent={agentFor(c.agent_path)} laptop={laptopIds.has(c.id)} on={c.id === selected && !picking} onPick={() => select(c.id)} />
+          ))}
+          <button type="button" className="aw-link aw-small aw-chats-closed-toggle" aria-expanded={showClosed} onClick={() => setShowClosed(s => !s)}>
+            {showClosed ? '▾ Closed' : '▸ Closed'}
+          </button>
+          {showClosed && shownClosed.length === 0 && <div className="aw-dim aw-small aw-chats-note">Nothing closed.</div>}
+          {showClosed && shownClosed.slice(0, 50).map(c => (
+            <ChatRow key={c.id} c={c} agent={agentFor(c.agent_path)} laptop={laptopIds.has(c.id)} on={c.id === selected && !picking} onPick={() => select(c.id)} />
+          ))}
+        </div>
+        <button type="button" className="aw-chats-foot" onClick={() => setShowDirectory(true)}>
+          <span>All agents</span>
+          <span className="aw-dim aw-small">Manage, add and edit agents ›</span>
+        </button>
+      </aside>
+      <section className="aw-chats-pane">{rightPane}</section>
+    </div>
+    </div>
+  )
+}
+
+/** One chat in a list. `server` names the server it runs on (All chats), shown under the title. */
+export function ChatRow({ c, agent, laptop = false, server, on, onPick }: {
+  c: Conversation; agent: DirectoryAgent; laptop?: boolean; server?: QalatraInstance; on: boolean; onPick: () => void
+}) {
+  return (
+    <button type="button" className={`aw-chat-item${on ? ' is-on' : ''}${c.state === 'needs_you' ? ' is-attention' : ''}`}
+      style={{ '--hue': agent.hue } as CSSProperties} aria-current={on ? 'true' : undefined} onClick={onPick}>
+      <AgentAvatar initials={agent.initials} hue={agent.hue} image={agent.avatar} size={34} tilt={false} />
+      <span className="aw-chat-item-main">
+        <span className="aw-chat-item-top">
+          <span className="aw-chat-item-title">{c.title || 'New conversation'}</span>
+          <span className="aw-dim aw-small aw-chat-item-when">{relativeTime(c.status === 'closed' ? c.closed_at : c.last_activity_at)}</span>
+        </span>
+        <span className="aw-chat-item-sub">
+          <span className="aw-dim aw-small aw-chat-item-agent">{agent.name}</span>
+          {laptop && <LocationBadge compact laptop />}
+          {server && <span className="aw-chat-item-server">{server.id === 'local-server' ? '💻 Laptop' : `☁ ${server.name}`}</span>}
+          {c.state !== 'paused' && c.state !== 'closed' && <ConversationBadge c={c} />}
+        </span>
+      </span>
+    </button>
+  )
+}
+
+/** Right pane when starting a chat: pick an agent, then the usual new-conversation form. */
+const RUN_ON_KEY = 'qalatra.chats.runOn'
+
+export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onStarted, onAllAgents, children }: {
+  agents: DirectoryAgent[] | null
+  hasChats: boolean
+  copies: LocalCopies | null
+  /** The server to start the chat on, when it is not the one the app is on (All chats). */
+  server?: QalatraInstance
+  onCancel?: () => void
+  onStarted: (id: string) => void
+  onAllAgents?: () => void
+  /** Shown above the agent list (All chats: which server to start on). */
+  children?: ReactNode
+}) {
+  const [query, setQuery] = useState('')
+  const [agent, setAgent] = useState<DirectoryAgent | null>(null)
+  const [runOn, setRunOnState] = useState<'server' | 'laptop'>(() => (stored(RUN_ON_KEY) === 'laptop' ? 'laptop' : 'server'))
+  const setRunOn = (v: 'server' | 'laptop') => { setRunOnState(v); store(RUN_ON_KEY, v === 'laptop' ? v : null) }
+  const time = (a: DirectoryAgent) => (a.last_activity ? Date.parse(a.last_activity.replace(' ', 'T') + (/[Z+]/.test(a.last_activity) ? '' : 'Z')) || 0 : 0)
+  const list = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return (agents ?? [])
+      .filter(a => !a.hidden && !a.missing)
+      .filter(a => !q || a.name.toLowerCase().includes(q) || (a.blurb ?? '').toLowerCase().includes(q)
+        || (a.project ?? '').toLowerCase().includes(q) || (a.relative_path ?? '').toLowerCase().includes(q))
+      .sort((a, b) => (a.favorite !== b.favorite ? (a.favorite ? -1 : 1) : time(b) - time(a) || a.name.localeCompare(b.name)))
+  }, [agents, query])
+
+  if (agent) {
+    const localFolder = copies?.byRemote.get(agent.path) ?? null
+    const onLaptop = !!localFolder && runOn === 'laptop'
+    const serverName = server?.name ?? getActiveInstance()?.name ?? 'Server'
+    return (
+      <div className="aw-page aw-picker" style={{ '--hue': agent.hue } as CSSProperties}>
+        <button type="button" className="aw-back" onClick={() => setAgent(null)}>‹ Pick another agent</button>
+        <div className="aw-picker-agent">
+          <AgentAvatar initials={agent.initials} hue={agent.hue} image={agent.avatar} size={48} tilt={false} />
+          <div>
+            <h2 className="aw-h2">New chat with {agent.name}</h2>
+            {agent.blurb && <div className="aw-dim aw-small">{agent.blurb}</div>}
+          </div>
+        </div>
+        {localFolder && copies && (
+          <div className="aw-run-on">
+            <div className="aw-segmented" role="radiogroup" aria-label="Run on">
+              <button type="button" role="radio" aria-checked={!onLaptop} className={!onLaptop ? 'is-on' : ''} onClick={() => setRunOn('server')}
+                title={`Runs on ${serverName}, in ${agent.relative_path ?? agent.path}`}>☁ {serverName}</button>
+              <button type="button" role="radio" aria-checked={onLaptop} className={onLaptop ? 'is-on' : ''} onClick={() => setRunOn('laptop')}
+                title={`Runs on this computer, in ${localFolder}`}>💻 Laptop</button>
+            </div>
+            <span className="aw-dim aw-small">
+              {onLaptop
+                ? `In ${localFolder}. Runs while this computer is on and Qalatra is open; the copy is separate from the server's until you sync it.`
+                : `In ${agent.relative_path ?? agent.path} on ${serverName}.`}
+            </span>
+          </div>
+        )}
+        <NewConversation
+          key={onLaptop ? 'laptop' : 'server'}
+          agent={agent}
+          on={onLaptop ? copies!.instance : server}
+          folder={onLaptop ? localFolder! : undefined}
+          onCancel={() => setAgent(null)}
+          onStarted={onStarted}
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div className="aw-page aw-picker">
+      <div className="aw-picker-head">
+        <h2 className="aw-h2">{hasChats ? 'Start a chat' : 'Start your first chat'}</h2>
+        {onCancel && <button type="button" className="aw-btn ghost" onClick={onCancel}>Cancel</button>}
+      </div>
+      {children}
+      <input className="aw-input" type="search" autoFocus placeholder="Find an agent" aria-label="Find an agent"
+        value={query} onChange={e => setQuery(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter' && list.length === 1) setAgent(list[0]) }} />
+      {!agents && <div className="aw-dim aw-small">Loading agents…</div>}
+      {agents && list.length === 0 && (
+        <div className="aw-dim aw-small">
+          {query ? 'No agent matches.' : 'No agents yet.'}{onAllAgents && <> <button type="button" className="aw-link" onClick={onAllAgents}>Add one under All agents</button></>}
+        </div>
+      )}
+      {[
+        { key: 'assistants', label: null as string | null, items: list.filter(a => !a.coding || a.favorite) },
+        { key: 'coding', label: 'Coding agents', items: list.filter(a => a.coding && !a.favorite) },
+      ].filter(g => g.items.length).map(g => (
+        <div key={g.key} className="aw-picker-group">
+          {g.label && <h3 className="aw-h3">{g.label}</h3>}
+          <div className="aw-picker-grid">
+            {g.items.map(a => (
+              <button key={a.path} type="button" className="aw-picker-item" style={{ '--hue': a.hue } as CSSProperties} onClick={() => setAgent(a)}>
+                <AgentAvatar initials={a.initials} hue={a.hue} image={a.avatar} size={36} tilt={false} />
+                <span className="aw-picker-item-main">
+                  <span className="aw-picker-item-name">{a.favorite ? '★ ' : ''}{a.name}</span>
+                  <span className="aw-dim aw-small aw-picker-item-blurb">{a.blurb ?? a.relative_path ?? a.path}</span>
+                </span>
+                {a.open_conversations > 0 && <span className="aw-chip" title="Open chats with this agent">{a.open_conversations}</span>}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** Waiting on you first, then by last activity, newest first. */
+export function sortChats(list: Conversation[]): Conversation[] {
+  const t = (c: Conversation) => Date.parse(c.last_activity_at?.replace(' ', 'T') + (/[Z+]/.test(c.last_activity_at ?? '') ? '' : 'Z')) || 0
+  return [...list].sort((a, b) => Number(b.state === 'needs_you') - Number(a.state === 'needs_you') || t(b) - t(a))
+}
+
+/** A conversation whose agent left the scan still opens; this stands in for its directory entry. */
+export function fallbackAgent(path: string): DirectoryAgent {
+  const name = path.split(/[\\/]/).filter(Boolean).pop() ?? 'Agent'
+  return {
+    path, name, scanned_name: name, initials: name.slice(0, 2).toUpperCase(), hue: '#94a3b8',
+    blurb: null, context: null, project: null, coding: false, folder: null, relative_path: null,
+    category_id: null, category_chosen: false, favorite: false, hidden: false, state: 'idle',
+    open_questions: 0, blocking_questions: 0, running_jobs: 0, queued_jobs: 0, current_work: null,
+    last_activity: null, open_conversations: 0, wrap_up_prompt: null, avatar: null,
+  }
+}

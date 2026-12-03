@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
-  closeConversation, fetchConversationChat, fetchConversationQuestions, listTerminalSessions, openConversationTerminal,
+  closeConversation, conversationHome, fetchConversationChat, fetchConversationQuestions, listTerminalSessions, openConversationTerminal,
   pauseConversation, reopenConversation, sendConversationMessage, subscribeServerEvents, updateConversation,
   type ChatItem, type ConversationChat, type DirectoryAgent, type Question, type TerminalSession, type ToolCall,
 } from '../../api'
@@ -22,12 +22,19 @@ interface Props {
   agent: DirectoryAgent
   onBack: () => void
   onSelectTask?: (taskId: string) => void
+  /** Text of the back link; the agent's name by default. */
+  backLabel?: string
+  /** Open the agent's page (avatar click). */
+  onOpenAgent?: (agentPath: string) => void
 }
 
 const PAGE = 150
 
 /** One conversation: the chat (from Claude's transcript), its questions, a composer, and the raw terminal. */
-export default function ConversationView({ conversationId, agent, onBack, onSelectTask }: Props) {
+export default function ConversationView({ conversationId, agent, onBack, onSelectTask, backLabel, onOpenAgent }: Props) {
+  const back = backLabel ?? agent.name
+  // Set when this chat runs on another server than the one the app is on (a laptop copy, or All chats).
+  const home = conversationHome(conversationId)
   const [chat, setChat] = useState<ConversationChat | null>(null)
   const [items, setItems] = useState<ChatItem[]>([])
   const [start, setStart] = useState(0)
@@ -68,7 +75,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
       } else {
         setItems(prev => [...prev.filter(i => i.index < fromIndex), ...next.transcript.items])
       }
-      setQuestions(await fetchConversationQuestions(conversationId))
+      setQuestions(await fetchConversationQuestions(conversationId, { sessionId: next.conversation.session_id }))
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }
@@ -145,7 +152,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
     if (terminal && conv?.live_running && conv.live_terminal_id === terminal.id) return
     await act('terminal', async () => {
       const id = await openConversationTerminal(conversationId)
-      const status = await listTerminalSessions()
+      const status = await listTerminalSessions(home)
       setTerminal(status.sessions.find(s => s.id === id) ?? null)
     })
   }
@@ -154,24 +161,28 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
   const answered = questions.filter(q => q.status === 'answered')
 
   if (error && !chat) {
-    return <div className="aw-page"><button type="button" className="aw-back" onClick={onBack}>‹ {agent.name}</button><div className="aw-error" role="alert">Could not load this conversation: {error}</div></div>
+    return <div className="aw-page"><button type="button" className="aw-back aw-conv-back" onClick={onBack}>‹ {back}</button><div className="aw-error" role="alert">Could not load this conversation: {error}</div></div>
   }
-  if (!chat || !conv) return <div className="aw-page"><button type="button" className="aw-back" onClick={onBack}>‹ {agent.name}</button><div className="aw-empty">Loading…</div></div>
+  if (!chat || !conv) return <div className="aw-page"><button type="button" className="aw-back aw-conv-back" onClick={onBack}>‹ {back}</button><div className="aw-empty">Loading…</div></div>
 
   const closed = conv.state === 'closed'
   return (
     <div className="aw-conv-page" style={{ '--hue': agent.hue } as CSSProperties}>
       <header className="aw-conv-head">
-        <button type="button" className="aw-back" onClick={onBack}>‹ {agent.name}</button>
+        <button type="button" className="aw-back aw-conv-back" onClick={onBack}>‹ {back}</button>
         <div className="aw-conv-head-row">
-          <AgentAvatar initials={agent.initials} hue={agent.hue} image={agent.avatar} size={44} />
+          {onOpenAgent
+            ? <button type="button" className="aw-avatar-btn" title={`Open ${agent.name}`} onClick={() => onOpenAgent(agent.path)}>
+                <AgentAvatar initials={agent.initials} hue={agent.hue} image={agent.avatar} size={44} />
+              </button>
+            : <AgentAvatar initials={agent.initials} hue={agent.hue} image={agent.avatar} size={44} />}
           <div className="aw-conv-head-main">
             {editingTitle
               ? <TitleEditor initial={conv.title ?? ''} onDone={async t => { setEditingTitle(false); if (t !== (conv.title ?? '')) await act('title', () => updateConversation(conv.id, { title: t || null })) }} />
               : <button type="button" className="aw-conv-h1" title="Rename" onClick={() => setEditingTitle(true)}>{conv.title || 'New conversation'}</button>}
             <div className="aw-conv-head-meta">
               <ConversationBadge c={conv} />
-              <LocationBadge />
+              <LocationBadge on={home} />
               <div className="aw-segmented small" role="radiogroup" aria-label="Mode">
                 <button type="button" role="radio" aria-checked={conv.mode === 'turns'} className={conv.mode === 'turns' ? 'is-on' : ''}
                   disabled={busy === 'mode'} onClick={() => conv.mode !== 'turns' && void act('mode', () => updateConversation(conv.id, { mode: 'turns' }))}>Turns</button>
@@ -227,7 +238,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
           {terminal
             ? (
               <Suspense fallback={<div className="aw-empty">Loading terminal…</div>}>
-                <ServerTerminal session={terminal} className="ide-terminal-xterm" />
+                <ServerTerminal session={terminal} instance={home} className="ide-terminal-xterm" />
               </Suspense>
             )
             : <div className="aw-empty">{busy === 'terminal' ? 'Starting Claude…' : 'No terminal.'}</div>}

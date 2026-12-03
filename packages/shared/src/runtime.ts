@@ -213,6 +213,30 @@ async function resolveLocalInstance(): Promise<QalatraInstance | null> {
   return platform.resolveLocalInstance()
 }
 
+/** True where the app can run its own Qalatra Server (desktop), so a "local copy" makes sense. */
+export function canRunLocally(): boolean {
+  return !!getPlatform().resolveLocalInstance
+}
+
+/** This computer's own Qalatra Server (started if needed), or null where there is none. */
+export async function localServerInstance(): Promise<QalatraInstance | null> {
+  return resolveLocalInstance()
+}
+
+// Chats shown under one server can run on another (a laptop copy of the agent's folder). Calls
+// for such a chat go to the server that runs it; the chat list registers that here.
+const conversationHomes = new Map<string, QalatraInstance>()
+
+export function setConversationHome(conversationId: string, instance: QalatraInstance | null) {
+  if (instance) conversationHomes.set(conversationId, instance)
+  else conversationHomes.delete(conversationId)
+}
+
+/** The server that runs this conversation, when it is not the one the app is on. */
+export function conversationHome(conversationId: string): QalatraInstance | undefined {
+  return conversationHomes.get(conversationId)
+}
+
 export async function currentServerInstance(): Promise<QalatraInstance> {
   const active = getActiveInstance() ?? (await resolveLocalInstance())
   if (!active) throw new Error('No Qalatra server is available')

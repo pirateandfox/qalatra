@@ -11,6 +11,7 @@ import { testThreadPeer } from './thread-peers.js'
 import { assertFolder, saveConversationFile, MAX_CONVERSATION_FILE_BYTES } from './conversation-service.js'
 import { parseRawBody } from './http.js'
 import { addAgentFolder } from './add-agent.js'
+import { checkFolders } from './folders.js'
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -506,6 +507,15 @@ export async function handleV1(req, url, ctx, { parseBody }) {
       ctx.notify?.({ type: 'question:changed', questionId: id })
       return data('question', answered)
     }
+    // The app typed this answer into a chat running on another server (a laptop copy): record it
+    // as delivered here, where the question lives.
+    if (action === 'delivered' && method === 'POST') {
+      const q = await ctx.dbCall('getQuestionDb', id)
+      if (q.status !== 'answered') throw badRequest('Only an answered question can be delivered')
+      await ctx.dbCall('markQuestionDeliveredDb', id)
+      ctx.notify?.({ type: 'question:changed', questionId: id })
+      return data('question', await ctx.dbCall('getQuestionDb', id))
+    }
     if (action === 'withdraw' && method === 'POST') {
       const body = await parseBody(req)
       const withdrawn = await ctx.dbCall('withdrawQuestionDb', id, body.reason ?? null)
@@ -525,6 +535,11 @@ export async function handleV1(req, url, ctx, { parseBody }) {
       ctx.notify?.({ type: 'agent-directory:changed' })
       const directory = await ctx.dbCall('getAgentDirectoryDb', added.path)
       return data('added', { ...added, agent: directory.agents?.[0] ?? null })
+    }
+    // Which of these folders exist on this machine: the app pairs a remote server's agents with
+    // their copies here (Settings → Instances → local copy) before offering "Run on: Laptop".
+    if (id === 'folders' && !action && method === 'POST') {
+      return data('folders', checkFolders((await parseBody(req)).paths))
     }
     if (id === 'profile' && !action && method === 'PATCH') {
       const profile = await ctx.dbCall('updateAgentProfileDb', await parseBody(req))
@@ -585,7 +600,14 @@ export async function handleV1(req, url, ctx, { parseBody }) {
         after: p.get('after') != null ? Number(p.get('after')) : null,
       }))
     }
-    if (id && action === 'questions' && method === 'GET') return data('questions', await ctx.dbCall('listConversationQuestionsDb', id))
+    if (id && action === 'questions' && method === 'GET') {
+      return data('questions', await ctx.dbCall('listConversationQuestionsDb', id, { sessionId: url.searchParams.get('session_id') || null }))
+    }
+    // An answer given on another server (where this chat's agent asked it) typed into this chat.
+    if (id && action === 'deliver-answer' && method === 'POST') {
+      const body = await parseBody(req)
+      return data('conversation', await svc.deliverForeignAnswer(id, body.question))
+    }
     if (id && action === 'tasks' && method === 'GET') return data('tasks', await ctx.dbCall('listConversationTasksDb', id))
     // Raw file body (the composer's attach). Stored in the agent's folder on this server; the
     // composer then names the saved path in the message so the agent can open it.

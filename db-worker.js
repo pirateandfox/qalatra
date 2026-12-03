@@ -1788,13 +1788,23 @@ function markQuestionDeliveredDb(questionId) {
     .run(new Date().toISOString(), new Date().toISOString(), questionId)
   return { ok: true }
 }
-function listConversationTasksDb(id) {
-  conversations.getConversation(db, id)
-  return conversations.listConversationTasks(db, id)
+// A conversation this server doesn't have may run on another Qalatra whose agents report here
+// (MCP pointed at this server), so its tasks and questions are still listed by id. `sessionId`
+// comes from the app for that case; a local conversation uses its own.
+function foreignConversation(id, sessionId) {
+  try { return conversations.getConversation(db, id) } catch (err) {
+    if (err.status !== 404) throw err
+    return { id: String(id), session_id: typeof sessionId === 'string' && sessionId ? sessionId : null }
+  }
 }
 
-function listConversationQuestionsDb(id) {
-  const c = conversations.getConversation(db, id)
+function listConversationTasksDb(id) {
+  const c = foreignConversation(id)
+  return conversations.listConversationTasks(db, c.id)
+}
+
+function listConversationQuestionsDb(id, { sessionId = null } = {}) {
+  const c = foreignConversation(id, sessionId)
   return db.prepare(`SELECT id FROM questions WHERE status IN ('open', 'answered')
                        AND (conversation_id = ? OR (session_id IS NOT NULL AND session_id = ?))
                      ORDER BY created_at ASC LIMIT 200`).all(c.id, c.session_id).map(r => questions.getQuestion(db, r.id))

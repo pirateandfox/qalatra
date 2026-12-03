@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import {
   fetchTasks, fetchSettings, updateTask, api,
-  onInstanceConfigChange,
+  getActiveInstanceId, onInstanceConfigChange, setActiveInstance, LOCAL_INSTANCE_ID,
   type TaskData,
 } from './api'
 import { today as todayStr } from './lib/constants'
@@ -13,7 +13,8 @@ import Header from './components/Header'
 import TaskList from './components/TaskList'
 import BacklogView from './components/BacklogView'
 import CodeAgentsView from './components/CodeAgentsView'
-import AgentsView from './components/agents/AgentsView'
+import ChatsView, { chatsSelectedKey } from './components/agents/ChatsView'
+import AllChatsView from './components/agents/AllChatsView'
 import QuestionsView from './components/agents/QuestionsView'
 import { useWorkspaceBadges } from './components/agents/useAgentWorkspace'
 import ReadingView from './components/ReadingView'
@@ -33,6 +34,7 @@ import { ServerSetupGate } from './components/ServerSetupGate'
 import MdView from './mdpdf/MdView'
 import './index.css'
 
+const ALL_CHATS_KEY = 'qalatra.allChats.on'
 const DailyNote = lazy(() => import('./components/DailyNote'))
 const TerminalManagerView = lazy(() => import('./components/TerminalManagerView'))
 const WorkspaceFilesView = lazy(() => import('./components/WorkspaceFilesView'))
@@ -69,6 +71,23 @@ function AppInner() {
   const [date, setDate]             = useState(todayStr())
   const [sidebarConfig, setSidebarConfig] = useState<SidebarConfig>(() => getSidebarConfig())
   const [nav, setNav]               = useState<NavSection>(() => resolveInitialNav(sidebarConfig))
+  // All chats: every connected server's chats in one full-window view (no sidebar). Per window, so
+  // a reload keeps it; choosing a server's tab leaves it.
+  const [allChats, setAllChatsState] = useState(() => { try { return sessionStorage.getItem(ALL_CHATS_KEY) === '1' } catch { return false } })
+  const setAllChats = useCallback((on: boolean) => {
+    setAllChatsState(on)
+    try { if (on) sessionStorage.setItem(ALL_CHATS_KEY, '1'); else sessionStorage.removeItem(ALL_CHATS_KEY) } catch { /* non-fatal */ }
+  }, [])
+  /** From All chats to one chat on its own server's Agents screen. */
+  const openOnServer = useCallback((serverId: string, conversationId: string) => {
+    try { localStorage.setItem(chatsSelectedKey(serverId), conversationId) } catch { /* non-fatal */ }
+    saveLastNav('agents', serverId)
+    setAllChats(false)
+    const target = serverId === LOCAL_INSTANCE_ID ? null : serverId
+    if (target === getActiveInstanceId()) { setNav('agents'); setSelectedId(null); return }
+    setActiveInstance(target)
+    window.location.reload()
+  }, [setAllChats])
   const [backlogRefresh, setBacklogRefresh] = useState(0)
   const [codeRefresh, setCodeRefresh]       = useState(0)
   // Tasks screen tabs. Background is what the old Code nav item showed (agent-run coding tasks).
@@ -131,11 +150,18 @@ function AppInner() {
   // backend changes (e.g. switching instances in Settings). A user-initiated
   // switch reloads the page (so the remembered tab is restored on boot); this
   // reload-free path restores the new backend's last tab too, for safety.
-  useEffect(() => onInstanceConfigChange(() => {
-    const next = getSidebarConfig()
-    setSidebarConfig(next)
-    setNav(resolveInitialNav(next))
-  }), [])
+  // Other instance edits (a rename, a local-copy folder) keep the current screen.
+  useEffect(() => {
+    let activeId = getActiveInstanceId()
+    return onInstanceConfigChange(() => {
+      const next = getSidebarConfig()
+      setSidebarConfig(next)
+      const nowActive = getActiveInstanceId()
+      if (nowActive === activeId) return
+      activeId = nowActive
+      setNav(resolveInitialNav(next))
+    })
+  }, [])
 
   const toggleTerminal = useCallback((launch: TerminalLaunch | null = null) => {
     setTerminalMode(current => {
@@ -264,6 +290,7 @@ function AppInner() {
     }
 
     const handler = async (e: KeyboardEvent) => {
+      if (allChats) return
       const target = e.target as HTMLElement
       const isInInput = (target instanceof HTMLInputElement) ||
         (target instanceof HTMLTextAreaElement) ||
@@ -412,13 +439,41 @@ function AppInner() {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [selectedId, meetingId, createOpen, shortcutsOpen, nav, date, load, toggleTerminal, tasksTab])
+  }, [selectedId, meetingId, createOpen, shortcutsOpen, nav, date, load, toggleTerminal, tasksTab, allChats])
 
   if (meetingId) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
         <MeetingView taskId={meetingId} onBack={() => setMeetingId(null)} />
       </div>
+    )
+  }
+
+  const header = (
+    <Header
+      date={date}
+      nav={nav}
+      allChats={allChats}
+      onAllChats={setAllChats}
+      onDateChange={d => { setDate(d); setSelectedId(null) }}
+      onRefresh={() => {
+        if (nav === 'backlog') setBacklogRefresh(n => n + 1)
+        else if (nav === 'daily') setDailyNoteRefresh(n => n + 1)
+        else load(date)
+      }}
+    />
+  )
+
+  if (allChats) {
+    return (
+      <ContextsProvider>
+        <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
+          {header}
+          <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+            <AllChatsView onOpenOnServer={openOnServer} />
+          </div>
+        </div>
+      </ContextsProvider>
     )
   }
 
@@ -441,19 +496,10 @@ function AppInner() {
       />
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden' }}>
-        <Header
-          date={date}
-          nav={nav}
-          onDateChange={d => { setDate(d); setSelectedId(null) }}
-          onRefresh={() => {
-            if (nav === 'backlog') setBacklogRefresh(n => n + 1)
-            else if (nav === 'daily') setDailyNoteRefresh(n => n + 1)
-            else load(date)
-          }}
-        />
+        {header}
 
         <div className={`layout ${selectedId ? 'panel-open' : ''}`} style={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden' }}>
-          <div style={{ flex: 1, overflowY: nav === 'settings' || nav === 'threads' || nav === 'daily' || nav === 'terminals' || nav === 'files' || nav === 'boxWeb' ? 'hidden' : 'auto', minWidth: 0 }}>
+          <div style={{ flex: 1, overflowY: nav === 'settings' || nav === 'agents' || nav === 'threads' || nav === 'daily' || nav === 'terminals' || nav === 'files' || nav === 'boxWeb' ? 'hidden' : 'auto', minWidth: 0 }}>
             {nav === 'settings' ? (
               <SettingsView sidebarConfig={sidebarConfig} onSidebarConfigChange={handleSidebarConfigChange} />
             ) : nav === 'daily' ? (
@@ -486,7 +532,7 @@ function AppInner() {
                 onMutate={() => setBacklogRefresh(n => n + 1)}
               />
             ) : nav === 'agents' ? (
-              <AgentsView onSelectTask={id => setSelectedId(id)} onOpenQuestions={() => { setNav('questions'); setSelectedId(null) }}
+              <ChatsView onSelectTask={id => setSelectedId(id)} onOpenQuestions={() => { setNav('questions'); setSelectedId(null) }}
                 focus={agentsFocus} onFocusHandled={clearAgentsFocus} />
             ) : nav === 'questions' ? (
               <QuestionsView onOpenConversation={(agentPath, conversationId) => { setAgentsFocus({ agentPath, conversationId }); setNav('agents'); setSelectedId(null) }} />

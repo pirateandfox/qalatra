@@ -341,6 +341,31 @@ export function createConversationService(ctx) {
   }
 
   /**
+   * An answer to a question that lives on another server: the chat runs here, but its agent's MCP
+   * points elsewhere, so that server stored the question and could not type the answer in. The app
+   * forwards the answered question; only its id, title and answer are used.
+   */
+  async function deliverForeignAnswer(conversationId, question) {
+    if (!question || typeof question !== 'object' || question.status !== 'answered'
+      || typeof question.id !== 'string' || typeof question.title !== 'string') {
+      const err = new Error('An answered question is required'); err.status = 400; throw err
+    }
+    const conv = await dbCall('getConversationDb', conversationId)
+    if (conv.status !== 'open') {
+      const err = new Error('This conversation is closed'); err.status = 409; throw err
+    }
+    const answer = question.answer && typeof question.answer === 'object' ? question.answer : {}
+    return send(conv.id, answerDeliveryMessage({
+      id: question.id.slice(0, 200),
+      title: question.title.slice(0, 500),
+      answer: {
+        labels: Array.isArray(answer.labels) ? answer.labels.map(String).slice(0, 50) : [],
+        text: typeof answer.text === 'string' ? answer.text : null,
+      },
+    }))
+  }
+
+  /**
    * Every minute: auto-pause Live terminals that have sat quiet past the idle window, and finish a
    * Live Close whose reply said nothing is left open.
    */
@@ -376,7 +401,7 @@ export function createConversationService(ctx) {
     }
   }
 
-  return { list, get, send, pause, close, update, openTerminal, transcript, sessionsForFolder, deliverAnswer, sweep, enrich }
+  return { list, get, send, pause, close, update, openTerminal, transcript, sessionsForFolder, deliverAnswer, deliverForeignAnswer, sweep, enrich }
 }
 
 function problemOf(job) {

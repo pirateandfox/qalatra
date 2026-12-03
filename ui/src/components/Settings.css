@@ -77,6 +77,16 @@
   gap: 8px;
 }
 
+.local-copy-row {
+  display: grid;
+  grid-template-columns: minmax(100px, 160px) minmax(200px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+.local-copy-row .local-copy-match { grid-column: 2 / -1; margin-top: -4px; }
+.local-copy-row .settings-input { width: 100%; min-width: 0; box-sizing: border-box; }
+
 .instance-order-row {
   display: grid;
   grid-template-columns: 20px minmax(120px, 1fr) minmax(180px, 2fr) auto auto;

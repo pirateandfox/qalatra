@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import {
-  createAgentCategory, deleteAgentCategory, updateAgentCategory, updateAgentProfile,
+  createAgentCategory, deleteAgentCategory, rescanAgents, updateAgentCategory, updateAgentProfile,
   type AgentCategory, type DirectoryAgent,
 } from '../../api'
 import AgentAvatar from './AgentAvatar'
@@ -35,6 +35,10 @@ interface Props {
   /** Open an agent (and optionally one of its conversations) on arrival, e.g. from Questions. */
   focus?: { agentPath: string; conversationId?: string | null } | null
   onFocusHandled?: () => void
+  /** Shown as "‹ Chats" when the directory is opened from the chat list. */
+  onBackToChats?: () => void
+  /** Open a conversation in Chats rather than on the agent page. */
+  onOpenConversation?: (conversationId: string) => void
 }
 
 // Favourites are always pinned first; the chosen order applies within them and within the rest.
@@ -49,7 +53,7 @@ function sortAgents(list: DirectoryAgent[], mode: SortMode = 'attention'): Direc
   })
 }
 
-export default function AgentsView({ onSelectTask, onOpenQuestions, focus = null, onFocusHandled }: Props) {
+export default function AgentsView({ onSelectTask, onOpenQuestions, focus = null, onFocusHandled, onBackToChats, onOpenConversation }: Props) {
   const { directory, error, refresh, setDirectory } = useAgentDirectory()
   const [openPath, setOpenPath] = useState<string | null>(focus?.agentPath ?? null)
   const [openConversation, setOpenConversation] = useState<string | null>(focus?.conversationId ?? null)
@@ -63,6 +67,11 @@ export default function AgentsView({ onSelectTask, onOpenQuestions, focus = null
   const [showHidden, setShowHidden] = useState(false)
   const [managing, setManaging] = useState(false)
   const [adding, setAdding] = useState(false)
+  const [rescanning, setRescanning] = useState(false)
+  async function rescan() {
+    setRescanning(true)
+    try { await rescanAgents() } catch { /* the list keeps what it had */ } finally { setRescanning(false); refresh() }
+  }
   const [sort, setSort] = useState<SortMode>(() => (SORTS.some(s => s.id === stored(SORT_KEY)) ? stored(SORT_KEY) as SortMode : 'attention'))
   const [project, setProject] = useState<string>(() => stored(PROJECT_KEY) ?? '')
   const [layout, setLayout] = useState<'grid' | 'list'>(() => (stored(LAYOUT_KEY) === 'list' ? 'list' : 'grid'))
@@ -110,18 +119,23 @@ export default function AgentsView({ onSelectTask, onOpenQuestions, focus = null
         initialConversationId={openConversation}
         onBack={() => { setOpenPath(null); setOpenConversation(null); refresh() }}
         onSelectTask={onSelectTask}
+        onOpenConversation={onOpenConversation}
       />
     )
   }
 
   return (
     <div className="aw-page">
+      {onBackToChats && <button type="button" className="aw-back" onClick={onBackToChats}>‹ Chats</button>}
       <header className="aw-page-head">
         <div className="aw-title-row">
-          <h1 className="aw-h1">Agents</h1>
+          <h1 className="aw-h1">{onBackToChats ? 'All agents' : 'Agents'}</h1>
           <LocationBadge />
         </div>
-        {!adding && <button type="button" className="aw-btn soft" onClick={() => setAdding(true)}>＋ Add agent</button>}
+        <div className="aw-head-actions">
+          <button type="button" className="aw-btn ghost" disabled={rescanning} title="Look for new or moved agent folders" onClick={() => void rescan()}>{rescanning ? 'Scanning…' : 'Rescan'}</button>
+          {!adding && <button type="button" className="aw-btn soft" onClick={() => setAdding(true)}>＋ Add agent</button>}
+        </div>
       </header>
 
       {adding && <AddAgentPanel onCancel={() => setAdding(false)} onAdded={path => { setAdding(false); refresh(); setOpenPath(path) }} />}
@@ -190,7 +204,7 @@ export default function AgentsView({ onSelectTask, onOpenQuestions, focus = null
       {error && <div className="aw-error" role="alert">Could not load agents: {error}</div>}
       {!directory && !error && <div className="aw-empty">Loading agents…</div>}
       {directory && directory.agents.length === 0 && (
-        <div className="aw-empty">No agents found. Set an agents folder in Settings → Agents, then rescan.</div>
+        <div className="aw-empty">No agents found. Set the Agents scan root in Settings → General to the folder that holds your agents, then rescan.</div>
       )}
       {activeTab === ALL && codingIds.size > 0 && (
         <div className="aw-dim aw-small">Coding agents aren’t listed here; they’re grouped by repo in their own tab.</div>

@@ -14,6 +14,9 @@ import './Header.css'
 interface Props {
   date: string
   nav: NavSection
+  /** All chats is showing (every server's chats in one view). */
+  allChats?: boolean
+  onAllChats?: (on: boolean) => void
   onDateChange: (d: string) => void
   onRefresh: () => void
 }
@@ -28,11 +31,11 @@ function readInstanceState() {
   }
 }
 
-export default function Header({ date, nav, onDateChange, onRefresh }: Props) {
+export default function Header({ date, nav, allChats = false, onAllChats, onDateChange, onRefresh }: Props) {
   const today = todayStr()
   const prev = offsetDate(date, -1)
   const next = offsetDate(date, 1)
-  const showDateNav = DATE_VIEWS.includes(nav)
+  const showDateNav = !allChats && DATE_VIEWS.includes(nav)
 
   const [{ activeId, hideLocal, instances }, setInstanceState] = useState<{
     activeId: string | null
@@ -43,6 +46,10 @@ export default function Header({ date, nav, onDateChange, onRefresh }: Props) {
   useEffect(() => onInstanceConfigChange(() => setInstanceState(readInstanceState())), [])
 
   function switchTo(id: string | null) {
+    if (allChats) {
+      onAllChats?.(false)
+      if (id === activeId) return // back to the server already open, without a reload
+    }
     setActiveInstance(id)
     setInstanceState(readInstanceState())
     window.location.reload()
@@ -68,9 +75,21 @@ export default function Header({ date, nav, onDateChange, onRefresh }: Props) {
       <div style={{ flex: 1 }} />
       {instances.length > 0 && (
         <div className="instance-tabs">
+          {onAllChats && (instances.length > 1 || !hideLocal || instances.some(i => i.localFolder?.trim())) && (
+            <>
+              <button
+                className={`instance-tab instance-tab-all${allChats ? ' active' : ''}`}
+                title="Open chats on every server"
+                onClick={() => onAllChats(true)}
+              >
+                All chats
+              </button>
+              <span className="instance-tabs-sep" aria-hidden="true" />
+            </>
+          )}
           {!hideLocal && (
             <button
-              className={`instance-tab${!activeId ? ' active' : ''}`}
+              className={`instance-tab${!allChats && !activeId ? ' active' : ''}`}
               onClick={() => switchTo(null)}
             >
               Local
@@ -79,7 +98,7 @@ export default function Header({ date, nav, onDateChange, onRefresh }: Props) {
           {instances.map(instance => (
             <button
               key={instance.id}
-              className={`instance-tab${activeId === instance.id ? ' active' : ''}`}
+              className={`instance-tab${!allChats && activeId === instance.id ? ' active' : ''}`}
               onClick={() => switchTo(instance.id)}
             >
               {instance.name}
