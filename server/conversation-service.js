@@ -293,12 +293,26 @@ export function createConversationService(ctx) {
       transcript: t ?? { session_id: conv.session_id, total: 0, start: 0, items: [], title: null, last_activity_at: null, turn_open: false },
       // Turns waiting to run, and the newest turn if it failed — neither is in the transcript.
       pending: [
-        ...jobs.filter(j => j.status === 'queued' || (j.status === 'running' && !t)).map(j => ({ job_id: j.id, text: j.user_message, status: j.status, kind: j.conversation_kind })),
+        ...jobs.filter(j => j.status === 'queued' || (j.status === 'running' && !turnRecorded(t, j))).map(j => ({ job_id: j.id, text: j.user_message, status: j.status, kind: j.conversation_kind })),
         ...(live.pending ? [live.pending] : []),
       ],
       last_problem: problemOf(jobs[0]),
       live_screen: live.screen,
     }
+  }
+
+  /**
+   * Whether a running turn's message is in the transcript yet. Claude writes it only once it has
+   * started (MCP servers connected and so on), which can take a while; until then the chat keeps
+   * showing the message as pending instead of "working" under the previous turn's last item.
+   * started_at is SQLite's UTC `YYYY-MM-DD HH:MM:SS`.
+   */
+  function turnRecorded(t, job) {
+    if (!t) return false
+    if (!job.user_message) return true
+    const started = Date.parse(`${String(job.started_at ?? job.created_at ?? '').replace(' ', 'T')}Z`)
+    if (!Number.isFinite(started)) return true
+    return (Date.parse(t.last_user_at ?? '') || 0) >= started - 5_000
   }
 
   /**
@@ -310,7 +324,7 @@ export function createConversationService(ctx) {
   function liveView(conv, t, claude) {
     if (!liveRunning(conv)) { liveSent.delete(conv.id); return { pending: null, screen: null } }
     const sent = liveSent.get(conv.id) ?? null
-    const lastUserAt = Math.max(0, ...(t?.items ?? []).filter(i => i.kind === 'user' && i.at).map(i => Date.parse(i.at) || 0))
+    const lastUserAt = Date.parse(t?.last_user_at ?? '') || 0
     const delivered = sent && lastUserAt >= sent.at - 5_000
     if (delivered) liveSent.delete(conv.id)
     const waiting = sent && !delivered ? sent : null

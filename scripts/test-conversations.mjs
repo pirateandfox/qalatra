@@ -16,7 +16,7 @@ import {
   answerDeliveryMessage, READY_TO_CLOSE, DEFAULT_WRAP_UP, listConversationTasks, conversationSystemNote,
 } from '../server/conversations.js'
 import {
-  readTranscript, findTranscript, sessionConfigDir, listFolderSessions, encodeProjectDir, summarizeTool, _resetTranscriptCache,
+  readTranscript, findTranscript, sessionConfigDir, stripPasteMarkers, listFolderSessions, encodeProjectDir, summarizeTool, _resetTranscriptCache,
 } from '../server/transcripts.js'
 import { withBypassPromptSkipped } from '../server/conversation-service.js'
 import { descendants, claudeSessionForPid, claudeSessionInPane } from '../server/live-session.js'
@@ -217,6 +217,12 @@ const A = '/w/shi'
   assert.equal(sessionConfigDir(sid, { cwd, configDirs, currentDir: path.join(home, 'elsewhere') }), path.resolve(config))
   assert.equal(sessionConfigDir(sid, { cwd, configDirs, currentDir: config }), null)
   assert.equal(sessionConfigDir('missing-session-id', { cwd, configDirs }), null)
+
+  // Pasted text shows without Claude Code's paste markers, escaped nested ones included.
+  assert.equal(
+    stripPasteMarkers('Look:\n\n<pasted_content id="190a">\n<\\pasted_content id="3601">\nhi\n<\\/pasted_content id="3601">\n</pasted_content id="190a">\n\nok?'),
+    'Look:\n\nhi\n\nok?')
+  assert.equal(stripPasteMarkers('a <b>c</b>'), 'a <b>c</b>')
   const t = readTranscript(sid, { cwd, configDirs })
   assert.deepEqual(t.items.map(i => i.kind), ['user', 'assistant', 'tools', 'compact', 'assistant'])
   assert.equal(t.items[0].text, 'Triage my inbox')
@@ -237,6 +243,16 @@ const A = '/w/shi'
   assert.deepEqual(t2.items.map(i => i.kind), ['user', 'tools'])
   assert.equal(t2.items[1].calls[0].summary, "List today's events")
   assert.equal(t2.turn_open, true)
+
+  // A message typed while Claude is busy is recorded only as a queued_command attachment; it shows
+  // as the person's message. A background-task notification in the same record does not.
+  fs.appendFileSync(file, `${JSON.stringify({ type: 'attachment', timestamp: '2026-12-02T12:00:05Z', attachment: { type: 'queued_command', commandMode: 'prompt', origin: { kind: 'human' }, prompt: 'Answer to your question: yes' } })}\n`
+    + `${JSON.stringify({ type: 'attachment', timestamp: '2026-12-02T12:00:06Z', attachment: { type: 'queued_command', commandMode: 'task-notification', origin: { kind: 'task-notification' }, prompt: '<task-notification>done</task-notification>' } })}\n`)
+  const t3 = readTranscript(sid, { cwd, configDirs, after: 7 })
+  assert.deepEqual(t3.items.map(i => [i.kind, i.text]), [['user', 'Answer to your question: yes']])
+  assert.equal(t3.items[0].at, '2026-12-02T12:00:05Z')
+  // Reported for any page, so "is the message in yet?" works on an incremental poll.
+  assert.equal(readTranscript(sid, { cwd, configDirs, after: 8 }).last_user_at, '2026-12-02T12:00:05Z')
 
   assert.equal(readTranscript('99999999-0000-0000-0000-000000000000', { cwd, configDirs }), null)
   const sessions = listFolderSessions(cwd, { configDirs })

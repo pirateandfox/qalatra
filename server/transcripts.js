@@ -147,6 +147,17 @@ function peekTitle(file) {
 }
 
 // Text Justin typed, minus harness wrappers (slash-command echoes, system reminders, tool output).
+/**
+ * Claude Code wraps text pasted into its terminal in `<pasted_content id="…">` … `</pasted_content
+ * id="…">` so the model knows it was pasted; a paste that itself held those markers keeps them
+ * escaped (`<\pasted_content …>`, `<\/pasted_content …>`). The chat shows what the person wrote, so
+ * the markers go and the pasted text stays.
+ */
+export function stripPasteMarkers(text) {
+  if (!text || !text.includes('pasted_content')) return text
+  return text.replace(/<\\?\/?pasted_content(?:\s+id="[^"]*")?\s*>/g, '').replace(/\n{3,}/g, '\n\n').trim()
+}
+
 function userText(content) {
   let text = ''
   if (typeof content === 'string') text = content
@@ -219,6 +230,19 @@ function applyRecord(state, o) {
   if (at) state.lastAt = at
   if (o.type === 'ai-title' && o.aiTitle) { state.title = String(o.aiTitle).slice(0, 120); return }
   if (o.type === 'system' && o.subtype === 'compact_boundary') { pushCompact(state, at); return }
+  // A message typed while Claude is busy is queued and recorded only as this attachment, never as
+  // a `user` record, so without it the chat loses the message (and its "Sent" bubble never clears).
+  // Background-task notifications use the same record with another commandMode; those aren't the
+  // person's words.
+  if (o.type === 'attachment' && o.attachment?.type === 'queued_command') {
+    const a = o.attachment
+    if (a.commandMode && a.commandMode !== 'prompt') return
+    if (a.origin?.kind && a.origin.kind !== 'human') return
+    const text = stripPasteMarkers(userText(a.prompt))
+    const last = state.items[state.items.length - 1]
+    if (text && !(last?.kind === 'user' && last.text === clip(text))) { state.items.push({ kind: 'user', text: clip(text), at }); state.open = true; if (at) state.lastUserAt = at }
+    return
+  }
   if (o.type === 'user') {
     if (o.isCompactSummary) { pushCompact(state, at); return }
     const content = o.message?.content
@@ -231,8 +255,8 @@ function applyRecord(state, o) {
       }
     }
     if (o.isMeta) return
-    const text = userText(content)
-    if (text) { state.items.push({ kind: 'user', text: clip(text), at }); state.open = true }
+    const text = stripPasteMarkers(userText(content))
+    if (text) { state.items.push({ kind: 'user', text: clip(text), at }); state.open = true; if (at) state.lastUserAt = at }
     return
   }
   if (o.type === 'assistant') {
@@ -323,6 +347,8 @@ export function readTranscript(sessionId, { cwd = null, limit = 150, before = nu
     last_activity_at: state.lastAt,
     // Mid-turn by the transcript's own account: a prompt or tool call with no final reply yet.
     turn_open: state.open,
+    // When the newest message from the person was recorded, whatever page was asked for.
+    last_user_at: state.lastUserAt ?? null,
     modified_at: new Date(state.mtimeMs).toISOString(),
   }
 }

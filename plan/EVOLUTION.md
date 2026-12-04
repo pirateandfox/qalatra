@@ -3046,3 +3046,25 @@ until it is paused or closed. Settings → General → "Live conversation pause"
 opts back in: blank or 0 means never; a number of minutes pauses a chat quiet that long (never
 mid-turn). The 30-minute default had also set up the profile failure behind a dead chat: the pause
 sent the next message down the Turns path.
+
+### Paste markers hidden in chats (2026-12-04)
+
+Claude Code saves text pasted into its terminal wrapped in `<pasted_content id="…">` tags (escaped
+as `<\pasted_content …>` when the paste itself held some), and the chat showed them. User messages
+now go through `stripPasteMarkers` in `server/transcripts.js`, as chat titles already did.
+
+### Messages sent while the agent is busy show in the chat (2026-12-04)
+
+A message typed into a Live terminal while Claude is mid-turn (most often an answer to one of its
+questions) is queued, and Claude Code records it only as an `attachment` of type `queued_command`,
+never as a `user` record. The chat ignored those records, so the message never appeared in its place
+and its "Sent to the terminal" bubble stayed stuck under the newest reply. `applyRecord` in
+`server/transcripts.js` now shows a queued `prompt` from a human as a user message; background-task
+notifications, which use the same record, stay hidden.
+
+A turn-based message no longer drops out of the chat while its turn starts. A running turn's message
+used to leave `pending` as soon as any transcript existed, but Claude writes the message only once it
+has started (MCP servers connected), so the chat showed "working…" under the previous turn's last
+tool call with the new message nowhere. It now stays pending until the transcript's `last_user_at`
+(newest message from the person, reported whatever page was asked for) reaches the turn's start.
+The Live "Sent to the terminal" check uses the same field, so incremental polls see it too.
