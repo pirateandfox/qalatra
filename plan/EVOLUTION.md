@@ -3038,3 +3038,11 @@ created. Now a command over 512 bytes or with a newline is written to a private 
 `<dataDir>/terminal-commands/` that the shell sources (it deletes itself first), and a conversation
 resumes only a session that exists: a transcript in any Claude profile, or a turn that reported a
 session id (codex). Otherwise the reserved id is created.
+
+### Live chats stay running (2026-12-04)
+
+A Live chat is a terminal, so it is no longer paused after 30 quiet minutes by default. It runs
+until it is paused or closed. Settings → General → "Live conversation pause" (`conversationIdleMinutes`)
+opts back in: blank or 0 means never; a number of minutes pauses a chat quiet that long (never
+mid-turn). The 30-minute default had also set up the profile failure behind a dead chat: the pause
+sent the next message down the Turns path.

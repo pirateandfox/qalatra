@@ -238,15 +238,15 @@ export function GeneralSettings({ settings, setSetting, saved, onSave }: General
           <input
             className="settings-input"
             type="number"
-            min={5}
+            min={0}
             style={{ width: 90 }}
             value={settings.conversationIdleMinutes ?? ''}
             onChange={e => setSetting('conversationIdleMinutes', e.target.value)}
-            placeholder="30"
+            placeholder="Never"
           />
           <span className="settings-hint" style={{ margin: 0 }}>minutes</span>
         </div>
-        <span className="settings-hint">A Live conversation with nothing happening for this long is paused (its Claude process stops). The next message resumes it where it left off.</span>
+        <span className="settings-hint">Blank or 0: Live conversations stay running, like terminals, until you pause or close them. Set minutes to pause one that has had nothing happening for that long (its Claude process stops); the next message resumes it where it left off.</span>
       </div>
 
       <div className="settings-section-header">MCP Server</div>

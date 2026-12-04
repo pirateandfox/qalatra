@@ -534,7 +534,7 @@ it, because a shell-less reply profile cannot read the env var), never by a name
   50 MB) and saved in `<agent folder>/.qalatra/attachments/<conversation>/`, added to
   `.git/info/exclude`; the message names their paths after an `Attached files:` marker. `agent.config`
   `conversation_command` overrides the command (it must be a prompt-mode Claude command);
-  `conversationIdleMinutes` (default 30) pauses a quiet Live session. Close sends the agent's
+  Live sessions are never paused automatically unless `conversationIdleMinutes` is set (> 0), which pauses a quiet one. Close sends the agent's
   close routine and closes when the reply contains `[[ready-to-close]]`. Live terminals carry
   `QALATRA_CONVERSATION_ID`/`QALATRA_SESSION_ID`, and `ask_question` takes `conversation_id`, so
   an answer is typed back into the conversation that asked. A desktop app can run a remote server's agent in this computer's copy of its folder

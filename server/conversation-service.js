@@ -17,7 +17,6 @@ import { inferRuntime } from './agent-runtimes.js'
 import { claudeSessionInPane } from './live-session.js'
 import { READY_TO_CLOSE, answerDeliveryMessage, conversationSystemNote } from './conversations.js'
 
-const DEFAULT_IDLE_MINUTES = 30
 // A transcript whose turn is still "open" but untouched this long is a Claude that died mid-turn.
 const STALE_TURN_MS = 15 * 60 * 1000
 
@@ -370,13 +369,15 @@ export function createConversationService(ctx) {
   }
 
   /**
-   * Every minute: auto-pause Live terminals that have sat quiet past the idle window, and finish a
+   * Every minute: auto-pause Live terminals quiet past the idle window (only when one is set), and finish a
    * Live Close whose reply said nothing is left open.
    */
   async function sweep() {
     const settings = loadSettings() ?? {}
+    // Off unless set: a Live chat is a terminal, and stays up until it is paused or closed.
+    // `conversationIdleMinutes` > 0 opts in to pausing a quiet one.
     const idleMinutes = Number.isFinite(Number(settings.conversationIdleMinutes)) && Number(settings.conversationIdleMinutes) > 0
-      ? Number(settings.conversationIdleMinutes) : DEFAULT_IDLE_MINUTES
+      ? Number(settings.conversationIdleMinutes) : null
     const open = await dbCall('listConversationsDb', { status: 'open', limit: 1000 })
     for (const conv of open) {
       if (!conv.live_terminal_id) continue
@@ -397,7 +398,7 @@ export function createConversationService(ctx) {
           continue
         }
       }
-      if (!t.turn_open && quietMs > idleMinutes * 60 * 1000) {
+      if (idleMinutes && !t.turn_open && quietMs > idleMinutes * 60 * 1000) {
         try { terminalManager.killSession(conv.live_terminal_id, { remove: true }) } catch {}
         await dbCall('updateConversationDb', conv.id, { live_terminal_id: null })
         changed(conv.id)
