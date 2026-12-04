@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from 'react'
 import { answerQuestion, withdrawQuestion, type Question } from '../../api'
 import AgentAvatar from './AgentAvatar'
+import MessageApprovalCard from './MessageApprovalCard'
 import { minutesSince, relativeTime } from './useAgentWorkspace'
 
 interface Props {
@@ -17,7 +18,12 @@ interface Props {
   onOpenConversation?: () => void
 }
 
-export default function QuestionCard({ question: q, agentName, initials, hue, nudgeHours, compact, onChanged, onOpenConversation }: Props) {
+export default function QuestionCard(props: Props) {
+  if (props.question.answer_type === 'message_approval' && props.question.message) return <MessageApprovalCard {...props} />
+  return <ChoiceQuestionCard {...props} />
+}
+
+function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours, compact, onChanged, onOpenConversation }: Props) {
   const recommended = q.recommendation && q.options.some(o => o.id === q.recommendation) ? q.recommendation : null
   const [picks, setPicks] = useState<string[]>(q.answer_type === 'single_choice' && recommended ? [recommended] : [])
   const [text, setText] = useState('')

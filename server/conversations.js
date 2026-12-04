@@ -325,6 +325,21 @@ export function wrapUpMessage(prompt) {
  */
 export function answerDeliveryMessage(question) {
   const a = question.answer ?? {}
+  if (question.answer_type === 'message_approval') {
+    // Typed into the agent's chat, so it says in words what get_answers' `next` says.
+    const head = `Answer to your question “${question.title}” (question ${question.id}): ${a.labels?.[0] ?? '(no answer)'}`
+    switch (a.choices?.[0]) {
+      case 'send':
+      case 'send_edited':
+        return `${head}. Send exactly the text between the message_text tags${a.choices[0] === 'send_edited' ? ' (my edit, not your draft)' : ''}, then confirm it went out.\n\n<message_text>\n${a.message_text ?? ''}\n</message_text>`
+      case 'revise':
+        return `${head}. Send nothing yet. Rewrite the draft as asked, then call ask_question again with replaces="${question.id}" and the new draft.\n\nWhat to change: ${a.text ?? ''}`
+      case 'dont_send':
+        return `${head}. Do not send it.`
+      default:
+        return head
+    }
+  }
   const parts = []
   if (a.labels?.length) parts.push(a.labels.join(', '))
   if (a.text) parts.push(a.text)

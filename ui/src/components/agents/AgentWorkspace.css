@@ -187,6 +187,24 @@ button.aw-summary-tile { cursor: pointer; }
 .aw-question-who .aw-dim { font-size: 12px; }
 .aw-question-title { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; }
 .aw-question-context { margin: 0; font-size: 14px; line-height: 1.5; color: color-mix(in srgb, var(--text) 75%, transparent); white-space: pre-wrap; }
+/* Message approvals (MessageApprovalCard): the thread being answered, then the draft. */
+.aw-approval-eyebrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.aw-approval-kind { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); border-radius: 3px; padding: 2px 6px; }
+.aw-approval-label { display: flex; justify-content: space-between; gap: 12px; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: color-mix(in srgb, var(--text) 60%, transparent); }
+.aw-approval-label.is-accent > span:first-child { color: var(--accent); }
+.aw-approval-label .aw-dim { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.aw-approval-thread { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 8px; background: color-mix(in srgb, var(--text) 4%, transparent); }
+.aw-approval-msg { display: flex; gap: 10px; font-size: 13px; line-height: 1.5; }
+.aw-approval-thread.is-email .aw-approval-msg { padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--text) 12%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--text) 3%, transparent); }
+.aw-approval-msg-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.aw-approval-meta { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; }
+.aw-approval-thread.is-slack .aw-approval-meta { justify-content: flex-start; }
+.aw-approval-initials { width: 28px; height: 28px; flex: none; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(--text) 12%, transparent); }
+.aw-approval-draft { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 8px; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.aw-approval-body { font-size: 14px; line-height: 1.55; }
+.aw-clamp-3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.aw-link-btn { align-self: flex-start; border: none; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--accent); cursor: pointer; }
+.aw-link-btn:hover { text-decoration: underline; }
 .aw-options { display: flex; flex-wrap: wrap; gap: 8px; }
 .aw-option {
   display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 16px; border-radius: 14px; border: none; cursor: pointer;
@@ -314,6 +332,13 @@ button.aw-summary-tile { cursor: pointer; }
 .aw-md pre { padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--text) 7%, var(--surface)); overflow-x: auto; }
 .aw-md pre code { padding: 0; background: none; font-size: 12px; }
 .aw-md a { color: var(--accent); }
+.aw-md a[data-path], .aw-pre a { color: var(--accent); text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; cursor: pointer; overflow-wrap: anywhere; }
+.aw-md a[data-path] code { color: inherit; }
+.aw-link-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent); }
+.aw-link-chip { display: inline-flex; align-items: center; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-family: inherit; border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); text-decoration: none; cursor: pointer; }
+.aw-link-chip:hover { border-color: var(--accent); }
+.aw-link-chip.is-file { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+.aw-link-notice { margin: 0 16px 6px; padding: 8px 12px; border-radius: 8px; font-size: 12px; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
 .aw-md blockquote { padding-left: 12px; border-left: 3px solid color-mix(in srgb, var(--text) 18%, transparent); color: var(--muted); }
 .aw-md table { border-collapse: collapse; display: block; overflow-x: auto; font-size: 13px; }
 .aw-md th, .aw-md td { padding: 5px 10px; border: 1px solid color-mix(in srgb, var(--text) 12%, transparent); text-align: left; }

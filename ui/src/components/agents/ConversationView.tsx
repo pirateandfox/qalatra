@@ -5,7 +5,8 @@ import {
   type ChatItem, type ConversationChat, type DirectoryAgent, type QalatraInstance, type Question, type TerminalSession, type ToolCall,
 } from '../../api'
 import AgentAvatar from './AgentAvatar'
-import ChatMarkdown from './ChatMarkdown'
+import ChatMarkdown, { LinkedText, type OpenPath } from './ChatMarkdown'
+import { openChatPath } from './openChatPath'
 import { ConversationBadge } from './ConversationList'
 import QuestionCard from './QuestionCard'
 import ConversationTasks from './ConversationTasks'
@@ -47,6 +48,13 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
   const [error, setError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [linkNotice, setLinkNotice] = useState<string | null>(null)
+  const openPath = useCallback<OpenPath>(path => {
+    void openChatPath(path, home).then(msg => {
+      setLinkNotice(msg)
+      if (msg) window.setTimeout(() => setLinkNotice(n => (n === msg ? null : n)), 6000)
+    })
+  }, [home])
   const [view, setView] = useState<'chat' | 'terminal'>('chat')
   const [terminal, setTerminal] = useState<TerminalSession | null>(null)
   const [editingTitle, setEditingTitle] = useState(false)
@@ -284,7 +292,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
                 {conv.session_started ? 'This session has no messages yet.' : `Say something to start talking to ${agent.name}.`}
               </div>
             )}
-            {items.map(item => <ChatRow key={item.index} item={item} agentName={agent.name} />)}
+            {items.map(item => <ChatRow key={item.index} item={item} agentName={agent.name} onOpenPath={openPath} />)}
             {chat.pending.map(p => (
               <div key={p.job_id} className="aw-bubble-row is-user">
                 <div className="aw-bubble user is-pending">
@@ -312,6 +320,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
               </div>
             )}
           </div>
+          {linkNotice && <div className="aw-link-notice" role="status">{linkNotice}</div>}
           <div className="aw-chat-jumps">
             {!atBottom && <button type="button" className="aw-pill-btn" onClick={jumpToLatest}>↓ Latest</button>}
             {openQuestions.length > 0 && <button type="button" className="aw-pill-btn attention" onClick={jumpToQuestion}>{openQuestions.length} unanswered</button>}
@@ -336,11 +345,11 @@ function composerHint(state: string, mode: string, live: boolean): string {
   return mode === 'live' ? 'Starts Claude on this session with your message.' : 'Runs one turn with your message, then stops.'
 }
 
-function UserText({ text }: { text: string }) {
+function UserText({ text, onOpenPath }: { text: string; onOpenPath: OpenPath }) {
   const { body, paths } = splitAttachments(text)
   return (
     <>
-      {body && <span className="aw-pre">{body}</span>}
+      {body && <LinkedText text={body} onOpenPath={onOpenPath} />}
       {paths.length > 0 && (
         <div className="aw-attach-row in-bubble">
           {paths.map(p => <span key={p} className="aw-attach-chip" title={p}>📎 <span className="aw-attach-name">{p.split('/').pop()}</span></span>)}
@@ -350,9 +359,23 @@ function UserText({ text }: { text: string }) {
   )
 }
 
+/**
+ * What the person chose, without the instructions Qalatra added for the agent. A message approval's
+ * delivery (server/conversations.js answerDeliveryMessage) carries the approved text in
+ * <message_text> tags or the change request after "What to change:".
+ */
+function answerShown(rest: string): string {
+  const sent = /^([^.]+)\.[\s\S]*?<message_text>\n([\s\S]*)\n<\/message_text>$/.exec(rest)
+  if (sent) return `${sent[1]}:\n${sent[2]}`
+  const change = /^([^.]+)\. Send nothing yet\.[\s\S]*?What to change: ([\s\S]*)$/.exec(rest)
+  if (change) return `${change[1]}: ${change[2]}`
+  const skip = /^(.+)\. Do not send it\.$/.exec(rest)
+  return skip ? skip[1] : rest
+}
+
 const ANSWER_RE = /^Answer to your question “([^”]*)” \(question [^)]+\): ([\s\S]*)$/
 
-const ChatRow = ({ item, agentName }: { item: ChatItem; agentName: string }) => {
+const ChatRow = ({ item, agentName, onOpenPath }: { item: ChatItem; agentName: string; onOpenPath: OpenPath }) => {
   if (item.kind === 'user') {
     // An answer Qalatra delivered for you (server/conversations.js answerDeliveryMessage).
     const answer = ANSWER_RE.exec(item.text)
@@ -360,8 +383,8 @@ const ChatRow = ({ item, agentName }: { item: ChatItem; agentName: string }) => 
       <div className="aw-bubble-row is-user">
         <div className="aw-bubble user">
           {answer
-            ? <><div className="aw-bubble-status">Answered “{answer[1]}”</div><span className="aw-pre">{answer[2]}</span></>
-            : <UserText text={item.text} />}
+            ? <><div className="aw-bubble-status">Answered “{answer[1]}”</div><span className="aw-pre">{answerShown(answer[2])}</span></>
+            : <UserText text={item.text} onOpenPath={onOpenPath} />}
         </div>
       </div>
     )
@@ -369,7 +392,7 @@ const ChatRow = ({ item, agentName }: { item: ChatItem; agentName: string }) => 
   if (item.kind === 'assistant') {
     return (
       <div className="aw-bubble-row">
-        <div className="aw-bubble agent" aria-label={`${agentName} said`}><ChatMarkdown text={item.text} /></div>
+        <div className="aw-bubble agent" aria-label={`${agentName} said`}><ChatMarkdown text={item.text} onOpenPath={onOpenPath} /></div>
       </div>
     )
   }

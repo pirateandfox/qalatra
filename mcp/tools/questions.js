@@ -51,6 +51,7 @@ export const toolDefs = [
       'Make it self-contained — the human answers from the inbox without reading your transcript: a one-line title, context saying what is being decided and why, options, your recommendation, and what you will do if nobody answers.',
       'Afterwards call get_answers at the top of each loop iteration (or before finishing) and act on what came back.',
       'Not for FlightDesk tasks — those use FlightDesk\'s own ask_question.',
+      'To get a message you drafted approved before sending it (an email, a Slack reply, any message someone asked you to check with them first), use answer_type "message_approval" with `message`: the last few messages you are replying to (oldest first) and your draft. The human sees them laid out like the real thread and answers Send, Send my edited version, Ask for changes or Don\'t send. Send only answer.message_text, exactly, and only after approval. After "Ask for changes", redraft and call ask_question again with replaces = the question id; send nothing meanwhile.',
     ].join(' '),
     inputSchema: {
       type: 'object',
@@ -59,7 +60,43 @@ export const toolDefs = [
         ...IDENTITY,
         title: { type: 'string', description: 'One line: the question itself.' },
         context: { type: 'string', description: 'What is being decided, what you already know, and what it unblocks. Markdown allowed.' },
-        answer_type: { type: 'string', enum: ['single_choice', 'multi_choice', 'free_text'], description: 'Default free_text.' },
+        answer_type: { type: 'string', enum: ['single_choice', 'multi_choice', 'free_text', 'message_approval'], description: 'Default free_text (message_approval when `message` is given). message_approval has fixed answers; options and recommendation are ignored.' },
+        message: {
+          type: 'object',
+          description: 'For message_approval: the message to approve and what it replies to.',
+          required: ['draft'],
+          properties: {
+            channel: { type: 'string', enum: ['email', 'slack', 'other'], description: 'Sets how the thread is laid out. Default other.' },
+            channel_label: { type: 'string', description: 'Where it goes: "#expand-release", "DM with Marco", "Gmail".' },
+            send_as: { type: 'string', description: 'Who it sends as, e.g. "your Gmail".' },
+            link: { type: 'string', description: 'Optional https link to the thread in its own app.' },
+            thread: {
+              type: 'array',
+              description: 'Up to 10 messages being replied to, oldest first, quoted exactly.',
+              items: {
+                type: 'object',
+                required: ['from', 'text'],
+                properties: {
+                  from: { type: 'string', description: 'Sender name (and address for email).' },
+                  at: { type: 'string', description: 'When it was sent, as shown to people ("Today 9:12" or ISO).' },
+                  subject: { type: 'string', description: 'Email subject.' },
+                  text: { type: 'string' },
+                },
+              },
+            },
+            draft: {
+              type: 'object',
+              required: ['body'],
+              properties: {
+                to: { type: 'string' },
+                cc: { type: 'string' },
+                subject: { type: 'string' },
+                body: { type: 'string', description: 'The exact text you will send.' },
+              },
+            },
+          },
+        },
+        replaces: { type: 'string', description: 'For message_approval: the id of your question the human sent back with "Ask for changes". Your new draft replaces it in the same card.' },
         options: { type: 'array', items: OPTION, description: 'Required for single_choice / multi_choice (2–12). Strings are accepted as labels.' },
         recommendation: { type: 'string', description: 'Your recommended option (id or label), or a suggested answer for free_text.' },
         default_if_unanswered: { type: 'string', description: 'What you will do if nobody answers.' },
@@ -127,6 +164,8 @@ export const handlers = {
       blocking: args.blocking ?? true,
       task_id: args.task_id ?? null,
       idempotency_key: args.idempotency_key ?? null,
+      message: args.message ?? null,
+      replaces: args.replaces ?? null,
     });
     return {
       question_id: q.id,

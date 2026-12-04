@@ -3068,3 +3068,36 @@ has started (MCP servers connected), so the chat showed "working…" under the p
 tool call with the new message nowhere. It now stays pending until the transcript's `last_user_at`
 (newest message from the person, reported whatever page was asked for) reaches the turn's start.
 The Live "Sent to the terminal" check uses the same field, so incremental polls see it too.
+
+### Clickable links in chats (2026-12-04)
+
+File paths in chat messages (`/Users/…/plan.md`, `~/notes/x.md`, a code span holding one path,
+a markdown link to a path or `file://`) are now links, as web addresses already were. Paths inside
+code blocks stay text, since they are usually commands. A reply that mentions more than one file or
+page also lists them in a row under it. Clicking (`ui/src/components/agents/openChatPath.ts`):
+
+- A Markdown file opens in Qalatra's Markdown editor when the server the app is on can read it (the
+  editor reads through that server, so a cloud server's file works when the app is on that server).
+- Anything else opens with the computer's default app via the `shell:open-path` IPC, only when the
+  chat runs on this computer. Because the path comes from agent text, a file that runs code (an app,
+  script, installer, or any executable file) is shown in Finder instead of opened.
+- A path in a cloud server's chat that the app can't open says which server holds it.
+
+### Message approvals in Questions (2026-12-04)
+
+A new question type for "check with me before you send this". `ask_question` with
+`answer_type: "message_approval"` (or just a `message`) carries the channel (email, Slack, other),
+up to 10 messages being replied to, and the draft (to, cc, subject, body). The answers are fixed:
+Send, Send my edited version, Ask for changes, Don't send (`server/questions.js`).
+
+- `answer.message_text` is the exact text to send: the draft for Send, the person's own words
+  (unsanitized, as typed) for an edit. Agents send only that, and only after approval.
+- Ask for changes keeps the card: the agent redrafts and asks again with `replaces: <id>`, which
+  reopens the same question with the new draft, bumps `revision`, and shows what was asked for
+  (`previous_feedback`). Only the asking agent can redraft, and only an open or sent-back question.
+- `get_answers` adds `next`, a sentence saying what to do; the text typed back into a chat says the
+  same in words and wraps the approved text in `<message_text>` tags. The chat bubble shows only the
+  choice and the text.
+- `MessageApprovalCard` lays the thread out like the real channel (email messages as boxes, Slack
+  as a channel with initials), folds older messages, and starts folded inside a chat.
+- Default if unanswered: nothing is sent.

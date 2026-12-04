@@ -15,7 +15,7 @@ Qalatra is Justin's personal task management system: a local SQLite database own
 │   └── http.js             ← Shared HTTP response, CORS, body parsing, and file streaming helpers
 │   └── threads.js          ← Agent-to-agent threads: schema + logic shared by db-worker and MCP; reply turns, peers, mirrors (docs/agent-to-agent-threads.md)
 │   └── thread-peers.js     ← Cross-box thread sync: polls peers, applies mirrors, delivers the outbox (pull only)
-│   └── questions.js        ← Questions inbox: schema + logic shared by db-worker and MCP (ask_question / get_answers); any agent, structured answers
+│   └── questions.js        ← Questions inbox: schema + logic shared by db-worker and MCP (ask_question / get_answers); any agent, structured answers; `message_approval` questions carry a drafted email/Slack reply plus the thread it answers (MessageApprovalCard), the agent sends only the approved `message_text`, and a redraft reopens the same question (`replaces`)
 │   └── agent-profiles.js   ← Agents tab directory: categories (one primary), per-agent profile (name, blurb, category, favourite, hidden, colour, avatar) + live state
 │   └── add-agent.js        ← "Add agent": writes agent.config in a folder inside the scan root, then the route rescans
 │   └── conversations.js    ← Conversations: long-running chats with one agent, separate from tasks (schema, turns as task-less agent_jobs, close/wrap-up marker)
@@ -44,7 +44,7 @@ Qalatra is Justin's personal task management system: a local SQLite database own
 ├── ui/                     ← Vite + React + TypeScript frontend, port 5173
 │   └── src/
 │       ├── components/     ← TaskList, TaskRow, TaskSection, DetailPanel, Settings, etc.
-│       │   └── agents/     ← Agents screen: ChatsView (default: open chats left, selected chat right, New chat agent picker) → All agents directory; AllChatsView (header "All chats" tab: every server's chats, full window), One agent, Questions + shared data hook
+│       │   └── agents/     ← Agents screen (chat links: chatLinks.ts + openChatPath.ts): ChatsView (default: open chats left, selected chat right, New chat agent picker) → All agents directory; AllChatsView (header "All chats" tab: every server's chats, full window), One agent, Questions + shared data hook
 │       ├── lib/            ← constants, utilities
 │       ├── mdpdf/          ← Markdown editor/PDF export overlay
 │       └── api.ts          ← frontend API client; talks to Qalatra Server by token-authenticated HTTP

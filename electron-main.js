@@ -4,6 +4,12 @@ import { fileURLToPath } from 'url'
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
+
+// Files that run code when opened. Chat links reveal these in Finder instead of opening them.
+const RUNNABLE_EXT = /\.(app|command|tool|terminal|sh|bash|zsh|csh|fish|ps1|bat|cmd|exe|msi|com|scr|pkg|mpkg|dmg|jar|scpt|applescript|workflow|action|prefpane|kext|plugin|desktop|appimage|run|vbs|js|mjs|cjs|py|rb|pl|php|lnk|url|webloc|inetloc)\/?$/i
+function isExecutableFile(p) {
+  try { const st = fs.statSync(p); return st.isFile() && (st.mode & 0o111) !== 0 } catch { return false }
+}
 import { execFileSync, spawn } from 'child_process'
 import pty from 'node-pty'
 import {
@@ -703,6 +709,20 @@ function setupTerminalIpc(win) {
   // Clipboard writes must go through the main process: the preload runs sandboxed,
   // where require('electron') does not expose the `clipboard` module.
   ipcMain.on('clipboard:write', (_, text) => { try { clipboard.writeText(String(text ?? '')) } catch {} })
+  // A file path an agent mentioned in a chat, clicked by the person. The path comes from agent
+  // text, so anything that would run code (an app, a script, an installer) is only shown in Finder.
+  ipcMain.handle('shell:open-path', async (_, raw) => {
+    const p = String(raw ?? '')
+    const full = p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p
+    if (!path.isAbsolute(full)) return { ok: false, error: 'Not a full path' }
+    if (!fs.existsSync(full)) return { ok: false, error: 'No such file on this computer' }
+    if (RUNNABLE_EXT.test(full) || (process.platform !== 'darwin' && isExecutableFile(full))) {
+      shell.showItemInFolder(full)
+      return { ok: true, revealed: true }
+    }
+    const error = await shell.openPath(full)
+    return error ? { ok: false, error } : { ok: true }
+  })
 }
 
 function setupUpdaterIpc() {

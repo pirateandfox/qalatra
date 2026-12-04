@@ -74,7 +74,20 @@ export interface AgentProfilePatch {
 }
 
 export type QuestionStatus = 'open' | 'answered' | 'withdrawn'
-export type QuestionAnswerType = 'single_choice' | 'multi_choice' | 'free_text'
+export type QuestionAnswerType = 'single_choice' | 'multi_choice' | 'free_text' | 'message_approval'
+
+/** A message an agent drafted and wants approved before sending (answer_type message_approval). */
+export interface ApprovalMessage {
+  channel: 'email' | 'slack' | 'other'
+  channel_label: string | null
+  send_as: string | null
+  link: string | null
+  /** What is being replied to, oldest first. */
+  thread: Array<{ from: string; at: string | null; subject: string | null; text: string }>
+  draft: { to: string | null; cc: string | null; subject: string | null; body: string }
+  /** What the person asked to change last time, when this is a redraft. */
+  previous_feedback?: string | null
+}
 
 export interface QuestionOption { id: string; label: string; description?: string }
 
@@ -95,7 +108,11 @@ export interface Question {
   default_if_unanswered: string | null
   blocking: boolean
   status: QuestionStatus
-  answer: { choices: string[]; labels: string[]; text: string | null } | null
+  answer: { choices: string[]; labels: string[]; text: string | null; message_text?: string | null } | null
+  /** message_approval only. */
+  message?: ApprovalMessage | null
+  /** How many drafts a message_approval has had (1 for the first). */
+  revision?: number
   answered_at: string | null
   answered_by: string | null
   delivered_at: string | null

@@ -20,7 +20,23 @@ import path from 'path'
 import { sanitizeThreadBody } from './threads.js'
 
 export const QUESTION_STATUSES = ['open', 'answered', 'withdrawn']
-export const ANSWER_TYPES = ['single_choice', 'multi_choice', 'free_text']
+export const ANSWER_TYPES = ['single_choice', 'multi_choice', 'free_text', 'message_approval']
+
+// A message_approval question asks the human to approve a message the agent drafted (an email, a
+// Slack reply) before the agent sends it. It carries what is being replied to and the draft, and
+// its answers are fixed: the agent sends exactly `answer.message_text`, redoes the draft and asks
+// again with `replaces`, or sends nothing.
+export const MESSAGE_CHANNELS = ['email', 'slack', 'other']
+export const APPROVAL_OPTIONS = [
+  { id: 'send', label: 'Send' },
+  { id: 'send_edited', label: 'Send my edited version' },
+  { id: 'revise', label: 'Ask for changes' },
+  { id: 'dont_send', label: "Don't send" },
+]
+const MAX_THREAD = 10
+const MAX_THREAD_TEXT = 4000
+const MAX_DRAFT = 8000
+const MAX_FIELD = 300
 
 const MAX_TITLE = 300
 const MAX_CONTEXT = 8000
@@ -69,6 +85,9 @@ export function ensureQuestionSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_questions_agent ON questions(agent_path, status);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_questions_idem ON questions(agent_path, idempotency_key) WHERE idempotency_key IS NOT NULL;
   `)
+  // message_approval: the message being approved (JSON), and how many drafts it has had.
+  try { db.exec('ALTER TABLE questions ADD COLUMN message TEXT') } catch { /* already there */ }
+  try { db.exec('ALTER TABLE questions ADD COLUMN revision INTEGER NOT NULL DEFAULT 1') } catch { /* already there */ }
 }
 
 // ── Identity ─────────────────────────────────────────────────────────────────
@@ -154,13 +173,58 @@ function matchOption(options, ref) {
 
 function hydrate(row) {
   if (!row) return null
+  let message = null
+  try { message = row.message ? JSON.parse(row.message) : null } catch { message = null }
   return {
     ...row,
+    message,
     verified: !!row.verified,
     blocking: !!row.blocking,
     options: row.options ? JSON.parse(row.options) : [],
     answer: row.answer ? JSON.parse(row.answer) : null,
   }
+}
+
+function field(value, max, name) {
+  if (value === undefined || value === null || value === '') return { body: null, redacted_count: 0 }
+  if (typeof value !== 'string') throw fail(400, `${name} must be text`)
+  return clean(value, max, name)
+}
+
+/**
+ * The message a message_approval question is about: { channel, channel_label, send_as, link,
+ * thread: [{ from, at, subject, text }] oldest first, draft: { to, cc, subject, body } }.
+ * Every text is sanitized like any question text; the draft body is required.
+ */
+export function normalizeMessage(message) {
+  if (!message || typeof message !== 'object' || Array.isArray(message)) throw fail(400, 'message_approval questions need a message: { channel, thread, draft: { body } }')
+  let redacted = 0
+  const take = (value, max, name) => { const r = field(value, max, name); redacted += r.redacted_count; return r.body }
+  const channel = message.channel ?? 'other'
+  if (!MESSAGE_CHANNELS.includes(channel)) throw fail(400, `message.channel must be one of ${MESSAGE_CHANNELS.join(', ')}`)
+  const thread = message.thread ?? []
+  if (!Array.isArray(thread)) throw fail(400, 'message.thread must be a list of messages, oldest first')
+  if (thread.length > MAX_THREAD) throw fail(400, `message.thread holds at most ${MAX_THREAD} messages; send the most recent ones`)
+  const d = message.draft
+  if (!d || typeof d !== 'object') throw fail(400, 'message.draft is required: { body, to, subject }')
+  const body = take(d.body, MAX_DRAFT, 'message.draft.body')
+  if (!body) throw fail(400, 'message.draft.body is required: the exact text you will send')
+  let link = take(message.link, 2000, 'message.link')
+  if (link && !/^https?:\/\//i.test(link)) link = null
+  const out = {
+    channel,
+    channel_label: take(message.channel_label, MAX_FIELD, 'message.channel_label'),
+    send_as: take(message.send_as, MAX_FIELD, 'message.send_as'),
+    link,
+    thread: thread.map((m, i) => {
+      if (!m || typeof m !== 'object') throw fail(400, `message.thread[${i}] must be { from, text }`)
+      const text = take(m.text, MAX_THREAD_TEXT, `message.thread[${i}].text`)
+      if (!text) throw fail(400, `message.thread[${i}].text is required`)
+      return { from: take(m.from, MAX_FIELD, `message.thread[${i}].from`) ?? 'Unknown', at: take(m.at, 100, `message.thread[${i}].at`), subject: take(m.subject, MAX_FIELD, `message.thread[${i}].subject`), text }
+    }),
+    draft: { to: take(d.to, MAX_FIELD, 'message.draft.to'), cc: take(d.cc, MAX_FIELD, 'message.draft.cc'), subject: take(d.subject, MAX_FIELD, 'message.draft.subject'), body },
+  }
+  return { message: out, redacted_count: redacted }
 }
 
 function getRow(db, id) {
@@ -172,16 +236,22 @@ function getRow(db, id) {
 // ── Operations ───────────────────────────────────────────────────────────────
 
 export function askQuestion(db, { asker, title, context = null, answer_type = 'free_text', options = [],
-  recommendation = null, default_if_unanswered = null, blocking = true, task_id = null, idempotency_key = null }) {
+  recommendation = null, default_if_unanswered = null, blocking = true, task_id = null, idempotency_key = null,
+  message = null, replaces = null }) {
   if (!asker?.agent_path) throw fail(400, 'asker is required')
+  if (message && answer_type === 'free_text') answer_type = 'message_approval'
   if (!ANSWER_TYPES.includes(answer_type)) throw fail(400, `answer_type must be one of ${ANSWER_TYPES.join(', ')}`)
+  const approval = answer_type === 'message_approval'
+  if (replaces && !approval) throw fail(400, 'replaces is only for message_approval questions (a new draft after "Ask for changes")')
   const t = clean(title, MAX_TITLE, 'title')
   if (!t.body) throw fail(400, 'title is required: one line stating the question')
   const c = clean(context, MAX_CONTEXT, 'context')
-  const d = clean(default_if_unanswered, MAX_OPTION_LABEL * 2, 'default_if_unanswered')
-  const opts = normalizeOptions(options, answer_type)
+  const d = clean(default_if_unanswered ?? (approval ? 'Nothing is sent.' : null), MAX_OPTION_LABEL * 2, 'default_if_unanswered')
+  const m = approval ? normalizeMessage(message) : { message: null, redacted_count: 0 }
+  const opts = approval ? APPROVAL_OPTIONS.map(o => ({ ...o })) : normalizeOptions(options, answer_type)
+  if (approval && replaces) return reviseApproval(db, { asker, id: replaces, title: t, context: c, fallback: d, message: m, blocking })
   let rec = null
-  if (recommendation !== null && recommendation !== undefined && recommendation !== '') {
+  if (!approval && recommendation !== null && recommendation !== undefined && recommendation !== '') {
     if (answer_type === 'free_text') {
       rec = clean(recommendation, MAX_OPTION_LABEL * 2, 'recommendation').body
     } else {
@@ -204,14 +274,37 @@ export function askQuestion(db, { asker, title, context = null, answer_type = 'f
   const ts = now()
   db.prepare(`INSERT INTO questions (id, agent_path, agent_name, verified, job_id, session_id, conversation_id, task_id,
       title, context, answer_type, options, recommendation, default_if_unanswered, blocking, status,
-      idempotency_key, redacted_count, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`).run(
+      idempotency_key, redacted_count, message, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`).run(
     id, asker.agent_path, asker.agent_name ?? null, asker.verified ? 1 : 0, asker.job_id ?? null,
     asker.session_id ?? null, asker.conversation_id ?? null, task_id ?? asker.task_id ?? null,
     t.body, c.body, answer_type, opts.length ? JSON.stringify(opts) : null, rec, d.body, blocking ? 1 : 0,
-    idempotency_key ? String(idempotency_key) : null, t.redacted_count + c.redacted_count + d.redacted_count, ts, ts,
+    idempotency_key ? String(idempotency_key) : null, t.redacted_count + c.redacted_count + d.redacted_count + m.redacted_count,
+    m.message ? JSON.stringify(m.message) : null, ts, ts,
   )
   return hydrate(getRow(db, id))
+}
+
+/**
+ * A new draft for a message_approval the human sent back with "Ask for changes" (or one still
+ * open): the same question, reopened with the new message, so the inbox shows one card that moves
+ * on instead of a trail of drafts. The change request stays on it as `previous_feedback`.
+ */
+function reviseApproval(db, { asker, id, title, context, fallback, message, blocking }) {
+  const row = getRow(db, id)
+  if (row.agent_path !== asker.agent_path) throw fail(403, 'Only the agent that asked can post a new draft for this question')
+  if (row.answer_type !== 'message_approval') throw fail(400, `Question ${id} is not a message approval`)
+  const prior = hydrate(row)
+  const sentBack = row.status === 'answered' && prior.answer?.choices?.[0] === 'revise'
+  if (!(row.status === 'open' || sentBack)) throw fail(409, `Question ${id} was answered "${prior.answer?.labels?.[0] ?? row.status}"; ask a new question instead`)
+  const next = { ...message.message, previous_feedback: sentBack ? prior.answer.text : (prior.message?.previous_feedback ?? null) }
+  const ts = now()
+  db.prepare(`UPDATE questions SET title = ?, context = ?, default_if_unanswered = ?, blocking = ?, message = ?, status = 'open',
+      answer = NULL, answered_at = NULL, answered_by = NULL, delivered_at = NULL, revision = revision + 1,
+      redacted_count = redacted_count + ?, updated_at = ? WHERE id = ?`)
+    .run(title.body, context.body, fallback.body, blocking ? 1 : 0, JSON.stringify(next),
+      title.redacted_count + context.redacted_count + message.redacted_count, ts, row.id)
+  return hydrate(getRow(db, row.id))
 }
 
 /** Inbox order: open before answered, blocking first, oldest first. */
@@ -256,6 +349,7 @@ export function answerQuestion(db, id, { choices = [], text = null, answered_by 
     if (!hit) throw fail(400, `"${ref}" is not one of this question's options`)
     if (!picked.includes(hit)) picked.push(hit)
   }
+  if (q.answer_type === 'message_approval') return answerApproval(db, q, picked, text, answered_by)
   const note = clean(text, MAX_ANSWER_TEXT, 'text').body
   if (q.answer_type === 'single_choice' && picked.length > 1) throw fail(400, 'Pick one option')
   if (q.answer_type !== 'free_text' && picked.length === 0 && !note) throw fail(400, 'Pick an option or write an answer')
@@ -268,6 +362,35 @@ export function answerQuestion(db, id, { choices = [], text = null, answered_by 
   const ts = now()
   db.prepare(`UPDATE questions SET status = 'answered', answer = ?, answered_at = ?, answered_by = ?, updated_at = ? WHERE id = ?`)
     .run(JSON.stringify(answer), ts, String(answered_by || 'human').slice(0, 100), ts, q.id)
+  return getQuestion(db, q.id)
+}
+
+/**
+ * Answers a message approval. send: the draft goes out as written. send_edited: `text` is the
+ * person's version and goes out exactly. revise: `text` says what to change. dont_send: nothing.
+ * `message_text` on the answer is the exact text to send, so the agent never re-derives it.
+ */
+function answerApproval(db, q, picked, text, answeredBy) {
+  if (picked.length !== 1) throw fail(400, 'Pick one: send, send_edited, revise or dont_send')
+  const choice = picked[0]
+  const raw = typeof text === 'string' ? text.trim() : ''
+  if (raw.length > MAX_DRAFT) throw fail(400, `text is ${raw.length} characters; the limit is ${MAX_DRAFT}`)
+  // The person's own words go out as they typed them; only the change request is sanitized.
+  const answer = { choices: [choice], labels: [APPROVAL_OPTIONS.find(o => o.id === choice).label], text: null, message_text: null }
+  if (choice === 'send') answer.message_text = q.message?.draft?.body ?? null
+  if (choice === 'send_edited') {
+    if (!raw) throw fail(400, 'Write the version to send')
+    answer.message_text = raw
+    answer.text = raw
+  }
+  if (choice === 'revise') {
+    const note = clean(raw, MAX_ANSWER_TEXT, 'text').body
+    if (!note) throw fail(400, 'Say what should change')
+    answer.text = note
+  }
+  const ts = now()
+  db.prepare(`UPDATE questions SET status = 'answered', answer = ?, answered_at = ?, answered_by = ?, updated_at = ? WHERE id = ?`)
+    .run(JSON.stringify(answer), ts, String(answeredBy || 'human').slice(0, 100), ts, q.id)
   return getQuestion(db, q.id)
 }
 
@@ -313,8 +436,23 @@ export function getAnswers(db, { asker, question_ids = null, include_delivered =
   return {
     answers: rows.map(r => {
       const q = hydrate(r)
-      return { id: q.id, title: q.title, task_id: q.task_id, answer_type: q.answer_type, options: q.options, answer: q.answer, answered_at: q.answered_at }
+      return {
+        id: q.id, title: q.title, task_id: q.task_id, answer_type: q.answer_type, options: q.options, answer: q.answer, answered_at: q.answered_at,
+        ...(q.answer_type === 'message_approval' ? { next: approvalInstruction(q) } : {}),
+      }
     }),
     still_open: open,
+  }
+}
+
+/** What the agent must do with an answered message approval, in words. */
+export function approvalInstruction(q) {
+  const a = q.answer ?? {}
+  switch (a.choices?.[0]) {
+    case 'send': return 'Approved. Send the draft exactly as written (answer.message_text), then confirm it went out.'
+    case 'send_edited': return 'Approved with edits. Send answer.message_text exactly, not your draft, then confirm it went out.'
+    case 'revise': return `Not yet. Rewrite the draft as asked (answer.text), then call ask_question again with replaces="${q.id}" and the new draft. Send nothing until it is approved.`
+    case 'dont_send': return 'Do not send it.'
+    default: return ''
   }
 }

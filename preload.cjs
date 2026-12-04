@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('terminal:exit', handler)
   },
   writeClipboard: (text) => ipcRenderer.send('clipboard:write', text),
+  // Open a file path from a chat with this computer's default app (see shell:open-path).
+  openPath: (p) => ipcRenderer.invoke('shell:open-path', p),
   // Resolve a dragged-in File to its absolute path (File.path was removed in
   // modern Electron; webUtils is the sandbox-safe replacement). Used for
   // non-image files dropped onto the terminal on a same-machine backend.

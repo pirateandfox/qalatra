@@ -272,6 +272,16 @@ function AppInner() {
       .length
   }, [taskData])
 
+  // A Markdown file clicked in a chat (components/agents/openChatPath.ts).
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const path = (e as CustomEvent<{ path?: string }>).detail?.path
+      if (path) setMdPath(path)
+    }
+    window.addEventListener('qalatra:open-file', onOpen)
+    return () => window.removeEventListener('qalatra:open-file', onOpen)
+  }, [])
+
   // File > Open File… from native menu
   useEffect(() => {
     const api = (window as any).electronAPI

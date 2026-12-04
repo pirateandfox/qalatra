@@ -9,6 +9,7 @@ import {
   ensureQuestionSchema, resolveQuestionAsker, askQuestion, listQuestions, getQuestion,
   countOpenQuestions, answerQuestion, withdrawQuestion, getAnswers,
 } from '../server/questions.js'
+import { answerDeliveryMessage } from '../server/conversations.js'
 
 function freshDb() {
   const db = new Database(':memory:')
@@ -152,6 +153,68 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   assert.equal(w.answer.withdrawn_reason, 'found it in the docs')
   throwsStatus(() => answerQuestion(db, q.id, { text: 'late' }), 409)
   throwsStatus(() => withdrawQuestion(db, q.id, {}), 409)
+}
+
+// ── Message approvals ────────────────────────────────────────────────────────
+{
+  const db = freshDb()
+  const a = resolveQuestionAsker(db, { agent: '/w/wisp', session_id: 's1' })
+  const other = resolveQuestionAsker(db, { agent: '/w/other' })
+  const message = {
+    channel: 'slack', channel_label: '#expand-release',
+    thread: [{ from: 'Marco', at: '10:48', text: 'Is the subtitle fix in this build?' }],
+    draft: { body: 'Yes, it is on staging now.' },
+  }
+  throwsStatus(() => askQuestion(db, { asker: a, title: 'x', answer_type: 'message_approval' }), 400, /need a message/)
+  throwsStatus(() => askQuestion(db, { asker: a, title: 'x', message: { draft: {} } }), 400, /draft.body/)
+  throwsStatus(() => askQuestion(db, { asker: a, title: 'x', message: { ...message, channel: 'fax' } }), 400, /channel/)
+  throwsStatus(() => askQuestion(db, { asker: a, title: 'x', message: { ...message, thread: Array(11).fill({ from: 'a', text: 'b' }) } }), 400, /at most 10/)
+
+  // `message` alone makes it an approval, with the fixed answers and a safe default.
+  const q = askQuestion(db, { asker: a, title: 'Answer Marco', message })
+  assert.equal(q.answer_type, 'message_approval')
+  assert.deepEqual(q.options.map(o => o.id), ['send', 'send_edited', 'revise', 'dont_send'])
+  assert.equal(q.default_if_unanswered, 'Nothing is sent.')
+  assert.equal(q.message.thread[0].from, 'Marco')
+  assert.equal(q.message.draft.body, 'Yes, it is on staging now.')
+  assert.equal(q.revision, 1)
+
+  throwsStatus(() => answerQuestion(db, q.id, { choices: ['send', 'revise'] }), 400, /Pick one/)
+  throwsStatus(() => answerQuestion(db, q.id, { choices: ['revise'] }), 400, /what should change/)
+  throwsStatus(() => answerQuestion(db, q.id, { choices: ['send_edited'] }), 400, /version to send/)
+
+  // Ask for changes, then a new draft replaces it in place (same id, open again).
+  const sentBack = answerQuestion(db, q.id, { choices: ['revise'], text: 'Shorter, no promises' })
+  assert.equal(sentBack.answer.text, 'Shorter, no promises')
+  assert.equal(sentBack.answer.message_text, null)
+  const back = getAnswers(db, { asker: a })
+  assert.match(back.answers[0].next, new RegExp(`replaces="${q.id}"`))
+  assert.match(answerDeliveryMessage(sentBack), /What to change: Shorter, no promises/)
+  throwsStatus(() => askQuestion(db, { asker: other, title: 'x', message, replaces: q.id }), 403)
+  const v2 = askQuestion(db, { asker: a, title: 'Answer Marco (shorter)', message: { ...message, draft: { body: 'On staging now.' } }, replaces: q.id })
+  assert.equal(v2.id, q.id)
+  assert.equal(v2.status, 'open')
+  assert.equal(v2.answer, null)
+  assert.equal(v2.delivered_at, null)
+  assert.equal(v2.revision, 2)
+  assert.equal(v2.message.previous_feedback, 'Shorter, no promises')
+  assert.equal(v2.message.draft.body, 'On staging now.')
+
+  // Edited and sent: the person's text is what goes out, word for word.
+  const edited = answerQuestion(db, q.id, { choices: ['send_edited'], text: 'On staging now <3, will confirm.' })
+  assert.equal(edited.answer.message_text, 'On staging now <3, will confirm.')
+  const delivery = answerDeliveryMessage(edited)
+  assert.match(delivery, /^Answer to your question “Answer Marco \(shorter\)” \(question [^)]+\): Send my edited version\. /)
+  assert.match(delivery, /<message_text>\nOn staging now <3, will confirm\.\n<\/message_text>$/)
+  // An approval that was sent can't be redrafted.
+  throwsStatus(() => askQuestion(db, { asker: a, title: 'x', message, replaces: q.id }), 409)
+
+  // Plain Send carries the draft itself.
+  const q2 = askQuestion(db, { asker: a, title: 'Reply to Priya', message: { channel: 'email', draft: { to: 'Priya', subject: 'Re: test day', body: 'Thursday works.' } } })
+  assert.equal(answerQuestion(db, q2.id, { choices: ['send'] }).answer.message_text, 'Thursday works.')
+  const q3 = askQuestion(db, { asker: a, title: 'x', message })
+  assert.match(answerDeliveryMessage(answerQuestion(db, q3.id, { choices: ['dont_send'] })), /Do not send it\.$/)
+  throwsStatus(() => askQuestion(db, { asker: a, title: 'x', answer_type: 'free_text', options: [], replaces: q3.id }), 400, /only for message_approval/)
 }
 
 console.log('test-questions: all passed')
