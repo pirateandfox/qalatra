@@ -15,7 +15,7 @@ import { readTranscript, transcriptExists, listFolderSessions, sessionConfigDir 
 import { stopAgentJob, isArgvCommand, commandHasPlaceholder, wakeAgentJobs } from './workers.js'
 import { inferRuntime } from './agent-runtimes.js'
 import { claudeSessionInPane } from './live-session.js'
-import { READY_TO_CLOSE, answerDeliveryMessage, conversationSystemNote } from './conversations.js'
+import { READY_TO_CLOSE, answerDeliveryMessage, conversationSystemNote, conversationCommand } from './conversations.js'
 
 // A transcript whose turn is still "open" but untouched this long is a Claude that died mid-turn.
 const STALE_TURN_MS = 15 * 60 * 1000
@@ -34,14 +34,16 @@ function readConfig(agentPath) {
   try { return JSON.parse(fs.readFileSync(path.join(agentPath, 'agent.config'), 'utf8')) } catch { return null }
 }
 
-/** The interactive command for a Live conversation, or an error saying why there isn't one. */
-export function liveCommandFor(agentPath, settings = {}) {
+/**
+ * The interactive command for a Live conversation, or an error saying why there isn't one. `conv`
+ * decides whether a local copy's command applies (conversationCommand in conversations.js).
+ */
+export function liveCommandFor(agentPath, settings = {}, conv = null) {
   const cfg = readConfig(agentPath)
-  const own = cfg?.command && !commandHasPlaceholder(cfg.command) ? cfg.command : null
-  const chosen = cfg?.conversation_command || own || settings.defaultAgentCommand || 'claude --dangerously-skip-permissions'
-  if (commandHasPlaceholder(chosen)) throw fail(400, 'conversation_command must be a plain CLI command (no {placeholders})')
-  const runtime = cfg?.runtime && chosen === cfg?.command ? cfg.runtime : inferRuntime(chosen, { onWarn: () => {} })
-  if (runtime !== 'claude') throw fail(400, `Live mode runs Claude Code; this agent's conversation command runs ${runtime}. Use Turns mode, or set conversation_command in agent.config.`)
+  const { command: chosen, source, declaredRuntime } = conversationCommand(cfg, conv, settings, commandHasPlaceholder)
+  if (commandHasPlaceholder(chosen)) throw fail(400, `${source} must be a plain CLI command (no {placeholders}) to chat`)
+  const runtime = declaredRuntime || inferRuntime(chosen, { onWarn: () => {} })
+  if (runtime !== 'claude') throw fail(400, `Live mode runs Claude Code; this agent's conversation command (${source}) runs ${runtime}. Use Turns mode, or set conversation_command in agent.config.`)
   const base = isArgvCommand(chosen) ? chosen.map(shellQuote).join(' ') : String(chosen).trim()
   // Prompt-mode flags make no sense in a TUI.
   const tui = base.replace(/\s(-p|--print)(?=\s|$)/g, ' ').replace(/\s--output-format\s+\S+/g, ' ').trim()
@@ -186,7 +188,7 @@ export function createConversationService(ctx) {
     if (!terminalManager) throw fail(501, 'Live conversations need the terminal manager')
     const tmux = terminalManager.status()
     if (!tmux.ok) throw fail(400, `Live mode needs tmux on this server: ${tmux.error}`)
-    const base = liveCommandFor(conv.agent_path, loadSettings())
+    const base = liveCommandFor(conv.agent_path, loadSettings(), conv)
     // Resume only a session Claude wrote (see conversationTurnSession); otherwise create it.
     const started = transcriptExists(conv.session_id, { cwd: conv.agent_path })
     const sessionFlag = started ? `--resume ${shellQuote(conv.session_id)}` : `--session-id ${shellQuote(conv.session_id)}`

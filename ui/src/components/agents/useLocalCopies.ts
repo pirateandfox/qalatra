@@ -17,6 +17,8 @@ export interface LocalCopies {
   byRemote: Map<string, string>
   /** Folder on this computer → the remote agent path. */
   byLocal: Map<string, string>
+  /** The server's local command (Settings → Instances → Local copies), if set. */
+  command?: string
 }
 
 const CHUNK = 1000 // the server's per-request limit
@@ -26,7 +28,7 @@ function joinPath(folder: string, rel: string) {
 }
 
 /** Which of a server's agents have a copy under `folder` on this computer. */
-export async function resolveLocalCopies(agents: DirectoryAgent[], folder: string): Promise<LocalCopies | null> {
+export async function resolveLocalCopies(agents: DirectoryAgent[], folder: string, command?: string): Promise<LocalCopies | null> {
   const local = await localServerInstance()
   if (!local) return null
   const candidates = new Map<string, string>() // folder here → remote agent path
@@ -43,7 +45,7 @@ export async function resolveLocalCopies(agents: DirectoryAgent[], folder: strin
       byLocal.set(resolved, remote)
     }
   }
-  return { instance: local, byRemote, byLocal }
+  return { instance: local, byRemote, byLocal, command: command?.trim() || undefined }
 }
 
 /**
@@ -69,7 +71,7 @@ export function useLocalCopiesState(agents: DirectoryAgent[] | null, server?: Qa
     const folder = entry?.localFolder?.trim()
     if (!folder || !canRunLocally()) { setCopies(null); setReady(true); return }
     if (!agents) { setReady(false); return }
-    resolveLocalCopies(agents, folder)
+    resolveLocalCopies(agents, folder, entry?.localCommand)
       .then(c => { if (live) { setCopies(c); setReady(true) } })
       .catch(() => { if (live) { setCopies(null); setReady(true) } })
     return () => { live = false }

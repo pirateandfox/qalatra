@@ -304,6 +304,7 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
           agent={agent}
           on={onLaptop ? copies!.instance : server}
           folder={onLaptop ? localFolder! : undefined}
+          localCommand={onLaptop ? copies!.command ?? null : undefined}
           onCancel={() => setAgent(null)}
           onStarted={onStarted}
         />

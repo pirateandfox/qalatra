@@ -111,6 +111,27 @@ Title and description are capped at 64 KiB in the environment. These names are r
 
 A command without placeholders runs in prompt mode, where Qalatra appends the prompt and output flags for a specific CLI. Set `"runtime": "claude" | "codex" | "raw"` to choose the adapter explicitly; that always wins. Without it, Qalatra infers the runtime from the command's binary (first argv element, or the first word of a shell string after any `NAME=value` assignments, compared by basename): `codex` gets the Codex adapter, and `claude` or any other binary gets the Claude adapter. An unrecognised binary also logs a warning, because Claude's prompt flags are appended to it — correct for a wrapper script that forwards to claude, wrong for another CLI. For a non-Claude CLI set `"runtime": "raw"` (run untouched, stdout as the result, no resume) or `"codex"`. The same inference applies to the server's `defaultAgentCommand` when a folder has no `agent.config` or no `command`.
 
+### Chat commands and laptop copies
+
+A chat (conversation) needs a plain prompt-mode Claude command, because it resumes one session turn
+by turn. It uses `conversation_command` when set, else `command` when that has no placeholders, else
+the box's default. A folder whose `command` is a wrapper or dispatch template sets
+`conversation_command`.
+
+When a desktop app runs the folder as its local copy of a remote server's agent (Settings →
+Instances → Local copies), the folder's commands belong to the server it came from. Such a chat runs,
+in order: `local.command` from this file, the command set for that server under Local copies, then
+the usual chain. `local` is ignored everywhere else, so one file serves both places:
+
+```json
+{
+  "command": "claude --dangerously-skip-permissions",
+  "local": { "command": "CLAUDE_CONFIG_DIR=~/.claude-work claude --dangerously-skip-permissions" }
+}
+```
+
+Most folders need no `local` block: the per-server command covers every agent from that server.
+
 ### Thread reply profile
 
 `thread_reply` is the command used **only** for agent-to-agent thread reply turns

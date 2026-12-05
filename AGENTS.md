@@ -540,7 +540,11 @@ it, because a shell-less reply profile cannot read the env var), never by a name
   an answer is typed back into the conversation that asked. A desktop app can run a remote server's agent in this computer's copy of its folder
   (Settings → Instances → Local copies, `QalatraInstance.localFolder`, matched by the agent's
   `relative_path`): the chat is created on the local server and listed with the remote one, and the
-  client routes its calls with `setConversationHome`. Tasks/questions may land on either server
+  client routes its calls with `setConversationHome`. Each instance can also name a local command
+  (`QalatraInstance.localCommand`, e.g. a `CLAUDE_CONFIG_DIR=~/.claude-<profile> claude …` line) so
+  that server's agents run under their own Claude account here; it is stored on the conversation
+  (`local_copy`, `local_command`), and an `agent.config` `local.command` beats it. Command choice for
+  every chat is `conversationCommand` in `server/conversations.js`; never pick it inline. Tasks/questions may land on either server
   (wherever the agent's MCP points), so `create_task` keeps a well-formed unknown conversation id,
   the conversation tasks/questions routes answer for unknown ids, and the app forwards answers
   (`deliver-answer`, then `questions/:id/delivered`). Covered by `npm run test:conversations`.

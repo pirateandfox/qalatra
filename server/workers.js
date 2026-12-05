@@ -6,7 +6,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { agentExcludeFolders, readAgentFolders, resolveAgentsRoot, scanAgentTree } from './agents.js'
 import { syncPendingAttachments } from './attachments.js'
 import { getRuntime, isKnownRuntime, inferRuntime, DEFAULT_RUNTIME, runtimeNames } from './agent-runtimes.js'
-import { conversationSystemNote } from './conversations.js'
+import { conversationSystemNote, conversationCommand } from './conversations.js'
 import { createAgentWatchdog } from './agent-watchdog.js'
 import { loadFolderRc } from './integrations/flightdesk/rc.js'
 import { configBranchMismatches, ensureTaskWorktree, formatConfigBranchWarning, sweepIdleWorktrees } from './worktrees.js'
@@ -950,14 +950,19 @@ async function launchAgentJob({ dbCall, notify, job, settings, release, dataDir 
   // folder whose `command` is a template (a wrapper script, a dispatch command) talks through
   // `conversation_command`, or the default command when it declares none.
   if (job.conversation_id) {
-    const own = cfg?.command && !commandHasPlaceholder(cfg.command) ? cfg.command : null
-    const chosen = cfg?.conversation_command || own || settings.defaultAgentCommand || 'claude --dangerously-skip-permissions'
+    let conv = null
+    try { conv = await dbCall('getConversationDb', job.conversation_id) } catch { /* deleted mid-queue: folder commands */ }
+    const { command: chosen, source, declaredRuntime } = conversationCommand(cfg, conv, settings, commandHasPlaceholder)
     if (commandHasPlaceholder(chosen)) {
       release()
-      await finishAgentJobSafely({ dbCall, notify, job, status: 'failed', result: `conversation_command in agent.config must be a plain CLI command (no {placeholders}) (${job.agent_path})`, sessionId: null, failureKind: 'launch_failed' })
+      await finishAgentJobSafely({ dbCall, notify, job, status: 'failed', result: `${source} in agent.config must be a plain CLI command (no {placeholders}) to chat (${job.agent_path})`, sessionId: null, failureKind: 'launch_failed' })
       return false
     }
-    if (chosen !== cfg?.command && cfg) { cfg = { ...cfg, command: chosen }; delete cfg.runtime }
+    if (cfg) {
+      cfg = { ...cfg, command: chosen }
+      if (declaredRuntime) cfg.runtime = declaredRuntime
+      else delete cfg.runtime
+    }
     agentCommand = chosen
   }
 

@@ -14,11 +14,13 @@ import {
   queueConversationTurn, noteLiveMessage, cancelQueuedTurns, runningTurnIds, closeConversation, reopenConversation,
   clearClosedConversations, conversationTurnSession, noteConversationTurnFinished, wrapUpMessage, titleFromMessage,
   answerDeliveryMessage, READY_TO_CLOSE, DEFAULT_WRAP_UP, listConversationTasks, conversationSystemNote,
+  conversationCommand, DEFAULT_AGENT_COMMAND,
 } from '../server/conversations.js'
 import {
   readTranscript, findTranscript, sessionConfigDir, stripPasteMarkers, listFolderSessions, encodeProjectDir, summarizeTool, _resetTranscriptCache,
 } from '../server/transcripts.js'
-import { withBypassPromptSkipped } from '../server/conversation-service.js'
+import { withBypassPromptSkipped, liveCommandFor } from '../server/conversation-service.js'
+import { commandHasPlaceholder } from '../server/workers.js'
 import { descendants, claudeSessionForPid, claudeSessionInPane } from '../server/live-session.js'
 
 function freshDb() {
@@ -309,6 +311,49 @@ const A = '/w/shi'
   assert.equal(claudeSessionInPane([13], { children, configDirs: [cfg] }), null, 'no Claude in the pane')
   assert.equal(claudeSessionInPane([], { children, configDirs: [cfg] }), null)
   fs.rmSync(cfg, { recursive: true, force: true })
+}
+
+// Local copies: a laptop chat runs agent.config local.command, then the server's local command,
+// before the folder's own commands (which name the server's account). Server chats are unchanged.
+{
+  const db = freshDb()
+  const plain = createConversation(db, { agent_path: '/a', local_command: 'ignored' })
+  assert.equal(plain.local_copy, false)
+  assert.equal(plain.local_command, null, 'a local command only sticks to a local-copy chat')
+  const local = createConversation(db, { agent_path: '/a', local_copy: true, local_command: '  CLAUDE_CONFIG_DIR=~/.claude-work claude --dangerously-skip-permissions  ' })
+  assert.equal(local.local_copy, true)
+  assert.equal(local.local_command, 'CLAUDE_CONFIG_DIR=~/.claude-work claude --dangerously-skip-permissions')
+  assert.equal(getConversation(db, local.id).local_copy, true, 'stored, not just echoed')
+  throwsStatus(() => createConversation(db, { agent_path: '/a', local_copy: true, local_command: 'a\nb' }), 400)
+  throwsStatus(() => createConversation(db, { agent_path: '/a', local_copy: true, local_command: 42 }), 400)
+  assert.equal(createConversation(db, { agent_path: '/a', local_copy: true, local_command: '   ' }).local_command, null)
+
+  const pick = (cfg, conv, settings = {}) => conversationCommand(cfg, conv, settings, commandHasPlaceholder).command
+  const server = { command: 'claude --dangerously-skip-permissions --model opus', conversation_command: null }
+  const srvConv = { local_copy: false, local_command: null }
+  const lapConv = { local_copy: true, local_command: 'workclaude' }
+  assert.equal(pick(server, srvConv), server.command, 'server chat: the folder command')
+  assert.equal(pick(server, lapConv), 'workclaude', 'laptop chat: the server\'s local command beats the folder command')
+  assert.equal(pick({ ...server, conversation_command: 'chatclaude' }, lapConv), 'workclaude', '…and conversation_command')
+  assert.equal(pick({ ...server, local: { command: 'oneoff' } }, lapConv), 'oneoff', 'agent.config local.command beats the instance')
+  assert.equal(pick({ ...server, local: { command: 'oneoff' } }, srvConv), server.command, 'local.command is ignored on the server')
+  assert.equal(pick({ ...server, local: { command: '  ' } }, lapConv), 'workclaude', 'a blank local.command does not count')
+  assert.equal(pick(server, { local_copy: true, local_command: null }), server.command, 'no local command: unchanged')
+  assert.equal(pick(null, lapConv), 'workclaude', 'no agent.config')
+  assert.equal(pick(null, { local_copy: true }, {}), DEFAULT_AGENT_COMMAND)
+  assert.equal(pick(null, { local_copy: true }, { defaultAgentCommand: 'x' }), 'x')
+  assert.equal(pick({ command: 'run.sh {description}' }, srvConv, { defaultAgentCommand: 'd' }), 'd', 'a template command is skipped')
+  assert.equal(conversationCommand({ command: 'claude', runtime: 'claude' }, lapConv, {}, commandHasPlaceholder).declaredRuntime, undefined,
+    'the folder runtime does not carry over to a local command')
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qalatra-localcmd-'))
+  fs.writeFileSync(path.join(dir, 'agent.config'), JSON.stringify({ command: 'claude --dangerously-skip-permissions' }))
+  const live = liveCommandFor(dir, {}, { local_copy: true, local_command: 'CLAUDE_CONFIG_DIR=~/.claude-work claude --dangerously-skip-permissions' })
+  assert.ok(live.startsWith('CLAUDE_CONFIG_DIR=~/.claude-work claude --dangerously-skip-permissions'), live)
+  assert.ok(liveCommandFor(dir, {}, null).startsWith('claude --dangerously-skip-permissions'), 'no conversation: folder command')
+  fs.writeFileSync(path.join(dir, 'agent.config'), JSON.stringify({ command: 'claude', local: { command: 'codex --yolo' } }))
+  throwsStatus(() => liveCommandFor(dir, {}, { local_copy: true }), 400)
+  fs.rmSync(dir, { recursive: true, force: true })
 }
 
 console.log('test-conversations: ok')

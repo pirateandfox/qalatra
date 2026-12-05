@@ -47,9 +47,10 @@ export const toolDefs = [
     name: 'ask_question',
     description: [
       'Ask the human a question through the Qalatra Questions inbox, then keep working on whatever is not blocked.',
-      'Use this for decisions that need Justin, especially in long-running loops: the question waits in one inbox across every agent instead of scrolling away in your output.',
+      'Use this for decisions that need the human, especially in long-running loops: the question waits in one inbox across every agent instead of scrolling away in your output.',
       'Make it self-contained — the human answers from the inbox without reading your transcript: a one-line title, context saying what is being decided and why, options, your recommendation, and what you will do if nobody answers.',
       'Afterwards call get_answers at the top of each loop iteration (or before finishing) and act on what came back.',
+      'How the answer reaches you depends on where you run; check the environment first. QALATRA_CONVERSATION_ID set: you are in a Qalatra chat; pass it as conversation_id and the answer is typed back to you. QALATRA_JOB_ID set: you are a Qalatra job; pass it as job_id. Neither set (a terminal Qalatra did not start, such as Warp, iTerm or an IDE): pass your absolute working directory as agent; the answer is NOT pushed to you, so tell the human you asked in Qalatra, ask them to say when they have answered, then call get_answers.',
       'Not for FlightDesk tasks — those use FlightDesk\'s own ask_question.',
       'To get a message you drafted approved before sending it (an email, a Slack reply, any message someone asked you to check with them first), use answer_type "message_approval" with `message`: the last few messages you are replying to (oldest first) and your draft. The human sees them laid out like the real thread and answers Send, Send my edited version, Ask for changes or Don\'t send. Send only answer.message_text, exactly, and only after approval. After "Ask for changes", redraft and call ask_question again with replaces = the question id; send nothing meanwhile.',
     ].join(' '),

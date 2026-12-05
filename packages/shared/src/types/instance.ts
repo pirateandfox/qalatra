@@ -15,6 +15,13 @@ export interface QalatraInstance {
    */
   localFolder?: string
   /**
+   * Desktop only: the command a laptop chat on this server's agents runs, e.g.
+   * `CLAUDE_CONFIG_DIR=~/.claude-work claude --dangerously-skip-permissions`, so each server's
+   * agents use their own Claude account here. Empty: the folder's agent.config commands, then this
+   * computer's default. An agent.config `local.command` beats it. Sent with each new laptop chat.
+   */
+  localCommand?: string
+  /**
    * @deprecated The "Tools" (boxWeb) sidebar item is now a per-backend client nav
    * preference (toolsEnabled/toolsLabel in each client's nav config), not connection
    * config. These fields remain only so existing values can be seeded into that config

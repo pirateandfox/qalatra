@@ -122,10 +122,12 @@ export default function ConversationList({ agent, onOpen }: Props) {
  * Start (or continue) a conversation with an agent. `on` + `folder`: run it on another server, in
  * that server's folder for this agent (this computer's copy); the chat is then routed there.
  */
-export function NewConversation({ agent, on, folder, onCancel, onStarted }: {
+export function NewConversation({ agent, on, folder, localCommand, onCancel, onStarted }: {
   agent: DirectoryAgent
   on?: QalatraInstance
   folder?: string
+  /** Set (null = none) for a chat in this computer's copy: the server's local command. */
+  localCommand?: string | null
   onCancel: () => void
   onStarted: (id: string) => void
 }) {
@@ -150,6 +152,7 @@ export function NewConversation({ agent, on, folder, onCancel, onStarted }: {
         agentPath, mode, sessionId: sessionId ?? null,
         title: sessionId ? title ?? null : null,
         message: sessionId ? null : (message.trim() || null),
+        ...(localCommand !== undefined ? { localCopy: true, localCommand } : {}),
       }, on)
       opened(c.id)
     } catch (e) {

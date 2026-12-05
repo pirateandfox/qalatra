@@ -3101,3 +3101,21 @@ Send, Send my edited version, Ask for changes, Don't send (`server/questions.js`
 - `MessageApprovalCard` lays the thread out like the real channel (email messages as boxes, Slack
   as a channel with initials), folds older messages, and starts folded inside a chat.
 - Default if unanswered: nothing is sent.
+
+### Laptop chats run each server's own Claude account (2026-12-04)
+
+A laptop chat (Run on: Laptop, a local copy of a remote server's agent) ran whatever the folder's
+`agent.config` named, or this computer's single default command. The folder's `agent.config` is
+usually tracked in git and travels from the server, so every server's agents ran on one Claude
+account on the laptop.
+
+- Settings → Instances → Local copies has a command per server beside its folder (e.g.
+  `CLAUDE_CONFIG_DIR=~/.claude-work claude --dangerously-skip-permissions`). It is kept on the
+  device (`QalatraInstance.localCommand`) and sent with each new laptop chat.
+- `agent.config` can carry `"local": { "command": "…" }` for one agent that needs something else on
+  a laptop. The server ignores it.
+- The conversation row stores `local_copy` and `local_command`. `conversationCommand` in
+  `server/conversations.js` picks the command for Live and Turns alike: for a local copy,
+  `local.command`, then the server's local command, then the usual `conversation_command` →
+  plain `command` → default. Server chats are unchanged.
+- A chat keeps the command it started with; a changed setting applies to new chats.

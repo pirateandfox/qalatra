@@ -21,6 +21,8 @@ export const DEFAULT_WRAP_UP = 'Is anything left hanging we haven\'t discussed? 
 const TITLE_MAX = 120
 const MESSAGE_MAX = 100_000
 const SESSION_RE = /^[a-zA-Z0-9-]{8,80}$/
+const LOCAL_COMMAND_MAX = 2000
+export const DEFAULT_AGENT_COMMAND = 'claude --dangerously-skip-permissions'
 
 function fail(status, message) {
   const err = new Error(message)
@@ -57,6 +59,12 @@ export function ensureConversationSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_conversations_agent ON conversations(agent_path, status, last_activity_at);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_session ON conversations(session_id) WHERE status = 'open';
   `)
+  // A chat a desktop app started in this computer's copy of a remote server's agent folder
+  // (Settings → Instances → Local copies). Its command comes from agent.config `local.command`, then
+  // the command the app sent for that server (`local_command`), before the folder's usual commands:
+  // the folder's agent.config travels with it from the server and names the server's account.
+  tryAlter(db, 'ALTER TABLE conversations ADD COLUMN local_copy INTEGER NOT NULL DEFAULT 0')
+  tryAlter(db, 'ALTER TABLE conversations ADD COLUMN local_command TEXT')
   tryAlter(db, 'ALTER TABLE agent_jobs ADD COLUMN conversation_id TEXT')
   tryAlter(db, "ALTER TABLE agent_jobs ADD COLUMN conversation_kind TEXT")
   // The conversation a task was created in (MCP create_task conversation_id). Not a foreign key:
@@ -96,6 +104,7 @@ function shape(row) {
     title_chosen: Boolean(row.title_chosen),
     session_started: Boolean(row.session_started),
     closing: Boolean(row.closing),
+    local_copy: Boolean(row.local_copy),
     running_turns: row.running_turns ?? 0,
     queued_turns: row.queued_turns ?? 0,
     open_questions: row.open_questions ?? 0,
@@ -123,7 +132,35 @@ export function listConversations(db, { agent_path = null, status = 'open', limi
  * Start a conversation. `session_id` continues an existing Claude session (one started in a
  * terminal); without it a fresh id is reserved for the first turn.
  */
-export function createConversation(db, { agent_path, title = null, mode = 'turns', session_id = null, linked_task_id = null } = {}) {
+function cleanLocalCommand(value) {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string') throw fail(400, 'local_command must be a string')
+  const v = value.trim()
+  if (!v) return null
+  if (v.length > LOCAL_COMMAND_MAX || /[\r\n\0]/.test(v)) throw fail(400, `local_command must be one line of at most ${LOCAL_COMMAND_MAX} characters`)
+  return v
+}
+
+/**
+ * The command a conversation runs: Live's TUI and every Turns turn go through this, so the two
+ * never disagree. `hasPlaceholder` is workers.js's commandHasPlaceholder (passed in to keep this
+ * module free of the job runner). For a local copy, agent.config `local.command` (one agent's
+ * exception) beats the app's per-server command, and both beat the folder's own commands, which
+ * belong to the server the folder came from. Anything else is unchanged: conversation_command,
+ * then a plain `command`, then the box's default.
+ */
+export function conversationCommand(cfg, conv, settings = {}, hasPlaceholder = () => false) {
+  if (conv?.local_copy) {
+    const own = cfg?.local?.command
+    if ((typeof own === 'string' && own.trim()) || (Array.isArray(own) && own.length)) return { command: own, source: 'agent.config local.command' }
+    if (conv.local_command) return { command: conv.local_command, source: 'the local command for this server' }
+  }
+  if (cfg?.conversation_command) return { command: cfg.conversation_command, source: 'conversation_command' }
+  if (cfg?.command && !hasPlaceholder(cfg.command)) return { command: cfg.command, source: 'command', declaredRuntime: cfg.runtime }
+  return { command: settings.defaultAgentCommand || DEFAULT_AGENT_COMMAND, source: 'the default agent command' }
+}
+
+export function createConversation(db, { agent_path, title = null, mode = 'turns', session_id = null, linked_task_id = null, local_copy = false, local_command = null } = {}) {
   const agentPath = typeof agent_path === 'string' ? agent_path.trim() : ''
   if (!agentPath) throw fail(400, 'agent_path required')
   if (!CONVERSATION_MODES.includes(mode)) throw fail(400, `mode must be one of ${CONVERSATION_MODES.join(', ')}`)
@@ -133,12 +170,14 @@ export function createConversation(db, { agent_path, title = null, mode = 'turns
     if (taken) return getConversation(db, taken.id)
   }
   if (linked_task_id && !db.prepare('SELECT 1 FROM tasks WHERE id = ?').get(String(linked_task_id))) throw fail(400, 'linked task not found')
+  const localCopy = local_copy === true || local_copy === 1
+  const localCommand = localCopy ? cleanLocalCommand(local_command) : null
   const id = crypto.randomUUID()
   const at = nowIso()
   const t = cleanTitle(title)
-  db.prepare(`INSERT INTO conversations (id, agent_path, title, title_chosen, session_id, session_started, mode, linked_task_id, created_at, last_activity_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(id, agentPath, t, t ? 1 : 0, session_id ? String(session_id) : crypto.randomUUID(), session_id ? 1 : 0, mode, linked_task_id ?? null, at, at)
+  db.prepare(`INSERT INTO conversations (id, agent_path, title, title_chosen, session_id, session_started, mode, linked_task_id, local_copy, local_command, created_at, last_activity_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, agentPath, t, t ? 1 : 0, session_id ? String(session_id) : crypto.randomUUID(), session_id ? 1 : 0, mode, linked_task_id ?? null, localCopy ? 1 : 0, localCommand, at, at)
   return getConversation(db, id)
 }
 

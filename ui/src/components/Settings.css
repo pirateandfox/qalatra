@@ -86,6 +86,7 @@
 }
 .local-copy-row .local-copy-match { grid-column: 2 / -1; margin-top: -4px; }
 .local-copy-row .settings-input { width: 100%; min-width: 0; box-sizing: border-box; }
+.local-copy-row .local-copy-command { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; }
 
 .instance-order-row {
   display: grid;

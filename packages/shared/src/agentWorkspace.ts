@@ -124,10 +124,13 @@ export async function fetchConversations(filters: { agentPath?: string; status?:
 export async function createConversation(input: {
   agentPath: string; mode?: ConversationMode; title?: string | null; message?: string | null
   sessionId?: string | null; linkedTaskId?: string | null
+  /** A chat in this computer's copy of a remote server's agent, and that server's local command. */
+  localCopy?: boolean; localCommand?: string | null
 }, on?: QalatraInstance): Promise<Conversation> {
   const data = await v1On(on, '/conversations', jsonRequest('POST', {
     agent_path: input.agentPath, mode: input.mode ?? 'turns', title: input.title ?? null, message: input.message ?? null,
     session_id: input.sessionId ?? null, linked_task_id: input.linkedTaskId ?? null,
+    ...(input.localCopy ? { local_copy: true, local_command: input.localCommand?.trim() || null } : {}),
   }))
   return data.conversation
 }

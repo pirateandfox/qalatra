@@ -417,6 +417,10 @@ export function InstancesSettings({ settings, setSettings, markSaved }: Instance
             server's Agents scan root: the same layout below it, so an agent at team/helper on the server is
             at team/helper here. Those agents get “Run on: Laptop” in New chat; the chats run on this
             computer's own Qalatra Server and stay listed with that server. Leave empty for none.
+            The command beside it is what those laptop chats run, so each server's agents use their own
+            Claude account here, e.g. <code>CLAUDE_CONFIG_DIR=~/.claude-work claude --dangerously-skip-permissions</code>.
+            Empty: the agent's agent.config command, then this computer's default. One agent can override it
+            with <code>"local": {"{"} "command": "…" {"}"}</code> in its agent.config. It applies to chats started after you save it.
           </span>
           <div className="instance-order-list">
             {instances.map(instance => (
@@ -590,12 +594,14 @@ export function InstancesSettings({ settings, setSettings, markSaved }: Instance
   )
 }
 
-/** One server's local-copy folder; saved on blur or Enter, stored only on this device. */
+/** One server's local-copy folder and command; saved on blur or Enter, stored only on this device. */
 function LocalCopyRow({ instance, onSaved }: { instance: QalatraInstance; onSaved: () => void }) {
   const [value, setValue] = useState(instance.localFolder ?? '')
+  const [command, setCommand] = useState(instance.localCommand ?? '')
   const [msg, setMsg] = useState<string | null>(null)
   const [match, setMatch] = useState<string | null>(null)
   useEffect(() => { setValue(instance.localFolder ?? '') }, [instance.localFolder])
+  useEffect(() => { setCommand(instance.localCommand ?? '') }, [instance.localCommand])
 
   // How the saved folder lines up with this server's agents, so a wrong level is obvious.
   useEffect(() => {
@@ -631,6 +637,15 @@ function LocalCopyRow({ instance, onSaved }: { instance: QalatraInstance; onSave
     onSaved()
   }
 
+  function saveCommand() {
+    const next = command.trim()
+    if (next === (instance.localCommand ?? '')) return
+    if (/[\r\n]/.test(next)) { setMsg('Use one line'); return }
+    updateInstance(instance.id, { localCommand: next || undefined })
+    setMsg(next ? 'Command saved' : 'Command cleared')
+    onSaved()
+  }
+
   return (
     <div className="local-copy-row">
       <strong style={{ color: 'var(--text)' }}>{instance.name}</strong>
@@ -645,6 +660,19 @@ function LocalCopyRow({ instance, onSaved }: { instance: QalatraInstance; onSave
         onKeyDown={e => { if (e.key === 'Enter') save() }}
       />
       {msg ? <span className="settings-hint" style={{ color: msg.startsWith('Use') ? '#ef4444' : '#4ade80' }}>{msg}</span> : <span />}
+      <span />
+      <input
+        className="settings-input local-copy-command"
+        type="text"
+        value={command}
+        spellCheck={false}
+        placeholder="Command for laptop chats (optional), e.g. CLAUDE_CONFIG_DIR=~/.claude-work claude --dangerously-skip-permissions"
+        aria-label={`Command laptop chats on ${instance.name}'s agents run`}
+        onChange={e => { setCommand(e.target.value); setMsg(null) }}
+        onBlur={saveCommand}
+        onKeyDown={e => { if (e.key === 'Enter') saveCommand() }}
+      />
+      <span />
       {match && <span className="settings-hint local-copy-match">{match}</span>}
     </div>
   )
