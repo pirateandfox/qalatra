@@ -76,3 +76,25 @@
 }
 
 .instance-tabs-sep { width: 1px; height: 18px; background: var(--border); margin: 0 2px; }
+
+.instance-tab-count {
+  margin-left: 6px;
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+.instance-tab-count.is-blocking { background: #d97706; color: #fff; }
+
+.instance-select {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  max-width: 200px;
+}
+.instance-select.active { border-color: var(--accent); }
+.instance-select:focus { outline: none; border-color: var(--accent); }

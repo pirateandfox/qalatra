@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
+import FindBar from './FindBar'
+import { isFindKey, TERMINAL_FIND_EVENT } from './findKey'
 import '@xterm/xterm/css/xterm.css'
 import { saveTerminalImage, terminalSocketUrl, type QalatraInstance, type TerminalSession } from '../api'
 import './ServerTerminal.css'
@@ -17,6 +20,16 @@ interface Props {
 type TerminalElectronAPI = {
   writeClipboard?: (text: string) => void
   getPathForFile?: (file: File) => string
+}
+
+const FIND_OPTIONS: ISearchOptions = {
+  caseSensitive: false,
+  decorations: {
+    matchBackground: '#facc1555',
+    matchOverviewRuler: '#facc15',
+    activeMatchBackground: '#f97316',
+    activeMatchColorOverviewRuler: '#f97316',
+  },
 }
 
 function electronAPI(): TerminalElectronAPI | undefined {
@@ -50,6 +63,21 @@ export default function ServerTerminal({
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
+  const searchRef = useRef<SearchAddon | null>(null)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  // ⌘F: find in the terminal's scrollback (what this window has received since it attached).
+  const [find, setFind] = useState<{ open: boolean; query: string; focusKey: number }>({ open: false, query: '', focusKey: 0 })
+  const [findResult, setFindResult] = useState<{ index: number; count: number } | null>(null)
+  const openFind = useCallback(() => {
+    const selected = termRef.current?.getSelection().trim()
+    setFind(f => ({ open: true, query: selected && !selected.includes('\n') ? selected : f.query, focusKey: f.focusKey + 1 }))
+  }, [])
+  const closeFind = useCallback(() => {
+    searchRef.current?.clearDecorations()
+    setFind(f => ({ ...f, open: false }))
+    setFindResult(null)
+    termRef.current?.focus()
+  }, [])
   const wsRef = useRef<WebSocket | null>(null)
   // The xterm mount effect runs once (session is null then), so drop/paste
   // handlers read the live session id from this ref instead of a stale closure.
@@ -94,9 +122,16 @@ export default function ServerTerminal({
       fontSize: 13,
       lineHeight: 1.35,
       cursorBlink: true,
+      scrollback: 5000,
+      // Search highlights use xterm's decoration API.
+      allowProposedApi: true,
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
+    const search = new SearchAddon()
+    term.loadAddon(search)
+    searchRef.current = search
+    search.onDidChangeResults(r => setFindResult(r.resultCount > 0 ? { index: Math.max(0, r.resultIndex), count: r.resultCount } : { index: 0, count: 0 }))
     term.open(containerRef.current)
     try { fit.fit() } catch { /* fit can throw before the term is attached */ }
     termRef.current = term
@@ -124,6 +159,11 @@ export default function ServerTerminal({
     })
 
     term.attachCustomKeyEventHandler(event => {
+      if (event.type === 'keydown' && isFindKey(event)) {
+        event.preventDefault()
+        openFind()
+        return false
+      }
       if (
         event.type === 'keydown' &&
         event.key.toLowerCase() === 'c' &&
@@ -227,8 +267,25 @@ export default function ServerTerminal({
       term.dispose()
       termRef.current = null
       fitRef.current = null
+      searchRef.current = null
     }
-  }, [insertPaths, sendResize])
+  }, [insertPaths, sendResize, openFind])
+
+  // A parent's ⌘F (focus outside the terminal) opens the bar too.
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    el.addEventListener(TERMINAL_FIND_EVENT, openFind)
+    return () => el.removeEventListener(TERMINAL_FIND_EVENT, openFind)
+  }, [openFind])
+
+  // Search as you type; an empty query clears the highlights.
+  useEffect(() => {
+    const search = searchRef.current
+    if (!find.open || !search) return
+    if (!find.query) { search.clearDecorations(); setFindResult(null); return }
+    search.findNext(find.query, { ...FIND_OPTIONS, incremental: true })
+  }, [find.open, find.query])
 
   useEffect(() => {
     if (!termRef.current) return
@@ -323,5 +380,21 @@ export default function ServerTerminal({
     }, 100)
   }, [reconnectKey, sendResize, session?.id])
 
-  return <div ref={containerRef} className={className} />
+  return (
+    <div ref={wrapRef} className={`${className} server-terminal-wrap`}>
+      <div ref={containerRef} className="server-terminal-host" />
+      {find.open && (
+        <FindBar
+          query={find.query}
+          onQuery={query => setFind(f => ({ ...f, query }))}
+          current={findResult?.index ?? 0}
+          total={find.query ? findResult?.count ?? null : null}
+          onNext={() => { if (find.query) searchRef.current?.findNext(find.query, FIND_OPTIONS) }}
+          onPrev={() => { if (find.query) searchRef.current?.findPrevious(find.query, FIND_OPTIONS) }}
+          onClose={closeFind}
+          focusKey={find.focusKey}
+        />
+      )}
+    </div>
+  )
 }

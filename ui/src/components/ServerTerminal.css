@@ -13,3 +13,7 @@
 .server-terminal-xterm .xterm-viewport {
   overflow-y: auto !important;
 }
+
+/* The find bar sits over the terminal; xterm mounts into the host. */
+.server-terminal-wrap { position: relative; }
+.server-terminal-host { height: 100%; min-height: 0; }

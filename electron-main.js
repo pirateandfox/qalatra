@@ -744,6 +744,70 @@ function setupUpdaterIpc() {
   })
 }
 
+// ── Markdown files opened with Qalatra ─────────────────────────────────────────
+// Finder's "Open With Qalatra" (or Qalatra as the default .md app) and File > Open send the path
+// to the window, which opens it in the Markdown editor. The editor reads and saves such a file
+// through md:* below rather than the local server, whose file API only covers its workspace roots.
+// md:* touches only Markdown files and the editor's style sidecars next to them, never code.
+const MD_EXT = /\.(md|markdown)$/i
+const MD_SIDECAR = /\.(md-style|topdf)\.json$/i
+let pendingOpenFile = null
+
+function markdownPath(raw, { sidecar = false } = {}) {
+  const p = String(raw ?? '')
+  const full = p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p
+  if (!path.isAbsolute(full)) return null
+  return MD_EXT.test(full) || (sidecar && MD_SIDECAR.test(full)) ? path.resolve(full) : null
+}
+
+function openFileInWindow(filePath) {
+  const win = BrowserWindow.getAllWindows()[0]
+  // Not up yet (launched by opening the file): the window asks for it once it can listen.
+  if (!win || win.webContents.isLoading()) { pendingOpenFile = filePath; return }
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+  win.webContents.send('open-file', filePath)
+}
+
+// macOS delivers files through open-file, before ready when the file launched the app.
+app.on('open-file', (event, filePath) => {
+  event.preventDefault()
+  if (!app.isReady()) { pendingOpenFile = filePath; return }
+  if (BrowserWindow.getAllWindows().length === 0) { pendingOpenFile = filePath; createWindow(); return }
+  openFileInWindow(filePath)
+})
+
+function setupMarkdownFileIpc() {
+  // Windows / Linux pass the file on the command line.
+  if (process.platform !== 'darwin' && !pendingOpenFile) {
+    const arg = process.argv.slice(1).reverse().find(a => MD_EXT.test(a) && fs.existsSync(a))
+    if (arg) pendingOpenFile = path.resolve(arg)
+  }
+  ipcMain.handle('md:take-opened-file', () => {
+    const p = pendingOpenFile
+    pendingOpenFile = null
+    return p
+  })
+  ipcMain.handle('md:exists', (_, raw) => {
+    const full = markdownPath(raw, { sidecar: true })
+    try { return !!full && fs.statSync(full).isFile() } catch { return false }
+  })
+  ipcMain.handle('md:read', (_, raw) => {
+    const full = markdownPath(raw, { sidecar: true })
+    if (!full) return { ok: false, error: 'Not a Markdown file' }
+    try { return { ok: true, content: fs.readFileSync(full, 'utf8') } }
+    catch (e) { return { ok: false, error: e.code === 'ENOENT' ? 'No such file on this computer' : e.message } }
+  })
+  ipcMain.handle('md:write', (_, raw, content) => {
+    const full = markdownPath(raw, { sidecar: true })
+    if (!full) return { ok: false, error: 'Not a Markdown file' }
+    if (typeof content !== 'string') return { ok: false, error: 'content must be text' }
+    try { fs.writeFileSync(full, content, 'utf8'); return { ok: true } }
+    catch (e) { return { ok: false, error: e.message } }
+  })
+}
+
 function setupLocalApiIpc(dbDir) {
   ipcMain.handle('server:status', () => localApiStatus(dbDir))
   ipcMain.handle('server:start', () => ensureLocalServerRunning(dbDir))
@@ -810,6 +874,7 @@ app.whenReady().then(async () => {
   }
 
   setupLocalApiIpc(dbDir)
+  setupMarkdownFileIpc()
   await ensureLocalServerRunning(dbDir)
 
   setupMenu()

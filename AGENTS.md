@@ -44,7 +44,7 @@ Qalatra is Justin's personal task management system: a local SQLite database own
 ├── ui/                     ← Vite + React + TypeScript frontend, port 5173
 │   └── src/
 │       ├── components/     ← TaskList, TaskRow, TaskSection, DetailPanel, Settings, etc.
-│       │   └── agents/     ← Agents screen (chat links: chatLinks.ts + openChatPath.ts): ChatsView (default: open chats left, selected chat right, New chat agent picker) → All agents directory; AllChatsView (header "All chats" tab: every server's chats, full window), One agent, Questions + shared data hook
+│       │   └── agents/     ← Agents screen (chat links: chatLinks.ts + openChatPath.ts): ChatsView (default: open chats left, selected chat right, New chat agent picker) → All agents directory; AllChatsView (header "All chats" tab: every server's chats, full window), AllQuestionsView (header "All questions": every server's questions), One agent, Questions + shared data hook
 │       ├── lib/            ← constants, utilities
 │       ├── mdpdf/          ← Markdown editor/PDF export overlay
 │       └── api.ts          ← frontend API client; talks to Qalatra Server by token-authenticated HTTP

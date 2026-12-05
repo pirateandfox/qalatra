@@ -13,6 +13,8 @@ interface Props {
   compact?: boolean
   onChanged?: () => void
   onOpenConversation?: () => void
+  /** The server the question is on, shown beside the agent's name (All questions). */
+  server?: string
 }
 
 type Mode = 'idle' | 'editing' | 'changes'
@@ -28,7 +30,7 @@ const KIND: Record<ApprovalMessage['channel'], { eyebrow: string; verb: string; 
  * the real thread, and its draft. Send / Send my edit / Ask for changes / Don't send; the agent
  * sends exactly the approved text, and a redraft comes back into this same card.
  */
-export default function MessageApprovalCard({ question: q, agentName, initials, hue, nudgeHours, compact, onChanged, onOpenConversation }: Props) {
+export default function MessageApprovalCard({ question: q, agentName, initials, hue, nudgeHours, compact, onChanged, onOpenConversation, server }: Props) {
   const m = q.message
   const kind = KIND[m?.channel ?? 'other']
   const [mode, setMode] = useState<Mode>('idle')
@@ -80,7 +82,7 @@ export default function MessageApprovalCard({ question: q, agentName, initials, 
         <div className="aw-question-head">
           <AgentAvatar initials={initials} hue={hue} size={40} />
           <div className="aw-question-who">
-            <span className="aw-strong">{agentName}</span>
+            <span className="aw-strong">{agentName}{server && <span className="aw-dim aw-small"> · {server}</span>}</span>
             <span className="aw-dim">{open ? 'Waiting on your OK' : 'Answered'}{q.verified ? '' : ' · self-reported'}</span>
           </div>
           {open && <span className={`aw-pill${late ? ' is-late' : ''}`}>{late ? `Waiting ${age}` : age}</span>}

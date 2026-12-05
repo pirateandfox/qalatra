@@ -1,31 +1,46 @@
 // Opening a file path someone clicked in a chat.
 //
-// A Markdown file opens in Qalatra's Markdown editor when the server the app is on can read it
-// (the editor reads through that server, so this works for a cloud server's files too). Anything
-// else opens with this computer's default app, but only when the chat runs on this computer: a
-// path in a cloud server's chat names a file on that server.
+// A Markdown file opens in Qalatra's Markdown editor, read and saved through the server that runs
+// the chat (a cloud server's files included), or, for a file on this computer outside that
+// server's roots, by the desktop app directly. Anything else opens with this computer's default
+// app, but only when the chat runs on this computer: a path in a cloud server's chat names a file
+// on that server.
 
 import { getActiveInstance, localServerInstance, textFileExists, type QalatraInstance } from '../../api'
 
 export const OPEN_FILE_EVENT = 'qalatra:open-file'
 
+/** What OPEN_FILE_EVENT carries: `server` when not the one the app is on, `localFile` for the desktop app. */
+export interface OpenFileDetail { path: string; server?: QalatraInstance | null; localFile?: boolean }
+
 const same = (a?: QalatraInstance | null, b?: QalatraInstance | null) =>
   !!a && !!b && a.url.replace(/\/+$/, '') === b.url.replace(/\/+$/, '')
 
-type ElectronOpen = { openPath?: (p: string) => Promise<{ ok: boolean; revealed?: boolean; error?: string }> }
+type ElectronOpen = {
+  openPath?: (p: string) => Promise<{ ok: boolean; revealed?: boolean; error?: string }>
+  mdExists?: (p: string) => Promise<boolean>
+}
+
+export function openInEditor(detail: OpenFileDetail) {
+  window.dispatchEvent(new CustomEvent<OpenFileDetail>(OPEN_FILE_EVENT, { detail }))
+}
 
 /** Opens it; returns a sentence to show when it could not be opened as asked, else null. */
 export async function openChatPath(path: string, chatServer?: QalatraInstance): Promise<string | null> {
   const local = await localServerInstance().catch(() => null)
   const active = getActiveInstance() ?? local
   const server = chatServer ?? active
-  if (/\.(md|markdown)$/i.test(path) && same(server, active)) {
-    if (await textFileExists(path).catch(() => false)) {
-      window.dispatchEvent(new CustomEvent(OPEN_FILE_EVENT, { detail: { path } }))
+  const api = (window as unknown as { electronAPI?: ElectronOpen }).electronAPI
+  if (/\.(md|markdown)$/i.test(path)) {
+    if (server && await textFileExists(path, server).catch(() => false)) {
+      openInEditor({ path, server: same(server, active) ? null : server })
+      return null
+    }
+    if (same(server, local) && await api?.mdExists?.(path).catch(() => false)) {
+      openInEditor({ path, localFile: true })
       return null
     }
   }
-  const api = (window as unknown as { electronAPI?: ElectronOpen }).electronAPI
   if (same(server, local) && api?.openPath) {
     const r = await api.openPath(path)
     if (!r.ok) return `Couldn't open ${path}: ${r.error ?? 'unknown error'}`

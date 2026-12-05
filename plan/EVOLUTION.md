@@ -1,5 +1,48 @@
 # Qalatra — Evolution Notes
 
+## ⌘F in chats and terminals (2026-12-05)
+
+⌘F (Ctrl+F off the Mac) opens a find bar over a chat: matches in the loaded messages are painted
+with the CSS Custom Highlight API (no DOM changes under React), Enter/Shift+Enter or ⌘G/⇧⌘G step
+through them, Esc closes, and a selection becomes the query. It starts at the newest match and
+offers Load earlier while older messages aren't loaded. On a chat's Terminal tab, and in every
+`ServerTerminal` (Terminals screen, bottom panel), ⌘F searches the terminal with
+`@xterm/addon-search`; scrollback went from xterm's default 1000 lines to 5000. A terminal only holds
+what it received since it attached, so tmux history from before that isn't searchable.
+
+## Markdown links open in Qalatra's editor; Qalatra can be the Mac's Markdown app (2026-12-05)
+
+A `.md` path clicked in a chat only reached the Markdown editor when the chat ran on the server the
+app was on. In All chats, or for a laptop chat listed under a cloud server, it went to the
+computer's default Markdown app, and All chats didn't render the editor at all. The editor's file
+calls (`readTextFile`, `writeTextFile`, `textFileExists`, style helpers) now take a server, so
+`openChatPath` opens the file through the chat's own server. A file on this computer outside that
+server's roots is read and saved through the desktop app (`md:*` IPC in `electron-main.js`, which
+touches only `.md`/`.markdown` files and their `.md-style.json`/`.topdf.json` sidecars). Terminal
+and Chat in the editor only show when the file is on the server whose terminals the app shows.
+
+The macOS build registers Qalatra for `.md`/`.markdown` (`mac.fileAssociations`, role Editor, rank
+Alternate, so it never takes over by itself). Open With Qalatra, or choosing it as the default in
+Get Info, opens the file straight in the Markdown editor, including when the file launches the app
+(`app.on('open-file')` + `md:take-opened-file`). File > Open now reads a Markdown file locally too,
+where it used to go through whichever server the app was on. Windows/Linux pick up a file passed
+on the command line but don't register the association: without a single-instance lock, opening a
+file there would start a second Qalatra.
+
+## Header: server dropdown past three, All questions across every server (2026-12-05)
+
+With eight servers the header's tabs crowded out the date bar. Past three server tabs (Local
+included) they fold into one dropdown showing the server you're on; All chats and Refresh stay as
+buttons. A new **All questions** button sits beside All chats: every connected server's questions in
+one inbox (`AllQuestionsView`), blocking and oldest first, filterable by server, each card labelled
+with its server and answered or dismissed on the server that holds it. The button carries the open
+count across servers (amber when any are blocking), polled every minute, so a question on another
+box shows up without switching to it.
+
+`fetchQuestions`/`fetchQuestionCounts` in `@qalatra/shared` take an optional server, and
+`withdrawQuestion` now goes to the question's own server like `answerQuestion` already did (Dismiss
+on a question listed from another server used to hit the current one).
+
 ## Worktrees clean up after finished tasks; credentials files never registered (2026-12-03)
 
 Forge had 56 worktrees in mi-core: 48 for tasks still open in FlightDesk, and 8 finished weeks ago

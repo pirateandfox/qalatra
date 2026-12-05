@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import {
   closeConversation, conversationHome, fetchConversationChat, fetchConversationQuestions, listTerminalSessions, openConversationTerminal,
   pauseConversation, reopenConversation, sendConversationMessage, subscribeServerEvents, updateConversation,
@@ -15,6 +15,8 @@ import LocationBadge from './LocationBadge'
 import { splitAttachments } from './chatAttachments'
 import { getNudgeHours } from './agentIdentity'
 import { relativeTime } from './useAgentWorkspace'
+import FindBar from '../FindBar'
+import { isFindKey, TERMINAL_FIND_EVENT } from '../findKey'
 
 const ServerTerminal = lazy(() => import('../ServerTerminal'))
 
@@ -66,6 +68,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
   const itemsRef = useRef<ChatItem[]>([])
   itemsRef.current = items
   const [atBottom, setAtBottom] = useState(true)
+  const terminalPane = useRef<HTMLDivElement>(null)
 
   const conv = chat?.conversation ?? null
   const active = conv ? conv.state === 'working' || conv.state === 'live' || conv.closing : false
@@ -139,6 +142,23 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
     stickToBottom.current = true
     setAtBottom(true)
   }
+
+  // ⌘F: the chat's find bar, or the terminal's when the Terminal tab is showing.
+  const find = useChatFind(scroller, [items, chat, questions])
+  const { show: showFind, hide: hideFind } = find
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isFindKey(e)) return
+      // A focused terminal opens its own bar (ServerTerminal); elsewhere this view decides.
+      if ((e.target as HTMLElement | null)?.closest?.('.xterm')) return
+      e.preventDefault()
+      if (view === 'terminal') terminalPane.current?.querySelector('.server-terminal-wrap')?.dispatchEvent(new Event(TERMINAL_FIND_EVENT))
+      else showFind()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [view, showFind])
+  useEffect(() => { if (view !== 'chat') hideFind() }, [view, hideFind])
 
   function jumpToQuestion() {
     const el = scroller.current?.querySelector('.aw-chat-questions')
@@ -267,7 +287,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
       </header>
 
       {view === 'terminal' ? (
-        <div className="aw-conv-terminal">
+        <div className="aw-conv-terminal" ref={terminalPane}>
           {terminal
             ? (
               <Suspense fallback={<div className="aw-empty">Loading terminal…</div>}>
@@ -281,6 +301,23 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
         </div>
       ) : (
         <>
+          <div className="aw-chat-frame">
+          {find.open && (
+            <FindBar
+              query={find.query}
+              onQuery={find.setQuery}
+              current={find.current}
+              total={find.query ? find.total : null}
+              onNext={() => find.step(1)}
+              onPrev={() => find.step(-1)}
+              onClose={find.hide}
+              focusKey={find.focusKey}
+              extra={start > 0 ? (
+                <button type="button" className="find-bar-link" title="Find searches the messages loaded so far"
+                  onClick={() => void loadEarlier()}>Load earlier</button>
+              ) : undefined}
+            />
+          )}
           <div className="aw-chat" ref={scroller} onScroll={onScroll}>
             {start > 0 && (
               <button type="button" className="aw-btn ghost aw-self-center" onClick={() => void loadEarlier()}>Load earlier ({start} more)</button>
@@ -333,6 +370,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
                 ))}
               </div>
             )}
+          </div>
           </div>
           {linkNotice && <div className="aw-link-notice" role="status">{linkNotice}</div>}
           <div className="aw-chat-jumps">
@@ -466,4 +504,93 @@ function TitleEditor({ initial, onDone }: { initial: string; onDone: (title: str
       }}
     />
   )
+}
+
+/**
+ * Find in the chat: matches in the rendered messages are painted with the CSS Custom Highlight API
+ * (no DOM changes, so React's tree is untouched), and the current one is scrolled into view. It
+ * searches what is loaded; older messages come in with Load earlier.
+ */
+function useChatFind(root: RefObject<HTMLDivElement | null>, deps: unknown[]) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [focusKey, setFocusKey] = useState(0)
+  const [ranges, setRanges] = useState<Range[]>([])
+  const [current, setCurrent] = useState(0)
+  const scrollNext = useRef(false)
+
+  const show = useCallback(() => {
+    const selected = window.getSelection()?.toString().trim()
+    if (selected && !selected.includes('\n') && selected.length < 200) setQuery(selected)
+    setOpen(true)
+    setFocusKey(k => k + 1)
+    scrollNext.current = true
+  }, [])
+  const hide = useCallback(() => { setOpen(false) }, [])
+
+  // Recompute on every new query and whenever the chat's content changes.
+  useEffect(() => {
+    const el = root.current
+    if (!open || !el || !query) { setRanges([]); return }
+    const needle = query.toLowerCase()
+    const found: Range[] = []
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text
+      const hay = node.data.toLowerCase()
+      for (let at = hay.indexOf(needle); at !== -1; at = hay.indexOf(needle, at + needle.length)) {
+        const r = document.createRange()
+        r.setStart(node, at)
+        r.setEnd(node, at + needle.length)
+        found.push(r)
+      }
+    }
+    setRanges(found)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, query, ...deps])
+
+  // A new query starts at the newest match (the bottom of the chat, where the reader usually is).
+  useEffect(() => { scrollNext.current = true }, [query])
+  useEffect(() => {
+    setCurrent(c => {
+      if (ranges.length === 0) return 0
+      if (scrollNext.current) return ranges.length - 1
+      return Math.min(c, ranges.length - 1)
+    })
+  }, [ranges])
+
+  // Paint the matches and bring the current one into view.
+  useEffect(() => {
+    const registry = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights
+    const HighlightCtor = (window as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight
+    if (!registry || !HighlightCtor) return
+    if (!open || ranges.length === 0) {
+      registry.delete('chat-find'); registry.delete('chat-find-current')
+      return
+    }
+    const cur = ranges[current]
+    registry.set('chat-find', new HighlightCtor(...ranges.filter(r => r !== cur)))
+    if (cur) registry.set('chat-find-current', new HighlightCtor(cur))
+    if (cur && scrollNext.current) {
+      scrollNext.current = false
+      const el = root.current
+      const box = cur.getBoundingClientRect()
+      const view = el?.getBoundingClientRect()
+      if (el && view && (box.top < view.top + 40 || box.bottom > view.bottom - 40)) {
+        el.scrollTop += box.top - view.top - el.clientHeight / 2
+      }
+    }
+  }, [open, ranges, current, root])
+  useEffect(() => () => {
+    const registry = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights
+    registry?.delete('chat-find'); registry?.delete('chat-find-current')
+  }, [])
+
+  const step = useCallback((by: number) => {
+    if (ranges.length === 0) return
+    scrollNext.current = true
+    setCurrent(c => (c + by + ranges.length) % ranges.length)
+  }, [ranges.length])
+
+  return { open, query, setQuery, focusKey, current, total: ranges.length, show, hide, step }
 }

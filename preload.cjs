@@ -2,8 +2,16 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron')
 
 contextBridge.exposeInMainWorld('electronAPI', {
   onOpenFile: (callback) => {
-    ipcRenderer.on('open-file', (_event, filePath) => callback(filePath))
+    const handler = (_event, filePath) => callback(filePath)
+    ipcRenderer.on('open-file', handler)
+    return () => ipcRenderer.removeListener('open-file', handler)
   },
+  // The file that launched the app (opened from Finder), once; null if none.
+  takeOpenedFile: () => ipcRenderer.invoke('md:take-opened-file'),
+  // The Markdown editor's own file access for a file on this computer (electron-main.js md:*).
+  mdExists: (p) => ipcRenderer.invoke('md:exists', p),
+  mdRead: (p) => ipcRenderer.invoke('md:read', p),
+  mdWrite: (p, content) => ipcRenderer.invoke('md:write', p, content),
 
   // Generic IPC invoke — used by api.ts to replace all fetch() calls
   invoke: (channel, ...args) => ipcRenderer.invoke(channel, ...args),

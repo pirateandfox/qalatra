@@ -62,19 +62,23 @@ export async function getBoxWebStatus(): Promise<BoxWebStatus> {
   }
 }
 
-export async function readTextFile(path: string): Promise<string> {
-  const active = await currentServerInstance()
+// The Markdown editor's file calls take `on`: a file named in a chat that runs on another server
+// is read and saved there.
+const fileServer = async (on?: QalatraInstance | null) => on ?? currentServerInstance()
+
+export async function readTextFile(path: string, on?: QalatraInstance | null): Promise<string> {
+  const active = await fileServer(on)
   const data = await httpJson(active, `/api/files?path=${encodeURIComponent(path)}`, { method: 'GET' })
   return data.content
 }
 
-export async function writeTextFile(path: string, contents: string): Promise<void> {
-  const active = await currentServerInstance()
+export async function writeTextFile(path: string, contents: string, on?: QalatraInstance | null): Promise<void> {
+  const active = await fileServer(on)
   await httpJson(active, `/api/files?path=${encodeURIComponent(path)}`, { method: 'PUT', body: JSON.stringify({ content: contents }) })
 }
 
-export async function textFileExists(path: string): Promise<boolean> {
-  const active = await currentServerInstance()
+export async function textFileExists(path: string, on?: QalatraInstance | null): Promise<boolean> {
+  const active = await fileServer(on)
   const data = await httpJson(active, `/api/files/exists?path=${encodeURIComponent(path)}`, { method: 'GET' })
   return !!data.exists
 }
@@ -145,19 +149,19 @@ export async function terminalSocketUrl(id: string, cols: number, rows: number, 
   return url.toString()
 }
 
-export async function findInheritedStyle(dir: string): Promise<{ foundPath: string; content: string } | null> {
-  const active = await currentServerInstance()
+export async function findInheritedStyle(dir: string, on?: QalatraInstance | null): Promise<{ foundPath: string; content: string } | null> {
+  const active = await fileServer(on)
   const data = await httpJson(active, `/api/styles/inherited?dir=${encodeURIComponent(dir)}`, { method: 'GET' })
   return data.style ?? null
 }
 
-export async function writeUserStyle(contents: string): Promise<void> {
-  const active = await currentServerInstance()
+export async function writeUserStyle(contents: string, on?: QalatraInstance | null): Promise<void> {
+  const active = await fileServer(on)
   await httpJson(active, '/api/styles/user', { method: 'PUT', body: JSON.stringify({ content: contents }) })
 }
 
-export async function writeFolderStyle(dir: string, contents: string): Promise<void> {
-  const active = await currentServerInstance()
+export async function writeFolderStyle(dir: string, contents: string, on?: QalatraInstance | null): Promise<void> {
+  const active = await fileServer(on)
   await httpJson(active, '/api/styles/folder', { method: 'PUT', body: JSON.stringify({ dir, content: contents }) })
 }
 

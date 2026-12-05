@@ -16,6 +16,8 @@ interface Props {
   onChanged?: () => void
   /** Shown as "Open conversation" when the question came from one. */
   onOpenConversation?: () => void
+  /** The server the question is on, shown beside the agent's name (All questions). */
+  server?: string
 }
 
 export default function QuestionCard(props: Props) {
@@ -23,7 +25,7 @@ export default function QuestionCard(props: Props) {
   return <ChoiceQuestionCard {...props} />
 }
 
-function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours, compact, onChanged, onOpenConversation }: Props) {
+function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours, compact, onChanged, onOpenConversation, server }: Props) {
   const recommended = q.recommendation && q.options.some(o => o.id === q.recommendation) ? q.recommendation : null
   const [picks, setPicks] = useState<string[]>(q.answer_type === 'single_choice' && recommended ? [recommended] : [])
   const [text, setText] = useState('')
@@ -74,7 +76,7 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
         <div className="aw-question-head">
           <AgentAvatar initials={initials} hue={hue} size={40} />
           <div className="aw-question-who">
-            <span className="aw-strong">{agentName}</span>
+            <span className="aw-strong">{agentName}{server && <span className="aw-dim aw-small"> · {server}</span>}</span>
             <span className="aw-dim">{q.blocking ? 'Blocking its work' : 'Not blocking'}{q.verified ? '' : ' · self-reported'}</span>
           </div>
           {open && <span className={`aw-pill${late ? ' is-late' : ''}`}>{late ? `Waiting ${age}` : age}</span>}

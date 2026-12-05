@@ -11,15 +11,58 @@ import {
   writeFolderStyle,
   writeTextFile,
   writeUserStyle,
+  type QalatraInstance,
 } from '../api'
 import './MdView.css'
 
 interface Props {
   filePath: string
+  /** The server that reads and saves the file, when it is not the one the app is on. */
+  server?: QalatraInstance | null
+  /**
+   * A file on this computer that the person opened themselves (Finder, File > Open): read and saved
+   * by the desktop app directly, so it opens wherever it lives, not only under the server's roots.
+   */
+  localFile?: boolean
   onClose: () => void
   terminalOpen: boolean
-  onTerminalToggle: (filePath: string) => void
-  onChatWithDoc: (filePath: string) => void | Promise<void>
+  /** Left out when the file is not on the server whose terminals the app shows. */
+  onTerminalToggle?: (filePath: string) => void
+  onChatWithDoc?: (filePath: string) => void | Promise<void>
+}
+
+type LocalFiles = {
+  mdRead: (p: string) => Promise<{ ok: boolean; content?: string; error?: string }>
+  mdWrite: (p: string, content: string) => Promise<{ ok: boolean; error?: string }>
+  mdExists: (p: string) => Promise<boolean>
+}
+
+/** Where the editor reads and writes: the file's server, or the desktop app for an opened file. */
+function fileIO(server: QalatraInstance | null | undefined, localFile: boolean) {
+  const local = localFile ? (window as unknown as { electronAPI?: Partial<LocalFiles> }).electronAPI : undefined
+  if (local?.mdRead && local.mdWrite && local.mdExists) {
+    const api = local as LocalFiles
+    return {
+      read: async (p: string) => {
+        const r = await api.mdRead(p)
+        if (!r.ok) throw new Error(r.error ?? 'Could not read the file')
+        return r.content ?? ''
+      },
+      write: async (p: string, c: string) => {
+        const r = await api.mdWrite(p, c)
+        if (!r.ok) throw new Error(r.error ?? 'Could not save the file')
+      },
+      exists: (p: string) => api.mdExists(p),
+      // Inherited styles come from the server's roots; a file elsewhere simply has none.
+      inherited: (dir: string) => findInheritedStyle(dir, server).catch(() => null),
+    }
+  }
+  return {
+    read: (p: string) => readTextFile(p, server),
+    write: (p: string, c: string) => writeTextFile(p, c, server),
+    exists: (p: string) => textFileExists(p, server),
+    inherited: (dir: string) => findInheritedStyle(dir, server),
+  }
 }
 
 function getConfigPath(filePath: string): string {
@@ -39,7 +82,8 @@ function countWords(text: string): number {
   return stripped.trim().split(/\s+/).filter(Boolean).length
 }
 
-export default function MdView({ filePath, onClose, terminalOpen, onTerminalToggle, onChatWithDoc }: Props) {
+export default function MdView({ filePath, server, localFile = false, onClose, terminalOpen, onTerminalToggle, onChatWithDoc }: Props) {
+  const io = fileIO(server, localFile)
   const [markdown, setMarkdown] = useState('')
   const [style, setStyle] = useState<StyleConfig>(DEFAULT_STYLE)
   const [sidebarWidth, setSidebarWidth] = useState(300)
@@ -77,15 +121,15 @@ export default function MdView({ filePath, onClose, terminalOpen, onTerminalTogg
 
   async function loadFile(path: string) {
     try {
-      const content = await readTextFile(path)
+      const content = await io.read(path)
       setMarkdown(content)
 
       const configPath = getConfigPath(path)
       const legacyPath = getLegacyConfigPath(path)
       let loadedConfig = false
       for (const cp of [configPath, legacyPath]) {
-        if (await textFileExists(cp)) {
-          const configRaw = await readTextFile(cp)
+        if (await io.exists(cp)) {
+          const configRaw = await io.read(cp)
           const config: DocumentConfig = JSON.parse(configRaw)
           setStyle(config.style ?? DEFAULT_STYLE)
           loadedConfig = true
@@ -94,7 +138,7 @@ export default function MdView({ filePath, onClose, terminalOpen, onTerminalTogg
       }
       if (!loadedConfig) {
         const dir = path.substring(0, path.lastIndexOf('/'))
-        const inherited = await findInheritedStyle(dir)
+        const inherited = await io.inherited(dir)
         if (inherited) {
           try {
             const parsed = JSON.parse(inherited.content)
@@ -113,7 +157,7 @@ export default function MdView({ filePath, onClose, terminalOpen, onTerminalTogg
 
   async function saveMarkdown(path: string, content: string) {
     try {
-      await writeTextFile(path, content)
+      await io.write(path, content)
       setIsDirty(false)
     } catch (e) {
       console.error('Failed to save file:', e)
@@ -124,7 +168,7 @@ export default function MdView({ filePath, onClose, terminalOpen, onTerminalTogg
     const config: DocumentConfig = { filePath: path, pageBreaks: [], style: s }
     const configPath = getConfigPath(path)
     try {
-      await writeTextFile(configPath, JSON.stringify(config, null, 2))
+      await io.write(configPath, JSON.stringify(config, null, 2))
     } catch (e) {
       console.error('Failed to save config:', e)
     }
@@ -278,7 +322,7 @@ export default function MdView({ filePath, onClose, terminalOpen, onTerminalTogg
           onClick={async () => {
             const dir = filePath.substring(0, filePath.lastIndexOf('/'))
             const config = { style }
-            await writeFolderStyle(dir, JSON.stringify(config, null, 2))
+            await writeFolderStyle(dir, JSON.stringify(config, null, 2), server).catch(e => console.error('Failed to save folder style:', e))
           }}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -292,7 +336,7 @@ export default function MdView({ filePath, onClose, terminalOpen, onTerminalTogg
           title="Save current style as your personal default (~/.md-style.json)"
           onClick={async () => {
             const config = { style }
-            await writeUserStyle(JSON.stringify(config, null, 2))
+            await writeUserStyle(JSON.stringify(config, null, 2), server).catch(e => console.error('Failed to save user style:', e))
           }}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -314,7 +358,7 @@ export default function MdView({ filePath, onClose, terminalOpen, onTerminalTogg
 
         <div className="mdview-toolbar-sep" />
 
-        <button
+        {onTerminalToggle && <button
           className="mdview-toolbar-btn"
           onClick={() => onTerminalToggle(filePath)}
           title="Toggle terminal (Ctrl+`)"
@@ -324,9 +368,9 @@ export default function MdView({ filePath, onClose, terminalOpen, onTerminalTogg
             <polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />
           </svg>
           Terminal
-        </button>
+        </button>}
 
-        <button
+        {onChatWithDoc && <button
           className="mdview-toolbar-btn"
           onClick={() => onChatWithDoc(filePath)}
           title="Open claude in this file's folder"
@@ -336,7 +380,7 @@ export default function MdView({ filePath, onClose, terminalOpen, onTerminalTogg
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
           </svg>
           Chat
-        </button>
+        </button>}
 
         <div className="mdview-toolbar-sep" />
 

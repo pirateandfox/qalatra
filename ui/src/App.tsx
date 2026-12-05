@@ -9,12 +9,13 @@ import { ContextsProvider } from './lib/ContextsProvider'
 import { ThemeProvider, useTheme } from './lib/ThemeProvider'
 import Sidebar, { type NavSection } from './components/Sidebar'
 import { getSidebarConfig, saveSidebarConfig, saveLastNav, resolveInitialNav, toolsLabelOrDefault, type SidebarConfig } from './lib/nav'
-import Header from './components/Header'
+import Header, { type AllView } from './components/Header'
 import TaskList from './components/TaskList'
 import BacklogView from './components/BacklogView'
 import CodeAgentsView from './components/CodeAgentsView'
 import ChatsView, { chatsSelectedKey } from './components/agents/ChatsView'
 import AllChatsView from './components/agents/AllChatsView'
+import AllQuestionsView from './components/agents/AllQuestionsView'
 import QuestionsView from './components/agents/QuestionsView'
 import { useWorkspaceBadges } from './components/agents/useAgentWorkspace'
 import ReadingView from './components/ReadingView'
@@ -32,9 +33,12 @@ import EmailPreview from './components/EmailPreview'
 import { AccountGate } from './components/AccountGate'
 import { ServerSetupGate } from './components/ServerSetupGate'
 import MdView from './mdpdf/MdView'
+import type { OpenFileDetail } from './components/agents/openChatPath'
 import './index.css'
 
 const ALL_CHATS_KEY = 'qalatra.allChats.on'
+/** Which every-server view is showing in this window: 'chats' or 'questions' (ALL_CHATS_KEY is the older form). */
+const ALL_VIEW_KEY = 'qalatra.allView'
 const PENDING_TASK_KEY = 'qalatra.openTaskAfterSwitch'
 const DailyNote = lazy(() => import('./components/DailyNote'))
 const TerminalManagerView = lazy(() => import('./components/TerminalManagerView'))
@@ -74,11 +78,23 @@ function AppInner() {
   const [nav, setNav]               = useState<NavSection>(() => resolveInitialNav(sidebarConfig))
   // All chats: every connected server's chats in one full-window view (no sidebar). Per window, so
   // a reload keeps it; choosing a server's tab leaves it.
-  const [allChats, setAllChatsState] = useState(() => { try { return sessionStorage.getItem(ALL_CHATS_KEY) === '1' } catch { return false } })
-  const setAllChats = useCallback((on: boolean) => {
-    setAllChatsState(on)
-    try { if (on) sessionStorage.setItem(ALL_CHATS_KEY, '1'); else sessionStorage.removeItem(ALL_CHATS_KEY) } catch { /* non-fatal */ }
+  // All questions works the same way, for every server's questions.
+  const [allView, setAllViewState] = useState<AllView | null>(() => {
+    try {
+      const v = sessionStorage.getItem(ALL_VIEW_KEY)
+      if (v === 'chats' || v === 'questions') return v
+      return sessionStorage.getItem(ALL_CHATS_KEY) === '1' ? 'chats' : null
+    } catch { return null }
+  })
+  const setAllView = useCallback((v: AllView | null) => {
+    setAllViewState(v)
+    try {
+      sessionStorage.removeItem(ALL_CHATS_KEY)
+      if (v) sessionStorage.setItem(ALL_VIEW_KEY, v); else sessionStorage.removeItem(ALL_VIEW_KEY)
+    } catch { /* non-fatal */ }
   }, [])
+  const allChats = allView !== null
+  const setAllChats = useCallback((on: boolean) => setAllView(on ? 'chats' : null), [setAllView])
   /**
    * To a server's Agents screen on one chat, optionally with a task open: from All chats, or for a
    * chat's task that lives on another server. Switching server reloads, so the task waits in
@@ -126,7 +142,10 @@ function AppInner() {
   const [terminalMode, setTerminalMode] = useState<'closed' | 'docked' | 'fullscreen'>('closed')
   const [terminalLaunch, setTerminalLaunch] = useState<TerminalLaunch | null>(null)
   const [previewPath, setPreviewPath]   = useState<string | null>(null)
-  const [mdPath, setMdPath]             = useState<string | null>(null)
+  // The file in the Markdown editor, and where it is read from (openChatPath.ts OpenFileDetail).
+  const [md, setMd]                     = useState<OpenFileDetail | null>(null)
+  const mdPath = md?.path ?? null
+  const setMdPath = (path: string | null) => setMd(path ? { path } : null)
   const [createOpen, setCreateOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [meetingId, setMeetingId]   = useState<string | null>(null)
@@ -275,21 +294,27 @@ function AppInner() {
   // A Markdown file clicked in a chat (components/agents/openChatPath.ts).
   useEffect(() => {
     const onOpen = (e: Event) => {
-      const path = (e as CustomEvent<{ path?: string }>).detail?.path
-      if (path) setMdPath(path)
+      const detail = (e as CustomEvent<OpenFileDetail>).detail
+      if (detail?.path) setMd(detail)
     }
     window.addEventListener('qalatra:open-file', onOpen)
     return () => window.removeEventListener('qalatra:open-file', onOpen)
   }, [])
 
-  // File > Open File… from native menu
+  // File > Open File… from the native menu, and a file opened with Qalatra from Finder / Explorer
+  // (a Markdown file goes straight to the editor). Both are on this computer and chosen by the
+  // person, so the desktop app reads them directly, wherever they live.
   useEffect(() => {
     const api = (window as any).electronAPI
     if (!api) return
-    api.onOpenFile((filePath: string) => {
-      if (filePath.endsWith('.md')) setMdPath(filePath)
+    const open = (filePath: string) => {
+      if (/\.(md|markdown)$/i.test(filePath)) setMd({ path: filePath, localFile: true })
       else setPreviewPath(filePath)
-    })
+    }
+    const unsub = api.onOpenFile(open)
+    // A file that launched the app arrived before this window could listen.
+    void api.takeOpenedFile?.().then((p: string | null) => { if (p) open(p) })
+    return typeof unsub === 'function' ? unsub : undefined
   }, [])
 
   // Update status banner
@@ -477,12 +502,28 @@ function AppInner() {
     )
   }
 
+  // Terminal and Chat open on the server the app shows terminals for, so they are offered only for
+  // a file there (not one read from another server, nor this computer's file while on a cloud one).
+  const mdOnTerminalServer = !!md && !md.server && (!md.localFile || !getActiveInstanceId())
+  const mdView = md && (
+    <MdView
+      key={`${md.server?.id ?? ''}:${md.path}`}
+      filePath={md.path}
+      server={md.server}
+      localFile={md.localFile}
+      onClose={() => closeOverlay(() => setMd(null))}
+      terminalOpen={terminalMode !== 'closed'}
+      onTerminalToggle={mdOnTerminalServer && !allChats ? (fp) => toggleTerminal(terminalLaunchForFile(fp)) : undefined}
+      onChatWithDoc={mdOnTerminalServer && !allChats ? chatWithDoc : undefined}
+    />
+  )
+
   const header = (
     <Header
       date={date}
       nav={nav}
-      allChats={allChats}
-      onAllChats={setAllChats}
+      allView={allView}
+      onAllView={setAllView}
       onDateChange={d => { setDate(d); setSelectedId(null) }}
       onRefresh={() => {
         if (nav === 'backlog') setBacklogRefresh(n => n + 1)
@@ -498,9 +539,12 @@ function AppInner() {
         <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
           {header}
           <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-            <AllChatsView onOpenOnServer={openOnServer} />
+            {allView === 'questions'
+              ? <div style={{ height: '100%', overflowY: 'auto' }}><AllQuestionsView onOpenOnServer={openOnServer} /></div>
+              : <AllChatsView onOpenOnServer={openOnServer} />}
           </div>
         </div>
+        {mdView}
       </ContextsProvider>
     )
   }
@@ -664,15 +708,7 @@ function AppInner() {
           onChatWithDoc={chatWithDoc}
         />
       )}
-      {mdPath && (
-        <MdView
-          filePath={mdPath}
-          onClose={() => closeOverlay(() => setMdPath(null))}
-          terminalOpen={terminalMode !== 'closed'}
-          onTerminalToggle={(fp) => toggleTerminal(terminalLaunchForFile(fp))}
-          onChatWithDoc={chatWithDoc}
-        />
-      )}
+      {mdView}
       <UpdateBanner status={updateStatus} onDismiss={() => setUpdateStatus(null)} />
       {shortcutsOpen && <ShortcutsHelp onClose={() => setShortcutsOpen(false)} />}
     </div>

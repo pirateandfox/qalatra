@@ -1,0 +1,56 @@
+.find-bar {
+  position: absolute;
+  top: 8px;
+  right: 16px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 4px 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  font-size: 12px;
+}
+
+.find-bar-input {
+  width: 200px;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.find-bar-input:focus { outline: none; border-color: var(--accent); }
+
+.find-bar-count { min-width: 64px; color: var(--muted); white-space: nowrap; text-align: center; }
+
+.find-bar-btn {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+}
+.find-bar-btn:hover:not(:disabled) { background: var(--surface2); color: var(--text); }
+.find-bar-btn:disabled { opacity: 0.4; cursor: default; }
+
+.find-bar-link {
+  border: none;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  white-space: nowrap;
+}
+
+/* Chat matches: CSS Custom Highlight API ranges registered by ConversationView. */
+::highlight(chat-find) { background-color: rgba(250, 204, 21, 0.35); }
+::highlight(chat-find-current) { background-color: rgba(249, 115, 22, 0.85); color: #fff; }

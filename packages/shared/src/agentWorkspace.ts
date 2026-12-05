@@ -58,18 +58,21 @@ export async function deleteAgentCategory(id: string): Promise<void> {
   await v1(`/agent-categories/${enc(id)}`, { method: 'DELETE' })
 }
 
-export async function fetchQuestions(filters: { status?: QuestionStatus | 'all' | string; agentPath?: string; limit?: number } = {}): Promise<Question[]> {
+/** Questions on the server the app is on, or on `on` (All questions); those are answered there. */
+export async function fetchQuestions(filters: { status?: QuestionStatus | 'all' | string; agentPath?: string; limit?: number } = {}, on?: QalatraInstance): Promise<Question[]> {
   const sp = new URLSearchParams()
   if (filters.status) sp.set('status', filters.status)
   if (filters.agentPath) sp.set('agent_path', filters.agentPath)
   if (filters.limit) sp.set('limit', String(filters.limit))
   const qs = sp.toString()
-  const data = await v1(`/questions${qs ? `?${qs}` : ''}`, { method: 'GET' })
-  return data.questions ?? []
+  const data = await v1On(on, `/questions${qs ? `?${qs}` : ''}`, { method: 'GET' })
+  const questions: Question[] = data.questions ?? []
+  if (on) for (const q of questions) questionHomes.set(q.id, on)
+  return questions
 }
 
-export async function fetchQuestionCounts(): Promise<QuestionCounts> {
-  const data = await v1('/questions/counts', { method: 'GET' })
+export async function fetchQuestionCounts(on?: QalatraInstance): Promise<QuestionCounts> {
+  const data = await v1On(on, '/questions/counts', { method: 'GET' })
   return data.counts
 }
 
@@ -106,7 +109,7 @@ async function forwardAnswer(q: Question, answeredOn: QalatraInstance | undefine
 }
 
 export async function withdrawQuestion(id: string, reason?: string): Promise<Question> {
-  const data = await v1(`/questions/${enc(id)}/withdraw`, jsonRequest('POST', { reason: reason ?? null }))
+  const data = await v1On(questionHomes.get(id), `/questions/${enc(id)}/withdraw`, jsonRequest('POST', { reason: reason ?? null }))
   return data.question
 }
 

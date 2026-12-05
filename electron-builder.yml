@@ -33,6 +33,13 @@ mac:
   gatekeeperAssess: false
   entitlements: entitlements.mac.plist
   entitlementsInherit: entitlements.mac.plist
+  # Qalatra offers itself for Markdown files (Open With, or set as the default in Get Info);
+  # electron-main.js opens them in the Markdown editor. Alternate: it never takes over .md by itself.
+  fileAssociations:
+    - ext: [md, markdown]
+      name: Markdown Document
+      role: Editor
+      rank: Alternate
   target:
     - target: dmg
       arch:

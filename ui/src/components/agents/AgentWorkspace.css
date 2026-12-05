@@ -530,3 +530,6 @@ button.aw-summary-tile { cursor: pointer; }
 .aw-chats-directory > .aw-conv-page { height: 100%; }
 .aw-picker-group { display: flex; flex-direction: column; gap: 8px; }
 .aw-chat-item-server { flex: none; font-size: 10.5px; color: var(--muted); white-space: nowrap; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+
+/* Holds the chat and its find bar (FindBar sits over the top right). */
+.aw-chat-frame { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
