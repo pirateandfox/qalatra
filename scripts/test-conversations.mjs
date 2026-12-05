@@ -14,10 +14,10 @@ import {
   queueConversationTurn, noteLiveMessage, cancelQueuedTurns, runningTurnIds, closeConversation, reopenConversation,
   clearClosedConversations, conversationTurnSession, noteConversationTurnFinished, wrapUpMessage, titleFromMessage,
   answerDeliveryMessage, READY_TO_CLOSE, DEFAULT_WRAP_UP, listConversationTasks, conversationSystemNote,
-  conversationCommand, DEFAULT_AGENT_COMMAND,
+  conversationCommand, DEFAULT_AGENT_COMMAND, withClosingReminder,
 } from '../server/conversations.js'
 import {
-  readTranscript, findTranscript, sessionConfigDir, stripPasteMarkers, listFolderSessions, encodeProjectDir, summarizeTool, _resetTranscriptCache,
+  readTranscript, findTranscript, sessionConfigDir, stripPasteMarkers, stripQalatraNotes, listFolderSessions, encodeProjectDir, summarizeTool, _resetTranscriptCache,
 } from '../server/transcripts.js'
 import { withBypassPromptSkipped, liveCommandFor } from '../server/conversation-service.js'
 import { commandHasPlaceholder } from '../server/workers.js'
@@ -131,8 +131,22 @@ const A = '/w/shi'
   let r = noteConversationTurnFinished(db, w.job_id, { status: 'done', result: 'The migration PR is still open.', sessionId: c.session_id })
   assert.equal(r.closed, false)
   assert.equal(getConversation(db, c.id).status, 'open')
-  assert.equal(getConversation(db, c.id).closing, false)
-  const w2 = queueConversationTurn(db, c.id, { text: wrapUpMessage(null), kind: 'wrap_up' })
+  assert.equal(getConversation(db, c.id).closing, true, 'a wrap-up that did not close keeps closing')
+  // Keeps trying: a later message stays in closing and carries the hidden reminder; the first reply
+  // that says nothing is left open closes it.
+  const m1 = queueConversationTurn(db, c.id, { text: withClosingReminder('ok, merge the PR then') })
+  assert.equal(m1.conversation.closing, true, 'a message does not cancel the close')
+  assert.equal(stripQalatraNotes(withClosingReminder('ok, merge the PR then')), 'ok, merge the PR then', 'the reminder is hidden in the chat')
+  r = noteConversationTurnFinished(db, m1.job_id, { status: 'done', result: 'Merging now.', sessionId: c.session_id })
+  assert.equal(r.closed, false)
+  updateConversation(db, c.id, { closing: false })
+  assert.equal(getConversation(db, c.id).closing, false, "Don't close clears it")
+  const m2 = queueConversationTurn(db, c.id, { text: 'carry on' })
+  r = noteConversationTurnFinished(db, m2.job_id, { status: 'done', result: `Done.\n${READY_TO_CLOSE}`, sessionId: c.session_id })
+  assert.equal(r.closed, false, 'the marker closes nothing once the close is called off')
+  queueConversationTurn(db, c.id, { text: wrapUpMessage(null), kind: 'wrap_up' })
+  const w2 = queueConversationTurn(db, c.id, { text: withClosingReminder('one more thing first') })
+  assert.equal(w2.conversation.closing, true)
   r = noteConversationTurnFinished(db, w2.job_id, { status: 'done', result: `All committed.\n${READY_TO_CLOSE}`, sessionId: c.session_id })
   assert.equal(r.closed, true)
   assert.equal(getConversation(db, c.id).status, 'closed')

@@ -11,11 +11,11 @@
 
 import fs from 'fs'
 import path from 'path'
-import { readTranscript, transcriptExists, listFolderSessions, sessionConfigDir } from './transcripts.js'
+import { readTranscript, transcriptExists, listFolderSessions, sessionConfigDir, stripQalatraNotes } from './transcripts.js'
 import { stopAgentJob, isArgvCommand, commandHasPlaceholder, wakeAgentJobs } from './workers.js'
 import { inferRuntime } from './agent-runtimes.js'
 import { claudeSessionInPane } from './live-session.js'
-import { READY_TO_CLOSE, answerDeliveryMessage, conversationSystemNote, conversationCommand } from './conversations.js'
+import { READY_TO_CLOSE, answerDeliveryMessage, conversationSystemNote, conversationCommand, withClosingReminder } from './conversations.js'
 
 // A transcript whose turn is still "open" but untouched this long is a Claude that died mid-turn.
 const STALE_TURN_MS = 15 * 60 * 1000
@@ -214,17 +214,19 @@ export function createConversationService(ctx) {
     if (!body) throw fail(400, 'message text required')
     let conv = await dbCall('getConversationDb', id)
     assertFolder(conv.agent_path)
+    // While closing, every message reminds the agent how to say it's done (hidden in the chat).
+    const outgoing = conv.closing && kind !== 'wrap_up' ? withClosingReminder(body) : body
     if (liveRunning(conv)) {
-      terminalManager.sendText(conv.live_terminal_id, body)
+      terminalManager.sendText(conv.live_terminal_id, outgoing)
       liveSent.set(conv.id, { text: body, kind, at: Date.now() })
       conv = await dbCall('noteLiveMessageDb', conv.id, { text: body, kind })
     } else if (conv.mode === 'live') {
-      const terminalId = startLive(conv, { message: body })
+      const terminalId = startLive(conv, { message: outgoing })
       await dbCall('updateConversationDb', conv.id, { live_terminal_id: terminalId })
       liveSent.set(conv.id, { text: body, kind, at: Date.now() })
       conv = await dbCall('noteLiveMessageDb', conv.id, { text: body, kind })
     } else {
-      conv = (await dbCall('queueConversationTurnDb', conv.id, { text: body, kind })).conversation
+      conv = (await dbCall('queueConversationTurnDb', conv.id, { text: outgoing, kind })).conversation
       // Someone is watching the chat: start the turn now rather than at the next admission tick.
       void wakeAgentJobs()
     }
@@ -265,6 +267,7 @@ export function createConversationService(ctx) {
     const before = await dbCall('getConversationDb', id)
     const allowed = {}
     for (const k of ['title', 'mode', 'linked_task_id']) if (patch[k] !== undefined) allowed[k] = patch[k]
+    if (patch.closing === false) allowed.closing = false
     const after = await dbCall('updateConversationDb', before.id, allowed)
     changed(after.id)
     return enrich(after)
@@ -295,7 +298,7 @@ export function createConversationService(ctx) {
       transcript: t ?? { session_id: conv.session_id, total: 0, start: 0, items: [], title: null, last_activity_at: null, turn_open: false },
       // Turns waiting to run, and the newest turn if it failed — neither is in the transcript.
       pending: [
-        ...jobs.filter(j => j.status === 'queued' || (j.status === 'running' && !turnRecorded(t, j))).map(j => ({ job_id: j.id, text: j.user_message, status: j.status, kind: j.conversation_kind })),
+        ...jobs.filter(j => j.status === 'queued' || (j.status === 'running' && !turnRecorded(t, j))).map(j => ({ job_id: j.id, text: stripQalatraNotes(j.user_message), status: j.status, kind: j.conversation_kind })),
         ...(live.pending ? [live.pending] : []),
       ],
       last_problem: problemOf(jobs[0]),

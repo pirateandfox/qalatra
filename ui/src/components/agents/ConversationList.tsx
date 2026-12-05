@@ -11,7 +11,7 @@ const CONVERSATION_STATE: Record<Conversation['state'], string> = {
 }
 
 export function ConversationBadge({ c }: { c: Conversation }) {
-  const label = c.closing && c.state !== 'closed' ? 'Wrapping up' : CONVERSATION_STATE[c.state]
+  const label = c.closing && c.state !== 'closed' ? 'Closing' : CONVERSATION_STATE[c.state]
   return (
     <span className={`aw-badge conv-${c.state}`}>
       {c.state === 'working' && <span className="aw-spin" aria-hidden="true" />}

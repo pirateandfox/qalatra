@@ -199,6 +199,8 @@ export function updateConversation(db, id, patch = {}) {
     sets.push('linked_task_id = ?'); args.push(tid)
   }
   if (patch.live_terminal_id !== undefined) { sets.push('live_terminal_id = ?'); args.push(patch.live_terminal_id || null) }
+  // Only ever cleared from outside ("Don't close"); Close sets it by queueing the wrap-up.
+  if (patch.closing === false) sets.push('closing = 0')
   // A Live terminal found running a different Claude session than the reserved one (the first
   // launch was quit and Claude restarted by hand): follow it, unless another conversation owns it.
   if (patch.session_id !== undefined && patch.session_id !== current.session_id) {
@@ -223,6 +225,13 @@ export function updateConversation(db, id, patch = {}) {
  * A message for a Turns conversation: one queued job, no task. Sending to a closed conversation
  * reopens it. `kind` is 'message' or 'wrap_up' (the Close routine's turn).
  */
+// Once Close has run the wrap-up, `closing` stays set until the conversation closes or the human
+// says not to (updateConversation closing: false): every later reply is checked for the marker, and
+// every later message carries this reminder, hidden from the chat (stripQalatraNotes).
+export function withClosingReminder(text) {
+  return `${text}\n\n<qalatra-note>The human asked to close this conversation. When nothing is left open, end your reply with the exact line ${READY_TO_CLOSE}.</qalatra-note>`
+}
+
 export function queueConversationTurn(db, id, { text, kind = 'message' } = {}) {
   const conv = getConversation(db, id)
   const body = typeof text === 'string' ? text.trim() : ''
@@ -233,7 +242,7 @@ export function queueConversationTurn(db, id, { text, kind = 'message' } = {}) {
   db.transaction(() => {
     db.prepare(`INSERT INTO agent_jobs (id, task_id, agent_path, prompt, user_message, conversation_id, conversation_kind) VALUES (?, NULL, ?, ?, ?, ?, ?)`)
       .run(jobId, conv.agent_path, body, body, conv.id, kind)
-    db.prepare(`UPDATE conversations SET status = 'open', closed_at = NULL, closing = ?, last_activity_at = ?,
+    db.prepare(`UPDATE conversations SET status = 'open', closed_at = NULL, closing = CASE WHEN ? THEN 1 ELSE closing END, last_activity_at = ?,
                   title = CASE WHEN title_chosen = 0 AND title IS NULL THEN ? ELSE title END WHERE id = ?`)
       .run(kind === 'wrap_up' ? 1 : 0, at, titleFromMessage(body), conv.id)
   })()
@@ -243,7 +252,7 @@ export function queueConversationTurn(db, id, { text, kind = 'message' } = {}) {
 /** For Live mode: record activity and the first-message title without queueing a job. */
 export function noteLiveMessage(db, id, { text, kind = 'message' } = {}) {
   const conv = getConversation(db, id)
-  db.prepare(`UPDATE conversations SET status = 'open', closed_at = NULL, closing = ?, last_activity_at = ?, session_started = 1,
+  db.prepare(`UPDATE conversations SET status = 'open', closed_at = NULL, closing = CASE WHEN ? THEN 1 ELSE closing END, last_activity_at = ?, session_started = 1,
                 title = CASE WHEN title_chosen = 0 AND title IS NULL THEN ? ELSE title END WHERE id = ?`)
     .run(kind === 'wrap_up' ? 1 : 0, nowIso(), titleFromMessage(text), conv.id)
   return getConversation(db, conv.id)
@@ -304,7 +313,7 @@ export function conversationTurnSession(db, job, { transcriptExists = () => fals
  * picks its own), and closes the conversation when a wrap-up reply says nothing is left open.
  */
 export function noteConversationTurnFinished(db, jobId, { status, result, sessionId }) {
-  const job = db.prepare('SELECT conversation_id, conversation_kind FROM agent_jobs WHERE id = ?').get(jobId)
+  const job = db.prepare('SELECT conversation_id FROM agent_jobs WHERE id = ?').get(jobId)
   if (!job?.conversation_id) return null
   const conv = db.prepare('SELECT * FROM conversations WHERE id = ?').get(job.conversation_id)
   if (!conv) return null
@@ -316,12 +325,10 @@ export function noteConversationTurnFinished(db, jobId, { status, result, sessio
     if (sessionId !== conv.session_id && SESSION_RE.test(sessionId)) { sets.push('session_id = ?'); args.push(sessionId) }
   }
   let closed = false
-  if (job.conversation_kind === 'wrap_up') {
-    sets.push('closing = 0')
-    if (status === 'done' && typeof result === 'string' && result.includes(READY_TO_CLOSE)) {
-      sets.push("status = 'closed'", 'closed_at = ?'); args.push(at)
-      closed = true
-    }
+  // While closing, any reply that says nothing is left open closes it, not only the wrap-up's own.
+  if (conv.closing && status === 'done' && typeof result === 'string' && result.includes(READY_TO_CLOSE)) {
+    sets.push("status = 'closed'", 'closing = 0', 'closed_at = ?'); args.push(at)
+    closed = true
   }
   db.prepare(`UPDATE conversations SET ${sets.join(', ')} WHERE id = ?`).run(...args, conv.id)
   return { conversation_id: conv.id, closed }

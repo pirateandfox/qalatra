@@ -3119,3 +3119,19 @@ account on the laptop.
   `local.command`, then the server's local command, then the usual `conversation_command` →
   plain `command` → default. Server chats are unchanged.
 - A chat keeps the command it started with; a changed setting applies to new chats.
+
+### Close keeps trying until the chat closes (2026-12-04)
+
+Close runs the agent's wrap-up routine. When the reply did not carry `[[ready-to-close]]` (the agent
+said something was still open, or forgot the line), a Live chat kept the button grey ("Wrapping
+up…") for good, and a Turns chat ran the whole routine again on the next Close. The only way out
+was the ▾ menu's "Close now".
+
+Now Close starts a closing state that lasts until the chat closes:
+- `closing` stays set through later messages. Every reply is checked for the marker (Turns in
+  `noteConversationTurnFinished`, Live in the sweep), so the first time the agent says nothing is
+  left open, the chat closes with no second click.
+- Each message sent while closing carries a reminder of the marker inside `<qalatra-note>` tags,
+  which `stripQalatraNotes` hides from the chat and from pending messages.
+- The button reads "Closing… Close now" and closes at once. The ▾ menu's "Don't close" calls it off
+  (`PATCH closing: false`). The chat list shows "Closing".

@@ -217,7 +217,8 @@ export async function fetchConversationQuestions(id: string, opts: { sessionId?:
     .sort((a, b) => a.created_at.localeCompare(b.created_at))
 }
 
-export async function updateConversation(id: string, patch: { title?: string | null; mode?: ConversationMode; linked_task_id?: string | null }): Promise<Conversation> {
+/** `closing: false` stops a Close in progress ("Don't close"): the chat no longer closes itself. */
+export async function updateConversation(id: string, patch: { title?: string | null; mode?: ConversationMode; linked_task_id?: string | null; closing?: false }): Promise<Conversation> {
   const data = await onConversation(id, `/conversations/${enc(id)}`, jsonRequest('PATCH', patch))
   return data.conversation
 }

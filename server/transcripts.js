@@ -158,13 +158,22 @@ export function stripPasteMarkers(text) {
   return text.replace(/<\\?\/?pasted_content(?:\s+id="[^"]*")?\s*>/g, '').replace(/\n{3,}/g, '\n\n').trim()
 }
 
+/**
+ * Text Qalatra adds to a message for the agent only (e.g. the closing reminder), wrapped in
+ * <qalatra-note> tags so the chat can drop it.
+ */
+export function stripQalatraNotes(text) {
+  if (!text || !text.includes('<qalatra-note>')) return text
+  return text.replace(/\s*<qalatra-note>[\s\S]*?<\/qalatra-note>\s*/g, '\n').trim()
+}
+
 function userText(content) {
   let text = ''
   if (typeof content === 'string') text = content
   else if (Array.isArray(content)) text = content.filter(b => b?.type === 'text').map(b => b.text).join('\n')
   if (!text) return ''
   if (/^\s*<(local-command-stdout|local-command-stderr|command-name|command-message|bash-stdout|bash-stderr)>/.test(text)) return ''
-  return text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').replace(/<[a-z-]+-hook[^>]*>[\s\S]*?<\/[a-z-]+-hook>/g, '').trim()
+  return stripQalatraNotes(text).replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').replace(/<[a-z-]+-hook[^>]*>[\s\S]*?<\/[a-z-]+-hook>/g, '').trim()
 }
 
 function clip(s, n = MAX_TEXT) {

@@ -233,15 +233,29 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
               ? <button type="button" className="aw-btn soft" disabled={busy === 'reopen'} onClick={() => void act('reopen', () => reopenConversation(conv.id))}>Reopen</button>
               : (
                 <div className="aw-menu-wrap">
-                  <button type="button" className="aw-btn soft" disabled={busy === 'close' || conv.closing}
-                    title="Runs the agent's wrap-up routine; closes when nothing is left open"
-                    onClick={() => void act('close', () => closeConversation(conv.id))}>{conv.closing ? 'Wrapping up…' : 'Close'}</button>
+                  {/* Once Close has started, the chat closes itself as soon as the agent says nothing is
+                      left open, however many messages that takes; the button then closes at once. */}
+                  <button type="button" className="aw-btn soft" disabled={busy === 'close'}
+                    title={conv.closing
+                      ? 'Closing: this chat closes by itself as soon as the agent says nothing is left open. Click to close it now.'
+                      : "Runs the agent's wrap-up routine; closes when nothing is left open"}
+                    onClick={() => void act('close', () => closeConversation(conv.id, conv.closing ? { force: true } : undefined))}>
+                    {conv.closing ? 'Closing… Close now' : 'Close'}
+                  </button>
                   <button type="button" className="aw-btn soft aw-menu-caret" aria-label="More close options" aria-expanded={closeMenu} onClick={() => setCloseMenu(m => !m)}>▾</button>
                   {closeMenu && (
                     <div className="aw-menu" role="menu">
-                      <button type="button" role="menuitem" onClick={() => { setCloseMenu(false); void act('close', () => closeConversation(conv.id, { force: true })) }}>
-                        Close now, without the wrap-up
-                      </button>
+                      {conv.closing
+                        ? (
+                          <button type="button" role="menuitem" onClick={() => { setCloseMenu(false); void act('close', () => updateConversation(conv.id, { closing: false })) }}>
+                            Don't close: keep this chat open
+                          </button>
+                        )
+                        : (
+                          <button type="button" role="menuitem" onClick={() => { setCloseMenu(false); void act('close', () => closeConversation(conv.id, { force: true })) }}>
+                            Close now, without the wrap-up
+                          </button>
+                        )}
                     </div>
                   )}
                 </div>
