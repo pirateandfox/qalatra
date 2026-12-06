@@ -21,6 +21,15 @@ import { askQuestion, resolveQuestionAsker } from '../server/questions.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
+// The Node that runs the fake agents, as an absolute path. Never a bare `node`: the test gives the
+// server a temporary HOME, and a version-manager shim (asdf, nodenv…) looks for its version file
+// under HOME, so the shim refuses to run ("No version is set for command node") and every turn
+// fails. Under Electron (ELECTRON_RUN_AS_NODE, how this repo's native modules run on a Mac)
+// execPath is Electron, so ask the real `node` once, with the real HOME, where it is.
+const NODE = process.versions.electron
+  ? (spawnSync('node', ['-p', 'process.execPath'], { encoding: 'utf8' }).stdout?.trim() || 'node')
+  : process.execPath
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer()
@@ -105,7 +114,7 @@ async function main() {
   const fake = path.join(tmp, 'fake-claude.cjs')
   fs.writeFileSync(fake, FAKE_CLAUDE)
   // runtime: claude so Qalatra drives it in prompt mode (it appends -p, --resume, --session-id).
-  fs.writeFileSync(path.join(agentPath, 'agent.config'), JSON.stringify({ name: 'Helper', command: ['node', fake], runtime: 'claude' }))
+  fs.writeFileSync(path.join(agentPath, 'agent.config'), JSON.stringify({ name: 'Helper', command: [NODE, fake], runtime: 'claude' }))
   fs.writeFileSync(argsLog, '')
 
   const tmuxDir = fs.mkdtempSync('/tmp/qalatra-e2e-tmux-') // short: tmux socket paths are length-limited
@@ -287,7 +296,7 @@ async function main() {
       fs.mkdirSync(livePath, { recursive: true })
       const tui = path.join(tmp, 'fake-tui.cjs')
       fs.writeFileSync(tui, FAKE_TUI)
-      fs.writeFileSync(path.join(livePath, 'agent.config'), JSON.stringify({ name: 'Live', command: ['node', tui], runtime: 'claude' }))
+      fs.writeFileSync(path.join(livePath, 'agent.config'), JSON.stringify({ name: 'Live', command: [NODE, tui], runtime: 'claude' }))
       const { conversation: live } = await api('/conversations', { method: 'POST', body: JSON.stringify({ agent_path: livePath, mode: 'live', message: 'hello live' }) })
       liveId = live.id
       check(live.live_running, 'a Live conversation starts its terminal with the first message')
@@ -317,7 +326,7 @@ async function main() {
       // Bypass mode: the TUI's one-time confirmation is skipped, so the first message gets through.
       const bypassPath = path.join(home, 'workspaces', 'live-bypass')
       fs.mkdirSync(bypassPath, { recursive: true })
-      fs.writeFileSync(path.join(bypassPath, 'agent.config'), JSON.stringify({ name: 'Bypass', command: ['node', tui, '--dangerously-skip-permissions'], runtime: 'claude' }))
+      fs.writeFileSync(path.join(bypassPath, 'agent.config'), JSON.stringify({ name: 'Bypass', command: [NODE, tui, '--dangerously-skip-permissions'], runtime: 'claude' }))
       const { conversation: bypass } = await api('/conversations', { method: 'POST', body: JSON.stringify({ agent_path: bypassPath, mode: 'live', message: 'past the gate' }) })
       liveId = bypass.id
       await waitFor('bypass first prompt', async () => {
@@ -330,7 +339,7 @@ async function main() {
       // shows): the chat shows the message as sent and the terminal's screen, not "no messages".
       const gatePath = path.join(home, 'workspaces', 'live-gate')
       fs.mkdirSync(gatePath, { recursive: true })
-      fs.writeFileSync(path.join(gatePath, 'agent.config'), JSON.stringify({ name: 'Gate', command: ['node', tui, '--dangerously-skip-permissions', '--settings', '{}'], runtime: 'claude' }))
+      fs.writeFileSync(path.join(gatePath, 'agent.config'), JSON.stringify({ name: 'Gate', command: [NODE, tui, '--dangerously-skip-permissions', '--settings', '{}'], runtime: 'claude' }))
       const { conversation: gate } = await api('/conversations', { method: 'POST', body: JSON.stringify({ agent_path: gatePath, mode: 'live', message: 'stuck behind a prompt' }) })
       liveId = gate.id
       const early = (await api(`/conversations/${gate.id}/transcript`)).chat
@@ -350,7 +359,7 @@ async function main() {
       const tmux = (cmd, args) => spawnSync(cmd, args, { env: { ...process.env, TMUX_TMPDIR: tmuxDir } })
       tmux('tmux', ['send-keys', '-t', tmuxName, 'C-c'])
       await new Promise(r => setTimeout(r, 500))
-      tmux('tmux', ['send-keys', '-t', tmuxName, `node ${tui}`, 'C-m'])
+      tmux('tmux', ['send-keys', '-t', tmuxName, `${NODE} ${tui}`, 'C-m'])
       const followed = await waitFor('followed relaunch', async () => {
         const { conversation } = await api(`/conversations/${gate.id}/transcript`).then(r => r.chat)
         return conversation.session_id !== reserved ? conversation : null
