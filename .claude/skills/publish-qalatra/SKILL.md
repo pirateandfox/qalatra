@@ -62,16 +62,18 @@ version, so moving it is part of the release, not a follow-up.
 - **Never list the fleet-worker's variables** (`railway variable list`, the Railway MCP
   `list-variables`): that prints its secrets. Only set.
 - **Only restart an idle worker.** A variable change restarts it, and a restart interrupts a
-  running provision or deploy. Check for open jobs (read-only) with a SQL file, so no connection
-  string is echoed:
+  running provision or deploy. Check for open jobs (read-only) inside the Postgres service; it has
+  no public TCP proxy, so `psql "$DATABASE_PUBLIC_URL"` from this box fails, and this way no
+  connection string is ever echoed:
   ```
-  cat > /tmp/fleetjobs.sql <<'SQL'
-  select status, kind, count(*) from "FleetJob" where status::text in ('QUEUED','RUNNING') group by 1,2;
-  SQL
-  railway run -p 24e9c7be-aa56-4af5-8763-5d2ff4f6d1a1 -e production -s Postgres -- \
-    bash -c 'psql "$DATABASE_PUBLIC_URL" -X -A -t -f /tmp/fleetjobs.sql'
+  railway ssh -p 24e9c7be-aa56-4af5-8763-5d2ff4f6d1a1 -e production -s Postgres -- \
+    psql -U postgres -d railway -X -A -t -c \
+    "select status, kind, count(*) from \"FleetJob\" where status::text in ('QUEUED','RUNNING') group by 1,2;"
   ```
-  No rows means idle. Otherwise wait for those jobs to finish, then check again.
+  No rows means idle. Otherwise wait for those jobs to finish, then check again. No output at all
+  is ambiguous, so if in doubt run the same query without the `where` and confirm it returns the
+  `SUCCEEDED`/`FAILED` counts. The qalatra.com admin MCP (`admin:data` token) can't do this check:
+  `FleetJob` is `@skipCrud`, so its data tools never see it.
 - Set both, the first without a deploy so the worker restarts once:
   ```
   printf 'vX.Y.Z' | railway variable set QALATRA_REF --stdin --skip-deploys -p 24e9c7be-aa56-4af5-8763-5d2ff4f6d1a1 -e production -s fleet-worker
