@@ -1,5 +1,18 @@
 # Qalatra — Evolution Notes
 
+## MCP clients no longer "disconnect" every 20 seconds (2026-12-06)
+
+Claude Code kept marking every Qalatra MCP connection (the main one and the tunneled Forge, Loom,
+Wisp, Huli…) disconnected and reconnecting a moment later, even with nothing going on, and an agent
+that checked at that moment concluded Qalatra was down. `mcp/http-server.js` armed its 20 s
+per-request timeout on every request, including the GET that opens a session's standalone SSE
+stream. That stream never finishes, so the timer destroyed its socket at 20 s every time. Reproduced
+with curl (stream cut at exactly 20 s). The timer is now armed only for non-GET requests; the SDK's
+15 s `: keepalive` comments keep the stream inside the 40 s socket timeout and Cloudflare's 100 s
+idle limit (verified open past 75 s, keepalives every 15 s). Remote boxes pick this up when they
+update. Separately, the laptop's SSH tunnels (`com.qalatra.mcp-tunnel.*`) still drop on sleep and
+network changes; launchd restarts them after 15 s.
+
 ## ⌘F in chats and terminals (2026-12-05)
 
 ⌘F (Ctrl+F off the Mac) opens a find bar over a chat: matches in the loaded messages are painted

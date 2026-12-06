@@ -159,7 +159,14 @@ const SERVER_STARTED_AT = new Date().toISOString();
 
 const httpServer = http.createServer(async (req, res) => {
   // Abort any request that hasn't completed within the timeout window.
-  const timeout = setTimeout(() => {
+  //
+  // Never for GET: a GET on /mcp is the session's standalone SSE stream, which is meant to stay
+  // open for the life of the session and never "finishes". Arming this timer on it destroyed every
+  // client's stream 20 s after it opened, so Claude Code marked the server disconnected and
+  // reconnected every 20 s, idle or not, and an agent that checked at that moment thought
+  // Qalatra was down. The SDK writes a `: keepalive` comment on that stream every 15 s, which
+  // keeps it inside both the socket timeout below and Cloudflare's 100 s idle limit.
+  const timeout = req.method === 'GET' ? null : setTimeout(() => {
     if (!res.headersSent && !res.writableEnded) {
       res.writeHead(504, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32001, message: 'Request timeout' }, id: null }));
