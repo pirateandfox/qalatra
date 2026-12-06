@@ -362,6 +362,17 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
                 <span className="aw-dim aw-small">Send another message to continue; the session is kept.</span>
               </div>
             )}
+            {conv.state === 'ended' && (
+              <div className="aw-problem" role="status">
+                <strong>The terminal ended.</strong>
+                <span className="aw-dim aw-small">
+                  It stopped without being paused or closed{endedAgo(conv.live_ended_at)}: it may have
+                  exited, crashed, or Claude was quit in it. The session is kept. Resume picks it up where it left off, and so does
+                  sending a message.
+                </span>
+                <button type="button" className="aw-btn soft aw-self-start" disabled={busy === 'terminal'} onClick={() => void showTerminal()}>Resume</button>
+              </div>
+            )}
             {(openQuestions.length > 0 || answered.length > 0) && (
               <div className="aw-chat-questions">
                 {[...answered.slice(-2), ...openQuestions].map(q => (
@@ -388,6 +399,12 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
       )}
     </div>
   )
+}
+
+/** " (5m ago)" / " (just now)" for the ended notice; empty when the time isn't known yet. */
+function endedAgo(iso: string | null | undefined): string {
+  const when = relativeTime(iso)
+  return when ? ` (${when === 'now' ? 'just now' : `${when} ago`})` : ''
 }
 
 function composerHint(state: string, mode: string, live: boolean): string {

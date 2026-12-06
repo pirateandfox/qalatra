@@ -153,6 +153,65 @@ export function createConversationService(ctx) {
     return readTranscript(conv.session_id, { cwd: conv.agent_path, ...opts })
   }
 
+  /**
+   * A closing Live chat whose agent has finished replying: close it when the reply carries the
+   * marker. Returns true when it closed. Shared by the close watcher and the minute sweep.
+   */
+  async function finishLiveClose(conv, t) {
+    if (!conv.closing || !t || t.turn_open) return false
+    const reply = [...t.items].reverse().find(i => i.kind === 'assistant')
+    if (!reply?.text?.includes(READY_TO_CLOSE)) return false
+    try { terminalManager.killSession(conv.live_terminal_id, { remove: true }) } catch {}
+    await dbCall('closeConversationDb', conv.id)
+    liveSent.delete(conv.id)
+    changed(conv.id)
+    return true
+  }
+
+  // Close watchers: a message sent into a closing Live chat (Close's wrap-up, or a later reply to
+  // the agent) is followed every few seconds until the agent answers it, so a "ready to close"
+  // reply closes the chat within seconds instead of at the next minute sweep. One reply ends the
+  // watch either way: if it doesn't say ready, nothing is polled until the human sends again, which
+  // re-arms it. A watch also gives up after STALE_TURN_MS; the minute sweep is the backstop.
+  const CLOSE_WATCH_MS = 3000
+  const closeWatchers = new Map() // conversation id -> interval
+
+  function stopCloseWatch(id) {
+    const timer = closeWatchers.get(id)
+    if (timer) clearInterval(timer)
+    closeWatchers.delete(id)
+  }
+
+  function watchClose(id, sentAt) {
+    stopCloseWatch(id)
+    const startedAt = Date.now()
+    let busy = false
+    const timer = setInterval(async () => {
+      if (busy) return
+      busy = true
+      try {
+        const conv = await dbCall('getConversationDb', id)
+        if (conv.status !== 'open' || !conv.closing || !liveRunning(conv) || Date.now() - startedAt > STALE_TURN_MS) {
+          stopCloseWatch(id)
+          return
+        }
+        const t = transcriptFor(conv, { limit: 3 })
+        if (!t || t.turn_open) return
+        // Wait for the reply to the message just sent, not the one before it.
+        const reply = [...t.items].reverse().find(i => i.kind === 'assistant')
+        if (!reply?.at || Date.parse(reply.at) < sentAt) return
+        stopCloseWatch(id)
+        await finishLiveClose(conv, t)
+      } catch {
+        stopCloseWatch(id)
+      } finally {
+        busy = false
+      }
+    }, CLOSE_WATCH_MS)
+    timer.unref?.()
+    closeWatchers.set(id, timer)
+  }
+
   /** Adds live_running, turn_open and the derived state the UI shows. */
   function enrich(conv, { withTranscript = false } = {}) {
     const live = liveRunning(conv)
@@ -167,10 +226,14 @@ export function createConversationService(ctx) {
     }
     const busy = live && liveClaude(conv)?.status === 'busy'
     const working = conv.running_turns > 0 || conv.queued_turns > 0 || (live && (turnOpen || busy))
+    // The terminal went away without a pause or close: right away when it's gone, and after the
+    // minute sweep has cleared the link (live_ended_at). Not a pause, so it isn't shown as one.
+    const ended = !live && conv.mode === 'live' && Boolean(conv.live_ended_at || conv.live_terminal_id)
     const state = conv.status === 'closed' ? 'closed'
       : conv.open_questions > 0 ? 'needs_you'
       : working ? 'working'
       : live ? 'live'
+      : ended ? 'ended'
       : 'paused'
     return { ...conv, live_running: live, turn_open: turnOpen, state, last_activity_at: lastActivity }
   }
@@ -230,6 +293,8 @@ export function createConversationService(ctx) {
       // Someone is watching the chat: start the turn now rather than at the next admission tick.
       void wakeAgentJobs()
     }
+    // A Turns chat closes when its turn finishes (conversations.js); a Live one is watched.
+    if (conv.closing && liveRunning(conv)) watchClose(conv.id, liveSent.get(conv.id)?.at ?? Date.now())
     changed(conv.id)
     return enrich(conv)
   }
@@ -241,7 +306,10 @@ export function createConversationService(ctx) {
     for (const jobId of running) stopAgentJob(jobId)
     if (conv.live_terminal_id) {
       try { terminalManager?.killSession(conv.live_terminal_id, { remove: true }) } catch {}
-      await dbCall('updateConversationDb', conv.id, { live_terminal_id: null })
+    }
+    // Pausing a chat whose terminal had already ended acknowledges it: it is paused now.
+    if (conv.live_terminal_id || conv.live_ended_at) {
+      await dbCall('updateConversationDb', conv.id, { live_terminal_id: null, live_ended_at: null })
     }
     changed(conv.id)
     return get(conv.id)
@@ -401,22 +469,15 @@ export function createConversationService(ctx) {
     for (const conv of open) {
       if (!conv.live_terminal_id) continue
       if (!liveRunning(conv)) {
-        await dbCall('updateConversationDb', conv.id, { live_terminal_id: null })
+        // Gone without a pause or close: keep the session, and remember it ended so the chat says so.
+        await dbCall('updateConversationDb', conv.id, { live_terminal_id: null, live_ended_at: new Date().toISOString() })
         changed(conv.id)
         continue
       }
       const t = transcriptFor(conv, { limit: 3 })
       if (!t) continue
       const quietMs = Date.now() - Date.parse(t.modified_at)
-      if (conv.closing && !t.turn_open) {
-        const reply = [...t.items].reverse().find(i => i.kind === 'assistant')
-        if (reply?.text?.includes(READY_TO_CLOSE)) {
-          try { terminalManager.killSession(conv.live_terminal_id, { remove: true }) } catch {}
-          await dbCall('closeConversationDb', conv.id)
-          changed(conv.id)
-          continue
-        }
-      }
+      if (await finishLiveClose(conv, t)) continue
       if (idleMinutes && !t.turn_open && quietMs > idleMinutes * 60 * 1000) {
         try { terminalManager.killSession(conv.live_terminal_id, { remove: true }) } catch {}
         await dbCall('updateConversationDb', conv.id, { live_terminal_id: null })

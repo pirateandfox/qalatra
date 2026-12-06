@@ -169,6 +169,24 @@ const A = '/w/shi'
   throwsStatus(() => getConversation(db, c.id), 404)
 }
 
+// ── A Live terminal that ended without a pause or close ─────────────────────
+{
+  const db = freshDb()
+  const c = createConversation(db, { agent_path: A, mode: 'live' })
+  updateConversation(db, c.id, { live_terminal_id: 'term-1' })
+  const at = '2026-12-06T18:00:00.000Z'
+  const ended = updateConversation(db, c.id, { live_terminal_id: null, live_ended_at: at })
+  assert.equal(ended.live_terminal_id, null)
+  assert.equal(ended.live_ended_at, at, 'the sweep records when the terminal ended')
+  assert.equal(ended.status, 'open', 'an ended terminal leaves the chat open')
+  assert.equal(updateConversation(db, c.id, { live_terminal_id: 'term-2' }).live_ended_at, null, 'a new terminal (resume) clears it')
+  updateConversation(db, c.id, { live_terminal_id: null, live_ended_at: at })
+  assert.equal(updateConversation(db, c.id, { live_terminal_id: null, live_ended_at: null }).live_ended_at, null, 'pause clears it')
+  updateConversation(db, c.id, { live_terminal_id: null, live_ended_at: at })
+  closeConversation(db, c.id)
+  assert.equal(getConversation(db, c.id).live_ended_at, null, 'close clears it')
+}
+
 // ── Live bookkeeping, update, questions ──────────────────────────────────────
 {
   const db = freshDb()

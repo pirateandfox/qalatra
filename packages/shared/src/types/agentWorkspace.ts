@@ -125,8 +125,11 @@ export interface QuestionCounts { open: number; blocking: number }
 // ── Conversations (server/conversations.js, server/conversation-service.js) ──
 
 export type ConversationMode = 'turns' | 'live'
-/** paused: nothing running · live: a Live terminal is up and idle · working · needs_you · closed */
-export type ConversationState = 'paused' | 'live' | 'working' | 'needs_you' | 'closed'
+/**
+ * paused: nothing running · live: a Live terminal is up and idle · ended: a Live terminal went away
+ * without a pause or close (the session is kept; resume it) · working · needs_you · closed
+ */
+export type ConversationState = 'paused' | 'live' | 'ended' | 'working' | 'needs_you' | 'closed'
 
 export interface Conversation {
   id: string
@@ -139,6 +142,8 @@ export interface Conversation {
   status: 'open' | 'closed'
   closing: boolean
   live_terminal_id: string | null
+  /** When the Live terminal was found gone without a pause or close; cleared on resume, pause or close. */
+  live_ended_at?: string | null
   linked_task_id: string | null
   linked_task_title: string | null
   created_at: string

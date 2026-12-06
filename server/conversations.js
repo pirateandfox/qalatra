@@ -65,6 +65,10 @@ export function ensureConversationSchema(db) {
   // the folder's agent.config travels with it from the server and names the server's account.
   tryAlter(db, 'ALTER TABLE conversations ADD COLUMN local_copy INTEGER NOT NULL DEFAULT 0')
   tryAlter(db, 'ALTER TABLE conversations ADD COLUMN local_command TEXT')
+  // When a Live chat's terminal was found gone without Qalatra pausing or closing it (it exited,
+  // crashed, or Claude was quit in it). The chat shows "Terminal ended" until it is resumed, paused
+  // or closed, so it doesn't look like a deliberate pause. The session is kept either way.
+  tryAlter(db, 'ALTER TABLE conversations ADD COLUMN live_ended_at TEXT')
   tryAlter(db, 'ALTER TABLE agent_jobs ADD COLUMN conversation_id TEXT')
   tryAlter(db, "ALTER TABLE agent_jobs ADD COLUMN conversation_kind TEXT")
   // The conversation a task was created in (MCP create_task conversation_id). Not a foreign key:
@@ -198,7 +202,12 @@ export function updateConversation(db, id, patch = {}) {
     if (tid && !db.prepare('SELECT 1 FROM tasks WHERE id = ?').get(String(tid))) throw fail(400, 'linked task not found')
     sets.push('linked_task_id = ?'); args.push(tid)
   }
-  if (patch.live_terminal_id !== undefined) { sets.push('live_terminal_id = ?'); args.push(patch.live_terminal_id || null) }
+  if (patch.live_terminal_id !== undefined) {
+    sets.push('live_terminal_id = ?'); args.push(patch.live_terminal_id || null)
+    // A new terminal is a resume: whatever ended before is over.
+    if (patch.live_terminal_id) sets.push('live_ended_at = NULL')
+  }
+  if (patch.live_ended_at !== undefined && !patch.live_terminal_id) { sets.push('live_ended_at = ?'); args.push(patch.live_ended_at || null) }
   // Only ever cleared from outside ("Don't close"); Close sets it by queueing the wrap-up.
   if (patch.closing === false) sets.push('closing = 0')
   // A Live terminal found running a different Claude session than the reserved one (the first
@@ -272,7 +281,7 @@ export function runningTurnIds(db, id) {
 
 export function closeConversation(db, id) {
   const conv = getConversation(db, id)
-  db.prepare(`UPDATE conversations SET status = 'closed', closing = 0, closed_at = ?, live_terminal_id = NULL WHERE id = ?`).run(nowIso(), conv.id)
+  db.prepare(`UPDATE conversations SET status = 'closed', closing = 0, closed_at = ?, live_terminal_id = NULL, live_ended_at = NULL WHERE id = ?`).run(nowIso(), conv.id)
   return getConversation(db, conv.id)
 }
 
@@ -327,7 +336,7 @@ export function noteConversationTurnFinished(db, jobId, { status, result, sessio
   let closed = false
   // While closing, any reply that says nothing is left open closes it, not only the wrap-up's own.
   if (conv.closing && status === 'done' && typeof result === 'string' && result.includes(READY_TO_CLOSE)) {
-    sets.push("status = 'closed'", 'closing = 0', 'closed_at = ?'); args.push(at)
+    sets.push("status = 'closed'", 'closing = 0', 'live_ended_at = NULL', 'closed_at = ?'); args.push(at)
     closed = true
   }
   db.prepare(`UPDATE conversations SET ${sets.join(', ')} WHERE id = ?`).run(...args, conv.id)

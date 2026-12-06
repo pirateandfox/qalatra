@@ -247,6 +247,7 @@ button.aw-summary-tile { cursor: pointer; }
 .aw-badge.conv-working { background: color-mix(in srgb, var(--aw-working) 18%, transparent); color: var(--aw-working); }
 .aw-badge.conv-needs_you { background: var(--aw-attention); color: #fff; }
 .aw-badge.conv-live { background: color-mix(in srgb, var(--aw-ok) 16%, transparent); color: var(--aw-ok); }
+.aw-badge.conv-ended { background: color-mix(in srgb, var(--aw-attention) 16%, transparent); color: var(--aw-attention); }
 .aw-live-dot { width: 7px; height: 7px; border-radius: 999px; background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 25%, transparent); }
 .aw-new-conv { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
 .aw-new-conv-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

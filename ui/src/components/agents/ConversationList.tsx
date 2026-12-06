@@ -7,7 +7,7 @@ import { relativeTime, useConversations } from './useAgentWorkspace'
 import LocationBadge from './LocationBadge'
 
 const CONVERSATION_STATE: Record<Conversation['state'], string> = {
-  working: 'Working', needs_you: 'Waiting on you', live: 'Live', paused: 'Paused', closed: 'Closed',
+  working: 'Working', needs_you: 'Waiting on you', live: 'Live', ended: 'Terminal ended', paused: 'Paused', closed: 'Closed',
 }
 
 export function ConversationBadge({ c }: { c: Conversation }) {

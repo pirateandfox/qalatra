@@ -535,7 +535,11 @@ it, because a shell-less reply profile cannot read the env var), never by a name
   `.git/info/exclude`; the message names their paths after an `Attached files:` marker. `agent.config`
   `conversation_command` overrides the command (it must be a prompt-mode Claude command);
   Live sessions are never paused automatically unless `conversationIdleMinutes` is set (> 0), which pauses a quiet one. Close sends the agent's
-  close routine and closes when the reply contains `[[ready-to-close]]`. Live terminals carry
+  close routine and closes when the reply contains `[[ready-to-close]]` (Turns: when the turn
+  finishes; Live: a per-chat 3 s watcher that each message sent while closing arms and the agent's
+  next reply disarms, with the minute sweep as backstop). A Live terminal that goes away without a
+  pause or close leaves the chat open in state `ended` ("Terminal ended", `live_ended_at`), never
+  shown as paused; Resume, a message, Pause or Close clear it, and the session is always kept. Live terminals carry
   `QALATRA_CONVERSATION_ID`/`QALATRA_SESSION_ID`, and `ask_question` takes `conversation_id`, so
   an answer is typed back into the conversation that asked. A desktop app can run a remote server's agent in this computer's copy of its folder
   (Settings → Instances → Local copies, `QalatraInstance.localFolder`, matched by the agent's

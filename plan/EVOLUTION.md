@@ -1,5 +1,28 @@
 # Qalatra — Evolution Notes
 
+## A Live terminal that ends unexpectedly says so (2026-12-06)
+
+When a Live chat's terminal went away without being paused or closed (it exited, crashed, or Claude
+was quit in it), the minute sweep cleared the chat's terminal link and the chat then looked exactly
+like a deliberate pause, so nothing showed that anything had gone wrong. The session was always
+kept, and sending a message already resumed it with `--resume`. Now the sweep also records
+`conversations.live_ended_at`, and the chat's state is `ended` (shown as "Terminal ended") from the
+moment the terminal is gone, before the sweep runs. The chat shows a notice with a **Resume** button
+(the same resume as Open terminal). Resume, sending a message, Pause and Close clear it. Once a
+terminal is gone Qalatra can't tell a crash from `/exit`, so the wording stays neutral. Covered by
+`scripts/test-conversation-live-ended.mjs` and `scripts/test-conversations.mjs`.
+
+## A Live chat closes within seconds of "ready to close" (2026-12-06)
+
+A Live chat in its closing state was only checked by the once-a-minute conversation sweep, so after
+the agent replied `[[ready-to-close]]` it took up to a minute to close. Each message sent into a
+closing Live chat (Close's wrap-up, or a later reply to the agent) now arms a watcher for that chat
+that reads its transcript every 3 s until the agent answers that message. A ready reply closes the
+chat at once (about 2 s in the test); any other reply ends the watch, so nothing polls while the
+human is away, and their next message re-arms it. A watch gives up after 15 minutes, and the minute
+sweep still catches anything missed (for example across a restart). Turns chats already closed the
+moment their turn finished. Covered by `scripts/test-conversation-close-watch.mjs`.
+
 ## MCP clients no longer "disconnect" every 20 seconds (2026-12-06)
 
 Claude Code kept marking every Qalatra MCP connection (the main one and the tunneled Forge, Loom,
