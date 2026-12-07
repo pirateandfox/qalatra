@@ -2,10 +2,11 @@ import { useMemo, useState } from 'react'
 import type { DirectoryAgent, Question } from '../../api'
 import QuestionCard from './QuestionCard'
 import { initialsFallback, hueFallback, getNudgeHours, NUDGE_CHOICES, NUDGE_KEY } from './agentIdentity'
-import { minutesSince, useAgentDirectory, useQuestions } from './useAgentWorkspace'
+import { minutesSince, useAgentDirectory, useArrivalOrder, useQuestions } from './useAgentWorkspace'
 import './AgentWorkspace.css'
 
 const ALL = '__all'
+const questionKey = (q: Question) => q.id
 const TAB_KEY = 'qalatra.questions.tab'
 
 export default function QuestionsView({ onOpenConversation }: { onOpenConversation?: (agentPath: string, conversationId: string) => void } = {}) {
@@ -24,9 +25,10 @@ export default function QuestionsView({ onOpenConversation }: { onOpenConversati
   // primary category: it's something the human started, not a background repo agent.
   const categoryOf = (q: Question) => agents.get(q.agent_path)?.category_id ?? primary
   const list = (questions ?? []).filter(q => activeTab === ALL || categoryOf(q) === activeTab)
-  const open = list.filter(q => q.status === 'open')
+  // Open questions keep their places while you're here; a new one joins at the end.
+  const allOpen = useArrivalOrder(useMemo(() => (questions ?? []).filter(q => q.status === 'open'), [questions]), questionKey)
+  const open = allOpen.filter(q => activeTab === ALL || categoryOf(q) === activeTab)
   const done = list.filter(q => q.status !== 'open')
-  const allOpen = (questions ?? []).filter(q => q.status === 'open')
   const late = allOpen.filter(q => minutesSince(q.created_at) >= nudge * 60).length
 
   function pickTab(t: string) { setTab(t); localStorage.setItem(TAB_KEY, t) }
@@ -57,7 +59,7 @@ export default function QuestionsView({ onOpenConversation }: { onOpenConversati
           <p className="aw-lede">
             {allOpen.length === 0 ? 'Nothing waiting on you.' : `${allOpen.length} waiting`}
             {late > 0 && ` · ${late} past your ${nudge}-hour nudge`}
-            {allOpen.length > 0 && ' · blocking and oldest first'}
+            {allOpen.length > 0 && ' · blocking and oldest first; new ones join at the end'}
           </p>
         </div>
         <div className="aw-head-controls">

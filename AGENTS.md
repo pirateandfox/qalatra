@@ -44,7 +44,7 @@ Qalatra is Justin's personal task management system: a local SQLite database own
 ├── ui/                     ← Vite + React + TypeScript frontend, port 5173
 │   └── src/
 │       ├── components/     ← TaskList, TaskRow, TaskSection, DetailPanel, Settings, etc.
-│       │   └── agents/     ← Agents screen (chat links: chatLinks.ts + openChatPath.ts): ChatsView (default: open chats left, selected chat right, New chat agent picker) → All agents directory; AllChatsView (header "All chats" tab: every server's chats, full window), AllQuestionsView (header "All questions": every server's questions), One agent, Questions + shared data hook
+│       │   └── agents/     ← Agents screen (chat links: chatLinks.ts + openChatPath.ts): ChatsView (default: open chats and plain terminals left, selected one right; New chat is agent-first with a Chat/Terminal toggle and an "another folder" link) → All agents directory; AllChatsView (header "All chats" tab: every server's chats, full window), AllQuestionsView (header "All questions": every server's questions), One agent, Questions + shared data hook
 │       ├── lib/            ← constants, utilities
 │       ├── mdpdf/          ← Markdown editor/PDF export overlay
 │       └── api.ts          ← frontend API client; talks to Qalatra Server by token-authenticated HTTP
@@ -522,7 +522,10 @@ it, because a shell-less reply profile cannot read the env var), never by a name
   picked up. A message typed into a Live terminal shows as "Sent to the terminal" until the
   transcript records it, and when the terminal can't be accounted for (no Claude, no transcript, or
   a message unrecorded while Claude is idle) the transcript response carries `live_screen`, the
-  terminal's text, which the chat shows with Open terminal. Conversation turns are **not capped**: they have their own
+  terminal's text, which the chat shows with Open terminal. A Live Claude sitting at a prompt (its
+  session record says `waiting`) is `needs_you`, not working; an AskUserQuestion comes back as
+  `live_question` and is answered from the chat by keystroke (`answer-prompt`), anything else shows
+  the screen. Conversation turns are **not capped**: they have their own
   admission pass (`processConversations` in `server/job-scheduler.js`) that starts them at once,
   never takes a `maxConcurrentJobs` slot and ignores a 0 pause; one turn per conversation still
   holds. `wakeAgentJobs` runs it as soon as a turn is queued. Every Claude turn (and the Live TUI)
@@ -541,7 +544,8 @@ it, because a shell-less reply profile cannot read the env var), never by a name
   pause or close leaves the chat open in state `ended` ("Terminal ended", `live_ended_at`), never
   shown as paused; Resume, a message, Pause or Close clear it, and the session is always kept. Live terminals carry
   `QALATRA_CONVERSATION_ID`/`QALATRA_SESSION_ID`, and `ask_question` takes `conversation_id`, so
-  an answer is typed back into the conversation that asked. A desktop app can run a remote server's agent in this computer's copy of its folder
+  an answer is typed back into the conversation that asked. The chat pins its open questions under its header and looks for them on
+  every connected server, since an agent's MCP may point at a different server than the one running the chat. A desktop app can run a remote server's agent in this computer's copy of its folder
   (Settings → Instances → Local copies, `QalatraInstance.localFolder`, matched by the agent's
   `relative_path`): the chat is created on the local server and listed with the remote one, and the
   client routes its calls with `setConversationHome`. Each instance can also name a local command

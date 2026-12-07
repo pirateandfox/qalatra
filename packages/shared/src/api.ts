@@ -83,14 +83,14 @@ export async function textFileExists(path: string, on?: QalatraInstance | null):
   return !!data.exists
 }
 
-export async function listWorkspaceRoots(): Promise<WorkspaceRoot[]> {
-  const active = await currentServerInstance()
+export async function listWorkspaceRoots(on?: QalatraInstance): Promise<WorkspaceRoot[]> {
+  const active = on ?? await currentServerInstance()
   const data = await httpJson(active, '/api/workspace/roots', { method: 'GET' })
   return data.roots ?? []
 }
 
-export async function listDirectory(path: string): Promise<{ path: string; entries: DirectoryEntry[] }> {
-  const active = await currentServerInstance()
+export async function listDirectory(path: string, on?: QalatraInstance): Promise<{ path: string; entries: DirectoryEntry[] }> {
+  const active = on ?? await currentServerInstance()
   const data = await httpJson(active, `/api/files/list?path=${encodeURIComponent(path)}`, { method: 'GET' })
   return { path: data.path, entries: data.entries ?? [] }
 }
@@ -102,14 +102,14 @@ export async function listTerminalSessions(on?: QalatraInstance): Promise<Termin
   return { tmux: data.tmux, sessions: data.sessions ?? [] }
 }
 
-export async function createTerminalSession(body: { title?: string; cwd?: string; taskId?: string | null; agentPath?: string | null; command?: string }): Promise<TerminalSession> {
-  const active = await currentServerInstance()
+export async function createTerminalSession(body: { title?: string; cwd?: string; taskId?: string | null; agentPath?: string | null; command?: string }, on?: QalatraInstance): Promise<TerminalSession> {
+  const active = on ?? await currentServerInstance()
   const data = await httpJson(active, '/api/terminal/sessions', { method: 'POST', body: JSON.stringify(body) })
   return data.session
 }
 
-export async function updateTerminalSession(id: string, body: { title?: string; taskId?: string | null; agentPath?: string | null }): Promise<TerminalSession> {
-  const active = await currentServerInstance()
+export async function updateTerminalSession(id: string, body: { title?: string; taskId?: string | null; agentPath?: string | null }, on?: QalatraInstance): Promise<TerminalSession> {
+  const active = on ?? await currentServerInstance()
   const data = await httpJson(active, `/api/terminal/sessions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) })
   return data.session
 }
@@ -119,8 +119,8 @@ export async function killTerminalSession(id: string): Promise<void> {
   await httpJson(active, `/api/terminal/sessions/${encodeURIComponent(id)}/kill`, { method: 'POST' })
 }
 
-export async function removeTerminalSession(id: string): Promise<void> {
-  const active = await currentServerInstance()
+export async function removeTerminalSession(id: string, on?: QalatraInstance): Promise<void> {
+  const active = on ?? await currentServerInstance()
   await httpJson(active, `/api/terminal/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 

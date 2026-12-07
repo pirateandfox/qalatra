@@ -16,7 +16,7 @@ export function ConversationBadge({ c }: { c: Conversation }) {
     <span className={`aw-badge conv-${c.state}`}>
       {c.state === 'working' && <span className="aw-spin" aria-hidden="true" />}
       {c.state === 'live' && <span className="aw-live-dot" aria-hidden="true" />}
-      {c.state === 'needs_you' ? `${c.open_questions} for you` : label}
+      {c.state === 'needs_you' && c.open_questions > 0 ? `${c.open_questions} for you` : label}
     </span>
   )
 }

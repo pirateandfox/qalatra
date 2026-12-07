@@ -4,12 +4,18 @@
 import type {
   AgentCategory, AgentDirectory, AgentProfilePatch, DirectoryAgent,
   Question, QuestionCounts, QuestionStatus,
-  Conversation, ConversationChat, ConversationMode, ConversationTask, FolderSession, QalatraInstance,
+  Conversation, ConversationChat, ConversationMode, ConversationTask, FolderSession, LiveQuestionAnswer, QalatraInstance,
 } from './types'
 import {
   canRunLocally, conversationHome, conversationPeer, currentServerInstance, enc, getActiveInstance, httpJson, jsonRequest,
   localServerInstance, v1,
 } from './runtime'
+import { createEmitter } from './emitter'
+
+// Answering or dismissing a question here changes the counts at once; badges listen so they
+// don't wait for their next poll.
+const questionsChanged = createEmitter()
+export function onQuestionsChanged(listener: () => void): () => void { return questionsChanged.on(listener) }
 
 /** v1 on a given server, or on the one the app is on. */
 function v1On(on: QalatraInstance | null | undefined, path: string, init: RequestInit = {}) {
@@ -80,6 +86,7 @@ export async function answerQuestion(id: string, answer: { choices?: string[]; t
   const on = questionHomes.get(id)
   const data = await v1On(on, `/questions/${enc(id)}/answer`, jsonRequest('POST', { choices: answer.choices ?? [], text: answer.text ?? null }))
   const question: Question = data.question
+  questionsChanged.emit()
   return (await forwardAnswer(question, on)) ?? question
 }
 
@@ -110,6 +117,7 @@ async function forwardAnswer(q: Question, answeredOn: QalatraInstance | undefine
 
 export async function withdrawQuestion(id: string, reason?: string): Promise<Question> {
   const data = await v1On(questionHomes.get(id), `/questions/${enc(id)}/withdraw`, jsonRequest('POST', { reason: reason ?? null }))
+  questionsChanged.emit()
   return data.question
 }
 
@@ -220,6 +228,21 @@ export async function fetchConversationQuestions(id: string, opts: { sessionId?:
     .sort((a, b) => a.created_at.localeCompare(b.created_at))
 }
 
+/**
+ * The same chat's questions on other servers. An agent's ask_question goes to whichever server its
+ * MCP points at (on the Mac often a cloud box, not the server running the chat), so the chat looks
+ * on every connected server for questions carrying its id or session. Each is remembered with its
+ * server so answering goes there.
+ */
+export async function fetchConversationQuestionsOn(servers: QalatraInstance[], id: string, opts: { sessionId?: string | null } = {}): Promise<Question[]> {
+  const path = `/conversations/${enc(id)}/questions${opts.sessionId ? `?session_id=${encodeURIComponent(opts.sessionId)}` : ''}`
+  const lists = await Promise.all(servers.map(on =>
+    v1On(on, path, { method: 'GET' })
+      .then(d => { const qs = (d.questions ?? []) as Question[]; for (const q of qs) questionHomes.set(q.id, on); return qs })
+      .catch(() => [] as Question[]))) // offline or older server
+  return lists.flat()
+}
+
 /** `closing: false` stops a Close in progress ("Don't close"): the chat no longer closes itself. */
 export async function updateConversation(id: string, patch: { title?: string | null; mode?: ConversationMode; linked_task_id?: string | null; closing?: false }): Promise<Conversation> {
   const data = await onConversation(id, `/conversations/${enc(id)}`, jsonRequest('PATCH', patch))
@@ -256,6 +279,12 @@ export async function clearClosedConversations(agentPath: string): Promise<numbe
 export async function openConversationTerminal(id: string): Promise<string> {
   const data = await onConversation(id, `/conversations/${enc(id)}/terminal`, jsonRequest('POST', {}))
   return data.terminal.terminal_id
+}
+
+/** Answer the question a Live terminal's Claude is waiting on (typed into the terminal for you). */
+export async function answerConversationPrompt(id: string, toolUseId: string, answers: LiveQuestionAnswer[]): Promise<Conversation> {
+  const data = await onConversation(id, `/conversations/${enc(id)}/answer-prompt`, jsonRequest('POST', { tool_use_id: toolUseId, answers }))
+  return data.conversation
 }
 
 /** Claude sessions started in a folder (terminal sessions you can continue as conversations). */

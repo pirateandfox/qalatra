@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { fetchQuestionCounts } from '../api'
-import { listServers } from './agents/AllChatsView'
+import { listServers } from './agents/servers'
 import { offsetDate, today as todayStr } from '../lib/constants'
 import {
   getActiveInstanceId,
   getHideLocalInstance,
   getInstances,
   onInstanceConfigChange,
+  onQuestionsChanged,
   setActiveInstance,
   type QalatraInstance,
 } from '../api'
@@ -54,9 +55,11 @@ function useAllOpenQuestions(enabled: boolean) {
       setCount({ open, blocking })
     }
     void load()
-    const t = setInterval(() => void load(), 60_000)
+    // Fast after an answer here (onQuestionsChanged); the poll catches questions asked elsewhere.
+    const t = setInterval(() => void load(), 15_000)
     const unsub = onInstanceConfigChange(() => void load())
-    return () => { live = false; clearInterval(t); unsub() }
+    const unsubQuestions = onQuestionsChanged(() => void load())
+    return () => { live = false; clearInterval(t); unsub(); unsubQuestions() }
   }, [enabled])
   return count
 }

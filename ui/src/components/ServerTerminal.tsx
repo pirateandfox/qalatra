@@ -287,6 +287,11 @@ export default function ServerTerminal({
     search.findNext(find.query, { ...FIND_OPTIONS, incremental: true })
   }, [find.open, find.query])
 
+  // Reconnect only when the terminal changes. Lists poll and hand over a fresh session object for
+  // the same terminal every few seconds; keyed on the object, each poll reset the screen.
+  const sessionId = session?.id ?? null
+  const titleRef = useRef(session?.title ?? '')
+  titleRef.current = session?.title ?? ''
   useEffect(() => {
     if (!termRef.current) return
     const term = termRef.current
@@ -294,12 +299,12 @@ export default function ServerTerminal({
     wsRef.current = null
     term.reset()
 
-    if (!session) {
+    if (!sessionId) {
       term.write(`\x1b[2m${emptyText}\x1b[0m`)
       return
     }
+    const id = sessionId
 
-    const activeSession = session
     term.focus()
 
     let cancelled = false
@@ -312,8 +317,8 @@ export default function ServerTerminal({
     function connect() {
       if (cancelled) return
       const isRetry = retryCount > 0
-      term.write(`\x1b[2m${isRetry ? 'Reconnecting...' : `Connecting to ${activeSession.title}...`}\x1b[0m\r\n`)
-      terminalSocketUrl(activeSession.id, term.cols || 100, term.rows || 30, instanceRef.current)
+      term.write(`\x1b[2m${isRetry ? 'Reconnecting...' : `Connecting to ${titleRef.current}...`}\x1b[0m\r\n`)
+      terminalSocketUrl(id, term.cols || 100, term.rows || 30, instanceRef.current)
         .then(url => {
           if (cancelled) return
           const ws = new WebSocket(url)
@@ -370,7 +375,7 @@ export default function ServerTerminal({
       wsRef.current?.close()
       wsRef.current = null
     }
-  }, [emptyText, reconnectKey, sendResize, session])
+  }, [emptyText, reconnectKey, sendResize, sessionId])
 
   useEffect(() => {
     setTimeout(() => {
@@ -378,7 +383,7 @@ export default function ServerTerminal({
       sendResize()
       termRef.current?.focus()
     }, 100)
-  }, [reconnectKey, sendResize, session?.id])
+  }, [reconnectKey, sendResize, sessionId])
 
   return (
     <div ref={wrapRef} className={`${className} server-terminal-wrap`}>

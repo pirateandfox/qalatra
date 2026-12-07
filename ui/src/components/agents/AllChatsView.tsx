@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  LOCAL_INSTANCE_ID, canRunLocally, fetchAgentDirectory, getActiveInstanceId, setConversationPeer, fetchConversations, getHideLocalInstance, getInstances, localServerInstance,
-  onInstanceConfigChange, setConversationHome, type Conversation, type DirectoryAgent, type QalatraInstance,
+  LOCAL_INSTANCE_ID, createTerminalSession, fetchAgentDirectory, listTerminalSessions, getActiveInstanceId, setConversationPeer, fetchConversations, getHideLocalInstance,
+  onInstanceConfigChange, setConversationHome, type Conversation, type DirectoryAgent, type QalatraInstance, type TerminalSession,
 } from '../../api'
 import ConversationView from './ConversationView'
-import { ChatRow, NewChatPicker, fallbackAgent, sortChats } from './ChatsView'
+import { ChatRow, NewChatPicker, TERMINAL_PREFIX, TerminalRow, fallbackAgent, sortChats } from './ChatsView'
+import TerminalSessionPane from './TerminalSessionPane'
 import { useLiveReload } from './useAgentWorkspace'
+import { listServers } from './servers'
 import { resolveLocalCopies, useLocalCopies, type LocalCopies } from './useLocalCopies'
 import './AgentWorkspace.css'
 
@@ -19,20 +21,11 @@ const store = (key: string, value: string | null) => {
 interface Source {
   server: QalatraInstance
   open: Conversation[]
+  /** Plain terminals on that server (a chat's own Live terminal is left out). */
+  terminals: TerminalSession[]
   error: string | null
 }
 
-/**
- * Every server this app is connected to, as one place. The list shows the instances in their tab
- * order, then this computer's own server (when its tab is shown, or when a server has a local copy
- * here, since laptop chats run on it).
- */
-export async function listServers(): Promise<QalatraInstance[]> {
-  const instances = getInstances()
-  const wantLocal = canRunLocally() && (!getHideLocalInstance() || instances.some(i => i.localFolder?.trim()))
-  const local = wantLocal ? await localServerInstance().catch(() => null) : null
-  return local ? [...instances, local] : instances
-}
 
 /**
  * All chats: open chats from every connected server in one list, the selected one on the right.
@@ -77,11 +70,16 @@ export default function AllChatsView({ onOpenOnServer }: {
     if (!servers) return
     const results = await Promise.all(servers.map(async server => {
       try {
-        const open = await fetchConversations({ status: 'open' }, server)
+        const [open, all] = await Promise.all([
+          fetchConversations({ status: 'open' }, server),
+          listTerminalSessions(server).then(r => r.sessions).catch(() => [] as TerminalSession[]),
+        ])
         for (const c of open) setConversationHome(c.id, server)
-        return { server, open, error: null }
+        const chatTerminals = new Set(open.map(c => c.live_terminal_id).filter(Boolean))
+        const terminals = all.filter(t => !chatTerminals.has(t.id) && !t.title.startsWith('💬'))
+        return { server, open, terminals, error: null }
       } catch (e) {
-        return { server, open: [] as Conversation[], error: e instanceof Error ? e.message : String(e) }
+        return { server, open: [] as Conversation[], terminals: [] as TerminalSession[], error: e instanceof Error ? e.message : String(e) }
       }
     }))
     setSources(new Map(results.map(r => [r.server.id, r])))
@@ -133,6 +131,15 @@ export default function AllChatsView({ onOpenOnServer }: {
     return list.sort((a, b) => (order.get(a.c.id) ?? 0) - (order.get(b.c.id) ?? 0))
   }, [sources])
 
+  // Terminals are selected as term:<server id>:<terminal id> (terminal ids are per server).
+  const terminalRows = useMemo(() => {
+    const list: { t: TerminalSession; server: QalatraInstance; key: string }[] = []
+    for (const s of sources.values()) for (const t of s.terminals) list.push({ t, server: s.server, key: `${TERMINAL_PREFIX}${s.server.id}:${t.id}` })
+    return list.sort((a, b) => String(b.t.lastActivityAt).localeCompare(String(a.t.lastActivityAt)))
+  }, [sources])
+  const isTerminal = !!selected?.startsWith(TERMINAL_PREFIX)
+  const currentTerminal = isTerminal ? terminalRows.find(r => r.key === selected) ?? null : null
+
   function select(id: string | null) {
     restored.current = false
     setSelectedState(id)
@@ -151,7 +158,7 @@ export default function AllChatsView({ onOpenOnServer }: {
   const errors = [...sources.values()].filter(s => s.error)
   // A remembered chat that no server lists any more (closed, deleted) is dropped, not left loading.
   useEffect(() => {
-    if (restored.current && loaded && selected && !current && errors.length === 0) select(null)
+    if (restored.current && loaded && selected && !current && !currentTerminal && errors.length === 0) select(null)
   })
 
   // New chat: pick the server first (remembered), then the agent.
@@ -163,7 +170,24 @@ export default function AllChatsView({ onOpenOnServer }: {
   const newServer = startServers.find(s => s.id === newOn) ?? startServers[0] ?? null
   const newCopies = useLocalCopies(newServer ? directories.get(newServer.id) ?? null : null, newServer)
 
-  const rightPane = !picking && selected && !current
+  async function openTerminal(cwd: string, title: string, agentPath: string | null) {
+    if (!newServer) throw new Error('No server to open it on.')
+    const session = await createTerminalSession({ cwd, title, agentPath }, newServer)
+    const key = `${TERMINAL_PREFIX}${newServer.id}:${session.id}`
+    setSources(prev => {
+      const next = new Map(prev)
+      const src = next.get(newServer.id)
+      if (src) next.set(newServer.id, { ...src, terminals: [session, ...src.terminals] })
+      return next
+    })
+    select(key)
+    refresh()
+  }
+
+  const rightPane = !picking && currentTerminal
+    ? <TerminalSessionPane key={currentTerminal.key} session={currentTerminal.t} on={currentTerminal.server} backLabel="All chats"
+        onBack={() => select(null)} onEnded={() => { select(null); refresh() }} onRenamed={refresh} />
+    : !picking && selected && !current
     // Remembered or just started: the chat shows once the next list load includes it.
     ? <div className="aw-page"><div className="aw-empty">Loading…</div></div>
     : picking || !current
@@ -176,6 +200,7 @@ export default function AllChatsView({ onOpenOnServer }: {
           server={newServer ?? undefined}
           onCancel={current ? () => setPicking(false) : undefined}
           onStarted={id => { select(id); refresh() }}
+          onOpenTerminal={openTerminal}
         >
           {startServers.length > 1 && (
             <div className="aw-run-on">
@@ -205,7 +230,7 @@ export default function AllChatsView({ onOpenOnServer }: {
 
   return (
     <div className="aw-chats-wrap">
-    <div className={`aw-chats${current || picking ? ' has-selection' : ''}`}>
+    <div className={`aw-chats${current || currentTerminal || picking ? ' has-selection' : ''}`}>
       <aside className="aw-chats-list" aria-label="All chats">
         <div className="aw-chats-head">
           <h1 className="aw-chats-title">All chats</h1>
@@ -226,6 +251,11 @@ export default function AllChatsView({ onOpenOnServer }: {
           {shown.map(({ c, server }) => (
             <ChatRow key={c.id} c={c} agent={agentFor(server.id, c.agent_path)} server={server}
               on={c.id === current?.c.id && !picking} onPick={() => select(c.id)} />
+          ))}
+          {terminalRows.length > 0 && <div className="aw-dim aw-small aw-chats-group">Terminals</div>}
+          {terminalRows.map(({ t, server, key }) => (
+            <TerminalRow key={key} t={t} server={server} on={key === selected && !picking}
+              agent={t.agentPath ? agentMaps.get(server.id)?.get(t.agentPath) ?? null : null} onPick={() => select(key)} />
           ))}
         </div>
       </aside>

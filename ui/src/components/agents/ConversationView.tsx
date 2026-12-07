@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import {
-  closeConversation, conversationHome, fetchConversationChat, fetchConversationQuestions, listTerminalSessions, openConversationTerminal,
+  closeConversation, conversationHome, conversationPeer, currentServerInstance, fetchConversationChat, fetchConversationQuestions, fetchConversationQuestionsOn, listTerminalSessions, onQuestionsChanged, openConversationTerminal,
   pauseConversation, reopenConversation, sendConversationMessage, subscribeServerEvents, updateConversation,
   type ChatItem, type ConversationChat, type DirectoryAgent, type QalatraInstance, type Question, type TerminalSession, type ToolCall,
 } from '../../api'
@@ -8,12 +8,13 @@ import AgentAvatar from './AgentAvatar'
 import ChatMarkdown, { LinkedText, type OpenPath } from './ChatMarkdown'
 import { openChatPath } from './openChatPath'
 import { ConversationBadge } from './ConversationList'
-import QuestionCard from './QuestionCard'
+import LiveQuestionCard from './LiveQuestionCard'
 import ConversationTasks from './ConversationTasks'
+import ChatQuestions from './ChatQuestions'
+import { listServers } from './servers'
 import ChatComposer from './ChatComposer'
 import LocationBadge from './LocationBadge'
 import { splitAttachments } from './chatAttachments'
-import { getNudgeHours } from './agentIdentity'
 import { relativeTime } from './useAgentWorkspace'
 import FindBar from '../FindBar'
 import { isFindKey, TERMINAL_FIND_EVENT } from '../findKey'
@@ -37,6 +38,9 @@ interface Props {
 
 const PAGE = 150
 
+/** Servers store SQLite ("2026-12-07 13:48:37", UTC) or ISO times; compare them as instants. */
+const askedAt = (q: Question) => Date.parse(q.created_at.includes('T') ? q.created_at : `${q.created_at.replace(' ', 'T')}Z`)
+
 /** One conversation: the chat (from Claude's transcript), its questions, a composer, and the raw terminal. */
 export default function ConversationView({ conversationId, agent, onBack, onSelectTask: selectTask, backLabel, onOpenAgent }: Props) {
   const onSelectTask = selectTask ? (taskId: string, on?: QalatraInstance) => selectTask(taskId, on, conversationId) : undefined
@@ -47,6 +51,8 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
   const [items, setItems] = useState<ChatItem[]>([])
   const [start, setStart] = useState(0)
   const [questions, setQuestions] = useState<Question[]>([])
+  // The same chat's questions on other connected servers (where the agent's MCP may point).
+  const [elsewhere, setElsewhere] = useState<Question[]>([])
   const [error, setError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -108,9 +114,11 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
 
   // Poll fast while something runs, slowly otherwise; the event stream nudges in between.
   useEffect(() => {
-    const t = setInterval(() => void load('poll'), active ? 2000 : 12000)
+    // Fast while Claude waits at a prompt too, so an answer given in the terminal clears it here.
+    const fast = active || !!conv?.waiting_prompt
+    const t = setInterval(() => void load('poll'), fast ? 2000 : 12000)
     return () => clearInterval(t)
-  }, [active, load])
+  }, [active, conv?.waiting_prompt, load])
   useEffect(() => {
     let unsub = () => {}
     try {
@@ -120,6 +128,26 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
     } catch { /* polling covers it */ }
     return () => unsub()
   }, [conversationId, load])
+
+  // Look on the other servers every 15 s, and at once when a question changes anywhere.
+  const sessionId = conv?.session_id ?? null
+  useEffect(() => {
+    setElsewhere([])
+    let live = true
+    const look = async () => {
+      try {
+        const own = new Set([(home ?? await currentServerInstance()).url, conversationPeer(conversationId)?.url])
+        const others = (await listServers()).filter(s => !own.has(s.url))
+        if (!others.length) return
+        const found = await fetchConversationQuestionsOn(others, conversationId, { sessionId })
+        if (live) setElsewhere(found)
+      } catch { /* the next look retries */ }
+    }
+    void look()
+    const t = setInterval(() => void look(), 15000)
+    const unsub = onQuestionsChanged(() => void look())
+    return () => { live = false; clearInterval(t); unsub() }
+  }, [conversationId, home, sessionId])
 
   // Keep the view pinned to the newest message unless Justin scrolled up to read.
   useLayoutEffect(() => {
@@ -160,11 +188,6 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
   }, [view, showFind])
   useEffect(() => { if (view !== 'chat') hideFind() }, [view, hideFind])
 
-  function jumpToQuestion() {
-    const el = scroller.current?.querySelector('.aw-chat-questions')
-    el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
-
   async function loadEarlier() {
     const el = scroller.current
     const before = el ? el.scrollHeight - el.scrollTop : 0
@@ -194,8 +217,13 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
     })
   }
 
-  const openQuestions = questions.filter(q => q.status === 'open')
-  const answered = questions.filter(q => q.status === 'answered')
+  const allQuestions = useMemo(() => {
+    const seen = new Set<string>()
+    return [...questions, ...elsewhere]
+      .filter(q => !seen.has(q.id) && !!seen.add(q.id))
+      .sort((a, b) => askedAt(a) - askedAt(b))
+  }, [questions, elsewhere])
+  const openQuestions = allQuestions.filter(q => q.status === 'open')
 
   if (error && !chat) {
     return <div className="aw-page"><button type="button" className="aw-back aw-conv-back" onClick={onBack}>‹ {back}</button><div className="aw-error" role="alert">Could not load this conversation: {error}</div></div>
@@ -284,6 +312,10 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
         </div>
         {actionError && <div className="aw-error" role="alert">{actionError}</div>}
         {showTasks && <ConversationTasks conv={conv} onSelectTask={onSelectTask} onClose={() => setShowTasks(false)} />}
+        {view === 'chat' && (
+          <ChatQuestions questions={openQuestions} agentName={agent.name} initials={agent.initials} hue={agent.hue}
+            onChanged={() => void load('poll')} />
+        )}
       </header>
 
       {view === 'terminal' ? (
@@ -322,16 +354,22 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
             {start > 0 && (
               <button type="button" className="aw-btn ghost aw-self-center" onClick={() => void loadEarlier()}>Load earlier ({start} more)</button>
             )}
+            {chat.live_question && (
+              <LiveQuestionCard key={chat.live_question.id} conversationId={conversationId} question={chat.live_question}
+                onAnswered={() => void load('poll')} onOpenTerminal={() => void showTerminal()} />
+            )}
             {chat.live_screen && (
               <div className="aw-problem aw-live-screen" role="status">
                 <strong>
-                  {chat.live_screen.reason === 'no_claude' ? 'Claude isn’t running in this conversation’s terminal.'
+                  {chat.live_screen.reason === 'prompt' ? 'Claude is waiting for you in the terminal.'
+                    : chat.live_screen.reason === 'no_claude' ? 'Claude isn’t running in this conversation’s terminal.'
                     : chat.live_screen.reason === 'not_started' ? 'Claude’s terminal is waiting for you.'
                     : 'Claude hasn’t picked up your message.'}
                 </strong>
                 <span className="aw-dim aw-small">
                   {chat.live_screen.reason === 'no_claude'
                     ? 'It may have exited or stopped at a prompt. This is what the terminal shows:'
+                    : chat.live_screen.reason === 'prompt' ? 'It stopped at a prompt that only the terminal can answer:'
                     : 'It may be asking something in the terminal. This is what it shows:'}
                 </span>
                 <pre>{chat.live_screen.text}</pre>
@@ -373,20 +411,11 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
                 <button type="button" className="aw-btn soft aw-self-start" disabled={busy === 'terminal'} onClick={() => void showTerminal()}>Resume</button>
               </div>
             )}
-            {(openQuestions.length > 0 || answered.length > 0) && (
-              <div className="aw-chat-questions">
-                {[...answered.slice(-2), ...openQuestions].map(q => (
-                  <QuestionCard key={q.id} question={q} agentName={agent.name} initials={agent.initials} hue={agent.hue}
-                    nudgeHours={getNudgeHours()} compact onChanged={() => void load('poll')} />
-                ))}
-              </div>
-            )}
           </div>
           </div>
           {linkNotice && <div className="aw-link-notice" role="status">{linkNotice}</div>}
           <div className="aw-chat-jumps">
             {!atBottom && <button type="button" className="aw-pill-btn" onClick={jumpToLatest}>↓ Latest</button>}
-            {openQuestions.length > 0 && <button type="button" className="aw-pill-btn attention" onClick={jumpToQuestion}>{openQuestions.length} unanswered</button>}
           </div>
           <ChatComposer
             conversationId={conv.id}

@@ -215,7 +215,7 @@ export function summarizeTool(name, input = {}) {
 }
 
 function emptyState() {
-  return { size: 0, mtimeMs: 0, offset: 0, carry: '', items: [], pending: new Map(), title: null, lastAt: null, open: false }
+  return { size: 0, mtimeMs: 0, offset: 0, carry: '', items: [], pending: new Map(), asking: new Map(), title: null, lastAt: null, open: false }
 }
 
 function pushTools(state, call, at) {
@@ -231,6 +231,24 @@ function pushTools(state, call, at) {
 // A compaction writes a boundary and a summary; show one marker.
 function pushCompact(state, at) {
   if (state.items[state.items.length - 1]?.kind !== 'compact') state.items.push({ kind: 'compact', at })
+}
+
+/**
+ * AskUserQuestion's questions, trimmed to what the chat shows. In a Live terminal the tool waits
+ * for a keypress, and the transcript holds the whole question from the moment it is asked; without
+ * this the chat could only show an unfinished tool call and a spinner.
+ */
+function askedQuestions(input) {
+  const list = Array.isArray(input?.questions) ? input.questions : []
+  return list.slice(0, 8).map(q => ({
+    question: String(q?.question ?? '').slice(0, 2000),
+    header: q?.header ? String(q.header).slice(0, 60) : null,
+    multi_select: q?.multiSelect === true,
+    options: (Array.isArray(q?.options) ? q.options : []).slice(0, 8).map(o => ({
+      label: String(o?.label ?? '').slice(0, 500),
+      description: o?.description ? String(o.description).slice(0, 1000) : null,
+    })),
+  })).filter(q => q.question && q.options.length)
 }
 
 function applyRecord(state, o) {
@@ -261,6 +279,7 @@ function applyRecord(state, o) {
           state.pending.get(b.tool_use_id).ok = !b.is_error
           state.pending.delete(b.tool_use_id)
         }
+        if (b?.type === 'tool_result' && b.tool_use_id) state.asking.delete(b.tool_use_id)
       }
     }
     if (o.isMeta) return
@@ -280,6 +299,10 @@ function applyRecord(state, o) {
       } else if (b?.type === 'tool_use') {
         const call = { name: b.name, summary: summarizeTool(b.name, b.input), ok: null }
         if (b.id) state.pending.set(b.id, call)
+        if (b.id && b.name === 'AskUserQuestion') {
+          const questions = askedQuestions(b.input)
+          if (questions.length) state.asking.set(b.id, { id: b.id, at, questions })
+        }
         pushTools(state, call, at)
       }
     }
@@ -358,6 +381,8 @@ export function readTranscript(sessionId, { cwd = null, limit = 150, before = nu
     turn_open: state.open,
     // When the newest message from the person was recorded, whatever page was asked for.
     last_user_at: state.lastUserAt ?? null,
+    // An AskUserQuestion still waiting for its answer (newest), or null.
+    asking: [...state.asking.values()].pop() ?? null,
     modified_at: new Date(state.mtimeMs).toISOString(),
   }
 }

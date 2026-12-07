@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  fetchAgentDirectory, fetchConversations, fetchInstanceInfo, fetchQuestionCounts, fetchQuestions, onInstanceConfigChange,
+  fetchAgentDirectory, fetchConversations, fetchInstanceInfo, fetchQuestionCounts, fetchQuestions, onInstanceConfigChange, onQuestionsChanged,
   subscribeServerEvents,
   type AgentDirectory, type Conversation, type InstanceInfo, type Question, type QuestionCounts,
 } from '../../api'
@@ -27,8 +27,10 @@ export function useLiveReload(load: () => Promise<void> | void, pollMs = 20_000)
     try {
       unsub = subscribeServerEvents(e => { if (e.type && WORKSPACE_EVENTS.has(e.type)) bump() })
     } catch { /* no event stream: polling still runs */ }
+    // An answer given in this app (any server) reloads at once, without waiting on the stream.
+    const unsubQuestions = onQuestionsChanged(bump)
     const poll = setInterval(() => void ref.current(), pollMs)
-    return () => { unsub(); clearInterval(poll); if (timer) clearTimeout(timer) }
+    return () => { unsub(); unsubQuestions(); clearInterval(poll); if (timer) clearTimeout(timer) }
   }, [pollMs])
   return useCallback(() => void ref.current(), [])
 }
@@ -150,4 +152,23 @@ export function useConversations(agentPath: string, includeClosed = false) {
   // Refetch when the closed section is opened.
   useEffect(() => { refresh() }, [includeClosed, refresh])
   return { open, closed, error, refresh }
+}
+
+/**
+ * Keep a list's order steady while it is on screen: items already shown keep their places, new
+ * ones join at the end, and gone ones drop out. The first load uses the order given. For inboxes
+ * that poll (questions), where re-sorting each poll moved the card being answered out from under you.
+ */
+export function useArrivalOrder<T>(items: T[], keyOf: (item: T) => string): T[] {
+  const [order, setOrder] = useState<string[]>([])
+  const byKey = useMemo(() => new Map(items.map(i => [keyOf(i), i])), [items, keyOf])
+  const next = useMemo(() => {
+    const kept = order.filter(k => byKey.has(k))
+    const seen = new Set(kept)
+    return [...kept, ...items.map(keyOf).filter(k => !seen.has(k))]
+  }, [order, byKey, items, keyOf])
+  useEffect(() => {
+    if (next.length !== order.length || next.some((k, i) => k !== order[i])) setOrder(next)
+  }, [next, order])
+  return next.map(k => byKey.get(k)!)
 }

@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { fetchConversations, getActiveInstance, setConversationHome, type Conversation, type DirectoryAgent, type QalatraInstance } from '../../api'
+import {
+  createTerminalSession, fetchConversations, getActiveInstance, listTerminalSessions, setConversationHome,
+  type Conversation, type DirectoryAgent, type QalatraInstance, type TerminalSession,
+} from '../../api'
 import AgentAvatar from './AgentAvatar'
 import AgentsView from './AgentsView'
 import ConversationView from './ConversationView'
+import FolderPicker from './FolderPicker'
+import TerminalSessionPane from './TerminalSessionPane'
 import { ConversationBadge, NewConversation } from './ConversationList'
 import LocationBadge from './LocationBadge'
 import { activeBackendKey } from '../../lib/nav'
@@ -52,6 +57,10 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
   const [laptopError, setLaptopError] = useState<string | null>(null)
   // The copies the laptop list was last loaded for: it counts as loaded only for the current ones.
   const [laptopLoadedFor, setLaptopLoadedFor] = useState<LocalCopies | null | undefined>(undefined)
+  // Plain terminals (tmux shells) on this server, listed under the chats. A chat's own Live
+  // terminal belongs to the chat and is left out.
+  const [terminals, setTerminals] = useState<TerminalSession[]>([])
+  const [terminalsLoaded, setTerminalsLoaded] = useState(false)
 
   const refresh = useLiveReload(async () => {
     const loadLaptop = async () => {
@@ -82,7 +91,10 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
         setError(e instanceof Error ? e.message : String(e))
       }
     }
-    await Promise.all([loadHere(), loadLaptop()])
+    const loadTerminals = async () => {
+      try { setTerminals((await listTerminalSessions()).sessions) } catch { /* no tmux here: no terminals */ } finally { setTerminalsLoaded(true) }
+    }
+    await Promise.all([loadHere(), loadLaptop(), loadTerminals()])
   }, 10_000)
   useEffect(() => { refresh() }, [showClosed, copies, refresh])
 
@@ -113,6 +125,17 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
     return agents.get(remote ?? path) ?? fallbackAgent(path)
   }
 
+  const chatTerminalIds = useMemo(() => new Set([...(open ?? []), ...closed].map(c => c.live_terminal_id).filter(Boolean)), [open, closed])
+  const plainTerminals = useMemo(() => terminals.filter(t => !chatTerminalIds.has(t.id) && !t.title.startsWith('💬')), [terminals, chatTerminalIds])
+  const selectedTerminal = selected?.startsWith(TERMINAL_PREFIX) ? plainTerminals.find(t => t.id === selected.slice(TERMINAL_PREFIX.length)) ?? null : null
+
+  async function openTerminal(cwd: string, title: string, agentPath: string | null) {
+    const session = await createTerminalSession({ cwd, title, agentPath })
+    setTerminals(list => [session, ...list.filter(t => t.id !== session.id)])
+    select(TERMINAL_PREFIX + session.id)
+    refresh()
+  }
+
   const allOpen = useMemo(() => (open ? [...open, ...laptopOpen] : null), [open, laptopOpen])
   const allClosed = useMemo(() => [...closed, ...laptopClosed].sort((a, b) => (b.closed_at ?? '').localeCompare(a.closed_at ?? '')), [closed, laptopClosed])
   const sorted = useMemo(() => sortChats(allOpen ?? []), [allOpen])
@@ -131,9 +154,11 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
   const listsLoaded = open !== null && copiesReady && (!copies || laptopLoadedFor === copies)
   // A remembered chat that isn't in the lists (deleted, or closed with Closed folded away) is
   // dropped rather than opened as an error. One picked in this visit (from Questions, say) opens.
+  const isTerminal = !!selected?.startsWith(TERMINAL_PREFIX)
   useEffect(() => {
-    if (restored.current && listsLoaded && selected && !current && !error && !laptopError) select(null)
-  }, [listsLoaded, selected, current, error, laptopError])
+    if (restored.current && listsLoaded && selected && !isTerminal && !current && !error && !laptopError) select(null)
+    if (restored.current && terminalsLoaded && isTerminal && !selectedTerminal) select(null)
+  }, [listsLoaded, terminalsLoaded, selected, isTerminal, selectedTerminal, current, error, laptopError])
 
   if (showDirectory) {
     return (
@@ -158,9 +183,15 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
         copies={copies}
         onCancel={selected ? () => setPicking(false) : undefined}
         onStarted={id => { select(id); refresh() }}
+        onOpenTerminal={openTerminal}
         onAllAgents={() => setShowDirectory(true)}
       />
     )
+    : isTerminal
+      ? selectedTerminal
+        ? <TerminalSessionPane key={selectedTerminal.id} session={selectedTerminal} onBack={() => select(null)}
+            onEnded={() => { select(null); refresh() }} onRenamed={refresh} />
+        : <div className="aw-page"><div className="aw-empty">{terminalsLoaded ? 'This terminal is gone.' : 'Loading…'}</div></div>
     : !current && (!listsLoaded || restored.current)
       ? <div className="aw-page"><div className="aw-empty">Loading…</div></div>
       : (
@@ -198,6 +229,15 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
           {shownOpen.map(c => (
             <ChatRow key={c.id} c={c} agent={agentFor(c.agent_path)} laptop={laptopIds.has(c.id)} on={c.id === selected && !picking} onPick={() => select(c.id)} />
           ))}
+          {plainTerminals.length > 0 && (
+            <>
+              <div className="aw-dim aw-small aw-chats-group">Terminals</div>
+              {plainTerminals.map(t => (
+                <TerminalRow key={t.id} t={t} on={selected === TERMINAL_PREFIX + t.id && !picking} agent={t.agentPath ? agents.get(t.agentPath) ?? null : null}
+                  onPick={() => select(TERMINAL_PREFIX + t.id)} />
+              ))}
+            </>
+          )}
           <button type="button" className="aw-link aw-small aw-chats-closed-toggle" aria-expanded={showClosed} onClick={() => setShowClosed(s => !s)}>
             {showClosed ? '▾ Closed' : '▸ Closed'}
           </button>
@@ -214,6 +254,29 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
       <section className="aw-chats-pane">{rightPane}</section>
     </div>
     </div>
+  )
+}
+
+export const TERMINAL_PREFIX = 'term:'
+
+/** A plain terminal in the chats list. */
+export function TerminalRow({ t, agent, server, on, onPick }: { t: TerminalSession; agent: DirectoryAgent | null; server?: QalatraInstance; on: boolean; onPick: () => void }) {
+  const folder = t.cwd.split('/').filter(Boolean).pop() ?? t.cwd
+  return (
+    <button type="button" className={`aw-chat-item aw-term-item${on ? ' is-on' : ''}`} aria-current={on ? 'true' : undefined} onClick={onPick} title={t.cwd}>
+      <span className="aw-term-icon" aria-hidden="true">⌨</span>
+      <span className="aw-chat-item-main">
+        <span className="aw-chat-item-top">
+          <span className="aw-chat-item-title">{t.title}</span>
+          <span className="aw-dim aw-small aw-chat-item-when">{relativeTime(t.lastActivityAt)}</span>
+        </span>
+        <span className="aw-chat-item-sub">
+          <span className="aw-dim aw-small aw-chat-item-agent">{agent?.name ?? folder}</span>
+          {server && <span className="aw-chat-item-server">{server.id === 'local-server' ? '💻 Laptop' : `☁ ${server.name}`}</span>}
+          {t.status !== 'running' && <span className="aw-badge">Ended</span>}
+        </span>
+      </span>
+    </button>
   )
 }
 
@@ -244,7 +307,7 @@ export function ChatRow({ c, agent, laptop = false, server, on, onPick }: {
 /** Right pane when starting a chat: pick an agent, then the usual new-conversation form. */
 const RUN_ON_KEY = 'qalatra.chats.runOn'
 
-export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onStarted, onAllAgents, children }: {
+export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onStarted, onOpenTerminal, onAllAgents, children }: {
   agents: DirectoryAgent[] | null
   hasChats: boolean
   copies: LocalCopies | null
@@ -252,12 +315,26 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
   server?: QalatraInstance
   onCancel?: () => void
   onStarted: (id: string) => void
+  /** Offer "Terminal" too: a plain shell in an agent's folder (one click) or any folder. */
+  onOpenTerminal?: (cwd: string, title: string, agentPath: string | null) => Promise<void>
   onAllAgents?: () => void
   /** Shown above the agent list (All chats: which server to start on). */
   children?: ReactNode
 }) {
   const [query, setQuery] = useState('')
   const [agent, setAgent] = useState<DirectoryAgent | null>(null)
+  // Chat is the default every time; Terminal and another folder are the rarer paths.
+  const [kind, setKind] = useState<'chat' | 'terminal'>('chat')
+  const [pickingFolder, setPickingFolder] = useState(false)
+  const [opening, setOpening] = useState(false)
+  const [openError, setOpenError] = useState<string | null>(null)
+  async function terminalIn(cwd: string, title: string, agentPath: string | null) {
+    if (!onOpenTerminal || opening) return
+    setOpening(true); setOpenError(null)
+    try { await onOpenTerminal(cwd, title, agentPath) } catch (e) { setOpenError(e instanceof Error ? e.message : String(e)) } finally { setOpening(false) }
+  }
+  const choose = (a: DirectoryAgent) => (kind === 'terminal' ? void terminalIn(a.path, a.name, a.path) : setAgent(a))
+  const folderName = (p: string) => p.split('/').filter(Boolean).pop() ?? p
   const [runOn, setRunOnState] = useState<'server' | 'laptop'>(() => (stored(RUN_ON_KEY) === 'laptop' ? 'laptop' : 'server'))
   const setRunOn = (v: 'server' | 'laptop') => { setRunOnState(v); store(RUN_ON_KEY, v === 'laptop' ? v : null) }
   const time = (a: DirectoryAgent) => (a.last_activity ? Date.parse(a.last_activity.replace(' ', 'T') + (/[Z+]/.test(a.last_activity) ? '' : 'Z')) || 0 : 0)
@@ -315,13 +392,33 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
   return (
     <div className="aw-page aw-picker">
       <div className="aw-picker-head">
-        <h2 className="aw-h2">{hasChats ? 'Start a chat' : 'Start your first chat'}</h2>
+        <h2 className="aw-h2">{kind === 'terminal' ? 'Open a terminal' : hasChats ? 'Start a chat' : 'Start your first chat'}</h2>
+        {onOpenTerminal && (
+          <div className="aw-segmented small" role="radiogroup" aria-label="Start">
+            <button type="button" role="radio" aria-checked={kind === 'chat'} className={kind === 'chat' ? 'is-on' : ''} onClick={() => { setKind('chat'); setPickingFolder(false) }}>Chat</button>
+            <button type="button" role="radio" aria-checked={kind === 'terminal'} className={kind === 'terminal' ? 'is-on' : ''} onClick={() => { setKind('terminal'); setPickingFolder(false) }}>Terminal</button>
+          </div>
+        )}
         {onCancel && <button type="button" className="aw-btn ghost" onClick={onCancel}>Cancel</button>}
       </div>
       {children}
+      {kind === 'terminal' && <div className="aw-dim aw-small">A shell in the agent's folder. It keeps running after you leave it.</div>}
+      {openError && <div className="aw-error" role="alert">{openError}</div>}
+      {pickingFolder && (
+        <FolderPicker
+          on={server}
+          action={kind === 'terminal' ? 'Open terminal here' : 'Chat here'}
+          onCancel={() => setPickingFolder(false)}
+          onPick={path => {
+            setPickingFolder(false)
+            if (kind === 'terminal') void terminalIn(path, folderName(path), null)
+            else setAgent(fallbackAgent(path))
+          }}
+        />
+      )}
       <input className="aw-input" type="search" autoFocus placeholder="Find an agent" aria-label="Find an agent"
         value={query} onChange={e => setQuery(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Enter' && list.length === 1) setAgent(list[0]) }} />
+        onKeyDown={e => { if (e.key === 'Enter' && list.length === 1) choose(list[0]) }} />
       {!agents && <div className="aw-dim aw-small">Loading agents…</div>}
       {agents && list.length === 0 && (
         <div className="aw-dim aw-small">
@@ -336,7 +433,7 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
           {g.label && <h3 className="aw-h3">{g.label}</h3>}
           <div className="aw-picker-grid">
             {g.items.map(a => (
-              <button key={a.path} type="button" className="aw-picker-item" style={{ '--hue': a.hue } as CSSProperties} onClick={() => setAgent(a)}>
+              <button key={a.path} type="button" className="aw-picker-item" style={{ '--hue': a.hue } as CSSProperties} disabled={opening} onClick={() => choose(a)}>
                 <AgentAvatar initials={a.initials} hue={a.hue} image={a.avatar} size={36} tilt={false} />
                 <span className="aw-picker-item-main">
                   <span className="aw-picker-item-name">{a.favorite ? '★ ' : ''}{a.name}</span>
@@ -348,6 +445,11 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
           </div>
         </div>
       ))}
+      {!pickingFolder && (
+        <button type="button" className="aw-link aw-small aw-self-start" onClick={() => setPickingFolder(true)}>
+          {kind === 'terminal' ? 'Open a terminal in another folder…' : 'Chat in another folder…'}
+        </button>
+      )}
     </div>
   )
 }

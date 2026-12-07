@@ -1,5 +1,43 @@
 # Qalatra — Evolution Notes
 
+## A chat's questions are pinned at its top, from any server (2026-12-07)
+
+A chat already listed the questions its agent asked (ask_question with its conversation id or
+session), but only from the server running the chat. On the Mac the agents' MCP usually points at a
+cloud box, so those questions landed there and the chat never showed them: you had to go to
+Questions. The chat now also asks every other connected server for its questions
+(`fetchConversationQuestionsOn`, every 15 s and whenever a question changes), and answers go to the
+server that holds each one. Open questions sit pinned under the chat's header (`ChatQuestions`), one
+at a time, oldest first, with "1 of N" arrows and Hide; answering moves on to the next. Answered ones are not
+repeated as cards: the answer is already in the chat, where it was given ("Answered “…”"). `listServers` moved to
+`ui/src/components/agents/servers.ts`.
+
+## Terminals and other folders in the Chats list (2026-12-07)
+
+The Chats screen now lists plain terminals (tmux shells on this server) in a "Terminals" group
+under the open chats. Selecting one shows only the terminal, with rename and End; a chat's own Live
+terminal stays with its chat and is left out of the group. Starting stays agent-first: New chat
+opens the agent grid as before, with a Chat / Terminal toggle that always starts on Chat. In
+Terminal mode one click on an agent opens a shell in its folder. A quiet "…in another folder" link
+under the grid opens a folder browser (inside the server's workspace roots) for a Claude chat or a
+terminal anywhere; a chat in a non-agent folder already worked on the server and is shown under the
+folder's name. All chats does the same across servers: each server's terminals are listed with
+its badge, and a new one opens on the server picked for New chat.
+
+## A Live chat shows Claude's questions instead of spinning (2026-12-07)
+
+When Claude in a Live terminal stopped at a prompt (an AskUserQuestion picker, a permission or plan
+approval), the chat only saw an unfinished tool call and showed "Working" until someone opened the
+terminal. Claude Code marks its session record `status: "waiting"` while a prompt is up, so the chat
+now shows `needs_you` ("Waiting on you") instead. An AskUserQuestion is in the transcript from the
+moment it is asked, so the chat shows it as a card (`live_question`) whose options are clickable:
+`POST /conversations/:id/answer-prompt` types the answer into the picker (an option's number picks
+it; the number after the last option is "Type something", then the text and Enter; a several-question
+form ends with 1 to submit, all checked against the real TUI). It refuses unless that exact question
+is still waiting, so a stale click can't type into whatever is on screen. Multi-select questions and
+prompts that aren't in the transcript show the terminal's screen with Open terminal (`live_screen`
+reason `prompt`). Covered by `scripts/test-conversation-live-question.mjs`.
+
 ## A Live terminal that ends unexpectedly says so (2026-12-06)
 
 When a Live chat's terminal went away without being paused or closed (it exited, crashed, or Claude

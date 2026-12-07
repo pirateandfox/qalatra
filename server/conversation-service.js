@@ -224,18 +224,22 @@ export function createConversationService(ctx) {
         if (t.last_activity_at && t.last_activity_at > lastActivity) lastActivity = t.last_activity_at
       }
     }
-    const busy = live && liveClaude(conv)?.status === 'busy'
+    const claudeStatus = live ? liveClaude(conv)?.status ?? null : null
+    const busy = claudeStatus === 'busy'
+    // Claude Code marks a session 'waiting' while its TUI sits at a prompt (a question, a permission
+    // or plan approval). The turn is still open, but nothing happens until someone answers it.
+    const waitingPrompt = claudeStatus === 'waiting'
     const working = conv.running_turns > 0 || conv.queued_turns > 0 || (live && (turnOpen || busy))
     // The terminal went away without a pause or close: right away when it's gone, and after the
     // minute sweep has cleared the link (live_ended_at). Not a pause, so it isn't shown as one.
     const ended = !live && conv.mode === 'live' && Boolean(conv.live_ended_at || conv.live_terminal_id)
     const state = conv.status === 'closed' ? 'closed'
-      : conv.open_questions > 0 ? 'needs_you'
+      : conv.open_questions > 0 || waitingPrompt ? 'needs_you'
       : working ? 'working'
       : live ? 'live'
       : ended ? 'ended'
       : 'paused'
-    return { ...conv, live_running: live, turn_open: turnOpen, state, last_activity_at: lastActivity }
+    return { ...conv, live_running: live, turn_open: turnOpen, waiting_prompt: waitingPrompt, state, last_activity_at: lastActivity }
   }
 
   async function get(id, opts) {
@@ -371,6 +375,7 @@ export function createConversationService(ctx) {
       ],
       last_problem: problemOf(jobs[0]),
       live_screen: live.screen,
+      live_question: live.question,
     }
   }
 
@@ -395,7 +400,7 @@ export function createConversationService(ctx) {
    * usually a prompt waiting for a keypress (trust this folder, a login, a permission question).
    */
   function liveView(conv, t, claude) {
-    if (!liveRunning(conv)) { liveSent.delete(conv.id); return { pending: null, screen: null } }
+    if (!liveRunning(conv)) { liveSent.delete(conv.id); return { pending: null, screen: null, question: null } }
     const sent = liveSent.get(conv.id) ?? null
     const lastUserAt = Date.parse(t?.last_user_at ?? '') || 0
     const delivered = sent && lastUserAt >= sent.at - 5_000
@@ -404,14 +409,59 @@ export function createConversationService(ctx) {
     const pending = waiting ? { job_id: `live-${waiting.at}`, text: waiting.text, status: 'sent', kind: waiting.kind } : null
     // Claude takes a few seconds to start and write its records; don't flash the screen meanwhile.
     const settled = !sent || Date.now() - sent.at > 6_000
-    const stuck = !settled ? null
+    // Waiting at a prompt. An AskUserQuestion is in the transcript, so the chat can show it and
+    // answer it; anything else (a permission or plan prompt) is only on the screen.
+    const atPrompt = claude?.status === 'waiting'
+    const question = atPrompt && t?.asking && answerable(t.asking) ? t.asking : null
+    if (question) return { pending, screen: null, question }
+    const stuck = atPrompt ? 'prompt'
+      : !settled ? null
       : !claude ? 'no_claude'
       : !t ? 'not_started'
       : waiting && Date.now() - waiting.at > 8_000 && claude.status !== 'busy' ? 'not_received'
       : null
-    if (!stuck) return { pending, screen: null }
+    if (!stuck) return { pending, screen: null, question: null }
     const text = terminalManager?.captureScreen?.(conv.live_terminal_id) ?? ''
-    return { pending, screen: text ? { reason: stuck, text } : null }
+    return { pending, screen: text ? { reason: stuck, text } : null, question: null }
+  }
+
+  // The keys below are what Claude Code's question picker takes (checked against the TUI): an
+  // option's number picks it, the number after the last option is "Type something", and a
+  // several-question form ends on a review screen whose option 1 submits. Multi-select questions
+  // toggle instead of picking, so those are left to the terminal.
+  function answerable(asking) {
+    return asking.questions.every(q => !q.multi_select && q.options.length + 1 <= 9)
+  }
+
+  /**
+   * Answer the AskUserQuestion a Live terminal is waiting on. `answers` has one entry per question:
+   * { option: <index> } or { text: '<own answer>' }. Refused unless that exact question is still
+   * the one waiting, so a stale click can't type digits into whatever is on screen now.
+   */
+  async function answerPrompt(id, { tool_use_id: toolUseId, answers } = {}) {
+    const conv = await dbCall('getConversationDb', id)
+    if (!liveRunning(conv)) throw fail(409, 'The terminal is not running.')
+    const claude = liveClaude(conv)
+    const t = transcriptFor(conv, { limit: 1 })
+    const asking = t?.asking
+    if (claude?.status !== 'waiting' || !asking || asking.id !== toolUseId) throw fail(409, 'That question is no longer waiting for an answer.')
+    if (!answerable(asking)) throw fail(400, 'Answer this one in the terminal.')
+    if (!Array.isArray(answers) || answers.length !== asking.questions.length) throw fail(400, 'One answer per question required.')
+    const keys = []
+    asking.questions.forEach((q, i) => {
+      const a = answers[i] ?? {}
+      if (Number.isInteger(a.option) && a.option >= 0 && a.option < q.options.length) {
+        keys.push({ key: String(a.option + 1) })
+      } else if (typeof a.text === 'string' && a.text.trim()) {
+        keys.push({ key: String(q.options.length + 1) }, { text: a.text.trim().replace(/\s*\n\s*/g, ' ') }, { key: 'Enter' })
+      } else {
+        throw fail(400, `Question ${i + 1} needs an option or your own answer.`)
+      }
+    })
+    if (asking.questions.length > 1) keys.push({ key: '1' })
+    terminalManager.sendKeys(conv.live_terminal_id, keys)
+    changed(conv.id)
+    return get(conv.id)
   }
 
   async function sessionsForFolder(agentPath) {
@@ -486,7 +536,7 @@ export function createConversationService(ctx) {
     }
   }
 
-  return { list, get, send, pause, close, update, openTerminal, transcript, sessionsForFolder, deliverAnswer, deliverForeignAnswer, sweep, enrich }
+  return { list, get, send, pause, close, update, openTerminal, transcript, answerPrompt, sessionsForFolder, deliverAnswer, deliverForeignAnswer, sweep, enrich }
 }
 
 function problemOf(job) {

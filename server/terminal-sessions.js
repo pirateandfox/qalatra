@@ -365,6 +365,20 @@ export function createTerminalManager({ dataDir, loadSettings }) {
     return { ok: true }
   }
 
+  // Keystrokes for a prompt in the TUI: [{ key: 'Enter' | '1' }, { text: 'typed literally' }], with
+  // a short beat between them so the TUI redraws before the next one lands.
+  function sendKeys(id, steps) {
+    const session = getSession(id)
+    if (!tmuxSessionExists(session.tmuxSession)) throw new Error('Terminal session is not running.')
+    for (const step of steps) {
+      if (step.text != null) runTmux(['send-keys', '-t', session.tmuxSession, '-l', String(step.text)])
+      else runTmux(['send-keys', '-t', session.tmuxSession, String(step.key)])
+      spawnSync('sleep', ['0.3'])
+    }
+    touchSession(id, 'lastActivityAt', { force: true })
+    return { ok: true }
+  }
+
   function close() {
     for (const proc of activePtys) {
       try { proc.kill() } catch {}
@@ -382,6 +396,7 @@ export function createTerminalManager({ dataDir, loadSettings }) {
     saveImage,
     isRunning,
     sendText,
+    sendKeys,
     panePids,
     captureScreen,
     close,

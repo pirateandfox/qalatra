@@ -4,15 +4,20 @@ import {
   type DirectoryAgent, type Question, type QalatraInstance,
 } from '../../api'
 import QuestionCard from './QuestionCard'
-import { listServers, serverLabel } from './AllChatsView'
+import { serverLabel } from './AllChatsView'
+import { listServers } from './servers'
 import { initialsFallback, hueFallback, getNudgeHours, NUDGE_CHOICES, NUDGE_KEY } from './agentIdentity'
-import { minutesSince, useLiveReload } from './useAgentWorkspace'
+import { minutesSince, useArrivalOrder, useLiveReload } from './useAgentWorkspace'
 import './AgentWorkspace.css'
 
 const ALL = '__all'
 const TAB_KEY = 'qalatra.allQuestions.server'
+const rowKey = (r: { q: Question }) => r.q.id
 
 interface Source { server: QalatraInstance; questions: Question[]; error: string | null }
+
+// Servers write SQLite's 'YYYY-MM-DD HH:MM:SS' (UTC) or ISO; compare instants, not strings.
+const time = (at: string | null | undefined) => Date.parse(String(at ?? '').replace(' ', 'T') + (/[Z+]|T.*-/.test(String(at ?? '')) ? '' : 'Z')) || 0
 
 /** Open first, then blocking, then oldest; answered ones newest first (as one server sorts them). */
 function byUrgency(a: Question, b: Question) {
@@ -20,9 +25,9 @@ function byUrgency(a: Question, b: Question) {
   if (openA !== openB) return openA - openB
   if (openA === 0) {
     if (a.blocking !== b.blocking) return a.blocking ? -1 : 1
-    return a.created_at.localeCompare(b.created_at)
+    return time(a.created_at) - time(b.created_at)
   }
-  return (b.updated_at ?? b.created_at).localeCompare(a.updated_at ?? a.created_at)
+  return time(b.updated_at ?? b.created_at) - time(a.updated_at ?? a.created_at)
 }
 
 /**
@@ -86,9 +91,10 @@ export default function AllQuestionsView({ onOpenOnServer }: {
 
   const activeTab = tab === ALL || (servers ?? []).some(s => s.id === tab) ? tab : ALL
   const shown = rows.filter(r => activeTab === ALL || r.server.id === activeTab)
-  const open = shown.filter(r => r.q.status === 'open')
+  // Open questions keep their places while you're here; a new one joins at the end.
+  const allOpen = useArrivalOrder(useMemo(() => rows.filter(r => r.q.status === 'open'), [rows]), rowKey)
+  const open = allOpen.filter(r => activeTab === ALL || r.server.id === activeTab)
   const done = shown.filter(r => r.q.status !== 'open')
-  const allOpen = rows.filter(r => r.q.status === 'open')
   const late = allOpen.filter(r => minutesSince(r.q.created_at) >= nudge * 60).length
   const errors = [...sources.values()].filter(s => s.error)
 
@@ -123,7 +129,7 @@ export default function AllQuestionsView({ onOpenOnServer }: {
           <p className="aw-lede">
             {!loaded ? 'Loading…' : allOpen.length === 0 ? 'Nothing waiting on you on any server.' : `${allOpen.length} waiting`}
             {late > 0 && ` · ${late} past your ${nudge}-hour nudge`}
-            {allOpen.length > 0 && ' · blocking and oldest first'}
+            {allOpen.length > 0 && ' · blocking and oldest first; new ones join at the end'}
           </p>
         </div>
         <div className="aw-head-controls">

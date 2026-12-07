@@ -624,6 +624,8 @@ export async function handleV1(req, url, ctx, { parseBody }) {
       const body = await parseBody(req)
       return data('conversation', await svc.send(id, body.text))
     }
+    // Answer the question a Live terminal's Claude is waiting on (AskUserQuestion), by keystroke.
+    if (id && action === 'answer-prompt' && method === 'POST') return data('conversation', await svc.answerPrompt(id, await parseBody(req)))
     if (id && action === 'pause' && method === 'POST') return data('conversation', await svc.pause(id))
     if (id && action === 'close' && method === 'POST') {
       const body = await parseBody(req)

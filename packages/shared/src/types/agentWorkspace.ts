@@ -156,7 +156,9 @@ export interface Conversation {
   task_count: number
   open_task_count: number
   live_running: boolean
-  turn_open: boolean
+turn_open: boolean
+  /** Claude in the Live terminal is waiting at a prompt (a question, a permission or plan approval). */
+  waiting_prompt?: boolean
   state: ConversationState
 }
 
@@ -200,8 +202,24 @@ export interface ConversationChat {
    * sent message Claude hasn't recorded while idle. `text` is the terminal's screen, usually a
    * prompt waiting for a keypress.
    */
-  live_screen?: { reason: 'no_claude' | 'not_started' | 'not_received'; text: string } | null
+  live_screen?: { reason: 'no_claude' | 'not_started' | 'not_received' | 'prompt'; text: string } | null
+  /** An AskUserQuestion the Live terminal is waiting on; answer with answerConversationPrompt. */
+  live_question?: LiveQuestion | null
 }
+
+export interface LiveQuestion {
+  id: string // the tool_use id
+  at: string | null
+  questions: {
+    question: string
+    header: string | null
+    multi_select: boolean
+    options: { label: string; description: string | null }[]
+  }[]
+}
+
+/** One per question: an option's index, or your own answer. */
+export type LiveQuestionAnswer = { option: number } | { text: string }
 
 export interface FolderSession {
   session_id: string
