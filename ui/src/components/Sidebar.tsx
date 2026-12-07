@@ -1,10 +1,12 @@
+import type { CSSProperties } from 'react'
 import type { ThemeMode } from '../lib/theme'
 import { NAV_ITEMS, type NavItem, type NavSection } from '../lib/nav'
+import NavIcon from './NavIcon'
+import { NAV_HUES } from '../lib/navHues'
 import './Sidebar.css'
 
 export type { NavSection }
 
-const THEME_ICONS: Record<ThemeMode, string> = { system: '◑', light: '☀', dark: '☾' }
 const THEME_CYCLE: ThemeMode[] = ['system', 'light', 'dark']
 
 // The dynamic Tools/boxWeb item slots into the "tools" cluster, right after Files
@@ -61,9 +63,10 @@ export default function Sidebar({
           <button
             key={item.key}
             className={`sidebar-item${nav === item.key ? ' active' : ''}`}
+            style={{ '--nav-hue': NAV_HUES[item.key] ?? 'var(--accent)' } as CSSProperties}
             onClick={() => onNavChange(item.key)}
           >
-            <span className="sidebar-icon">{item.icon}</span>
+            <span className="sidebar-icon"><NavIcon name={item.key} /></span>
             <span className="sidebar-label">{item.label}</span>
             {item.key === 'priority' && activeAgentCount > 0 && (
               <span className="sidebar-badge" title="Agent jobs running">{activeAgentCount}</span>
@@ -79,16 +82,16 @@ export default function Sidebar({
       </nav>
       <div className="sidebar-actions">
         <button className="sidebar-action-btn new-btn" onClick={onNewTask} title="New Task (N)">
-          <span>+</span><span>New Task</span>
+          <span className="sidebar-action-icon"><NavIcon name="new" size={14} /></span><span>New Task</span>
         </button>
         <button className={`sidebar-action-btn${dailyNoteActive ? ' active' : ''}`} onClick={onDailyNoteOpen} title="Daily Note">
-          <span>✎</span><span>Daily Note</span>
+          <span className="sidebar-action-icon"><NavIcon name="note" size={14} /></span><span>Daily Note</span>
         </button>
         <button className={`sidebar-action-btn${nav === 'settings' ? ' active' : ''}`} onClick={() => onNavChange('settings')} title="Settings">
-          <span>⚙</span><span>Settings</span>
+          <span className="sidebar-action-icon"><NavIcon name="settings" size={14} /></span><span>Settings</span>
         </button>
         <button className="sidebar-action-btn" onClick={cycleTheme} title={`Theme: ${themeMode}`}>
-          <span>{THEME_ICONS[themeMode]}</span><span>Theme</span>
+          <span className="sidebar-action-icon"><NavIcon name={`theme-${themeMode}`} size={14} /></span><span>Theme</span>
         </button>
       </div>
     </aside>

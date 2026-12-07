@@ -39,7 +39,8 @@ export default function ChatQuestions({ questions, agentName, initials, hue, onC
 
   return (
     <div className="aw-chat-qbar" role="region" aria-label="Questions from this conversation">
-      <div className="aw-conv-tasks-head">
+      <div className="aw-chat-qbar-head">
+        <span className="aw-chat-qbar-dot" aria-hidden="true" />
         <span className="aw-h3">
           {many ? `Question ${index + 1} of ${questions.length}` : 'Question for you'}
         </span>

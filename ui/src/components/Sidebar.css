@@ -1,8 +1,8 @@
 .sidebar {
-  width: 160px;
+  width: 176px;
   flex-shrink: 0;
-  background: var(--surface2);
-  border-right: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 60%, var(--bg));
+  border-right: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -16,51 +16,68 @@
 
 .sidebar-nav {
   flex: 1;
-  padding: 4px 6px;
+  padding: 4px 8px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   -webkit-app-region: no-drag;
   overflow-y: auto;
 }
 
+/* One row per section: its icon in a tinted tile, the selected one in a soft bubble of its colour. */
 .sidebar-item {
+  --nav-hue: var(--accent);
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  border-radius: 6px;
+  gap: 10px;
+  padding: 5px 8px 5px 5px;
+  border-radius: 12px;
   border: none;
   background: transparent;
   cursor: pointer;
   font-size: 13px;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--text) 78%, var(--muted));
   width: 100%;
   text-align: left;
   position: relative;
   -webkit-app-region: no-drag;
+  transition: background .12s ease, color .12s ease;
 }
 
 .sidebar-item:hover {
-  background: var(--surface);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--text);
 }
 
+.sidebar-item:focus-visible { outline: 2px solid var(--nav-hue); outline-offset: -2px; }
+
 .sidebar-item.active {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent);
+  background: color-mix(in srgb, var(--nav-hue) 16%, transparent);
+  color: var(--text);
 }
 
 .sidebar-icon {
-  font-size: 14px;
-  width: 18px;
-  text-align: center;
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  color: var(--nav-hue);
+  background: color-mix(in srgb, var(--nav-hue) 16%, transparent);
+  transition: background .12s ease, color .12s ease;
+}
+
+.sidebar-item.active .sidebar-icon {
+  background: var(--nav-hue);
+  color: #fff;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--nav-hue) 40%, transparent);
 }
 
 .sidebar-label {
   flex: 1;
-  font-weight: 500;
+  font-weight: 600;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -70,18 +87,23 @@
 .sidebar-badge {
   background: var(--accent);
   color: #fff;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
-  padding: 1px 5px;
-  border-radius: 10px;
-  line-height: 1.4;
-  min-width: 16px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  line-height: 1.45;
+  min-width: 18px;
   text-align: center;
 }
 
+/* Something is waiting on the human: stronger than the running-jobs count. */
+.sidebar-badge.attention {
+  background: #8b45ff;
+}
+
 .sidebar-actions {
-  padding: 8px 6px 12px;
-  border-top: 1px solid var(--border);
+  padding: 8px 8px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -91,40 +113,47 @@
 .sidebar-action-btn {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 6px;
+  gap: 10px;
+  padding: 5px 8px 5px 5px;
+  border-radius: 10px;
   border: none;
   background: transparent;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--muted);
   width: 100%;
   text-align: left;
 }
 
 .sidebar-action-btn:hover {
-  background: var(--surface);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--text);
 }
 
 .sidebar-action-btn.active {
-  color: var(--accent);
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
 }
 
-.sidebar-action-btn.new-btn {
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.sidebar-action-btn span:first-child {
-  width: 18px;
-  text-align: center;
-  font-size: 14px;
+.sidebar-action-icon {
+  width: 28px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
-/* Something is waiting on the human: stronger than the running-jobs count. */
-.sidebar-badge.attention {
-  background: #8b45ff;
+/* New Task: the one filled button, so the main action stands out. */
+.sidebar-action-btn.new-btn {
+  color: var(--accent);
+  font-weight: 650;
+  margin-bottom: 4px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.sidebar-action-btn.new-btn:hover {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
 }

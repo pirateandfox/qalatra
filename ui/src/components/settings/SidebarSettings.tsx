@@ -1,5 +1,7 @@
 import { getActiveInstance } from '../../api'
 import { NAV_ITEMS, normalizeSidebarConfig, type NavSection, type SidebarConfig } from '../../lib/nav'
+import NavIcon from '../NavIcon'
+import { NAV_HUES } from '../../lib/navHues'
 
 interface SidebarSettingsProps {
   config: SidebarConfig
@@ -71,7 +73,7 @@ export function SidebarSettings({ config, onChange }: SidebarSettingsProps) {
                 style={{ width: 28, cursor: isLanding ? 'not-allowed' : 'pointer' }}
               />
               <span style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, opacity: isVisible ? 1 : 0.5 }}>
-                <span style={{ width: 20, textAlign: 'center', fontSize: 14 }}>{item.icon}</span>
+                <span style={{ width: 20, display: 'inline-flex', justifyContent: 'center', color: NAV_HUES[item.key] }}><NavIcon name={item.key} /></span>
                 <span style={{ color: 'var(--text)' }}>{item.label}</span>
               </span>
               <label

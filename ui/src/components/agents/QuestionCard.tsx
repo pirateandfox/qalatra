@@ -32,6 +32,9 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
   const [showNote, setShowNote] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // In a chat (compact) a long explanation folds to a few lines, so the options stay in view.
+  const longContext = !!q.context && (q.context.length > 320 || q.context.split('\n').length > 4)
+  const [contextOpen, setContextOpen] = useState(!compact)
 
   const open = q.status === 'open'
   const late = open && minutesSince(q.created_at) >= nudgeHours * 60
@@ -86,7 +89,16 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
 
       {open ? (
         <>
-          {q.context && <p className="aw-question-context">{q.context}</p>}
+          {q.context && (
+            <div className="aw-question-context-wrap">
+              <p className={`aw-question-context${longContext && !contextOpen ? ' is-clamped' : ''}`}>{q.context}</p>
+              {longContext && compact && (
+                <button type="button" className="aw-link aw-small aw-self-start" onClick={() => setContextOpen(v => !v)}>
+                  {contextOpen ? 'Show less' : 'Show more'}
+                </button>
+              )}
+            </div>
+          )}
           {q.answer_type !== 'free_text' && (
             <div className="aw-options" role={q.answer_type === 'multi_choice' ? 'group' : 'radiogroup'}>
               {q.options.map(o => {
