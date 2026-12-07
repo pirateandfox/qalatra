@@ -59,6 +59,8 @@ const SCOPES = {
       ['GHSA-9hmx-4f52-v64x', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
       ['GHSA-xm6h-2993-3ch9', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
       ['GHSA-9239-v992-p74f', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-5qxq-cgm8-6j7r', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-343g-5v7x-x325', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
       // glob@7 under @electron/asar (asar packing) and electron-winstaller's temp/rimraf. The fix
       // (glob > 14.0.5) changes the export the way minimatch 11 did, and those callers use the v7
       // API. The `ignore` patterns and roots are this repository's own build paths, never remote
