@@ -13,6 +13,20 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 
+/* Scrollbars, app-wide: no track, just a slim purple thumb that brightens when you reach for it. */
+/* (Standard scrollbar-color would switch these ::-webkit rules off in Chromium, so it is not set.) */
+:root { --scroll-thumb: #8b45ff; }
+::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--scroll-thumb) 55%, transparent);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background-color: var(--scroll-thumb); border-width: 2px; }
+::-webkit-scrollbar-thumb:active { background-color: color-mix(in srgb, var(--scroll-thumb) 85%, #fff); }
+
 body {
   background: var(--bg);
   color: var(--text);

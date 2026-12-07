@@ -15,36 +15,35 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 18px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border);
+  margin-bottom: 22px;
 }
 
 .task-search-input {
   flex: 1;
   min-width: 160px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid transparent;
   background: var(--surface);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
   color: var(--text);
   font-size: 13px;
   outline: none;
 }
 
 .task-search-input:focus {
-  border-color: var(--accent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
 .task-search-clear,
 .task-search-scope {
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--muted);
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: none;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: color-mix(in srgb, var(--text) 82%, transparent);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -52,19 +51,19 @@
 }
 
 .task-search-clear:hover,
-.task-search-scope:hover:not(:disabled),
-.task-search-scope.active {
-  background: var(--surface2);
+.task-search-scope:hover:not(:disabled):not(.active) {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
   color: var(--text);
 }
 
 .task-search-scope.active {
-  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  background: var(--accent);
+  color: #fff;
 }
 
 .task-search-clear:disabled,
 .task-search-scope:disabled {
-  opacity: .45;
+  opacity: .6;
   cursor: default;
 }
 
@@ -81,29 +80,30 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
+  padding: 4px 6px 6px;
   margin-bottom: 2px;
-  border-bottom: 1px solid var(--border);
 }
 .project-name { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 .ctx-count { font-size: 11px; color: var(--muted); }
 .reminder-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  border-radius: 6px;
+  gap: 10px;
+  padding: 9px 12px;
+  margin-bottom: 4px;
+  border-radius: 14px;
   border: 1px solid transparent;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
 }
-.reminder-row:hover { background: var(--surface); border-color: var(--border); }
+.reminder-row:hover { background: var(--surface); }
 .reminder-row.done { opacity: .45; }
 .reminder-icon { font-size: 14px; }
 .reminder-title { font-size: 14px; color: var(--text); cursor: pointer; flex: 1; }
 .reminder-title:hover { text-decoration: underline; }
 .reminder-title.strikethrough { text-decoration: line-through; color: var(--muted); }
 .dismiss-btn {
-  background: transparent; border: 1px solid var(--border); color: var(--muted);
-  padding: 3px 10px; border-radius: 6px; cursor: pointer; font-size: 12px;
+  background: color-mix(in srgb, var(--text) 6%, transparent); border: none; color: var(--muted);
+  padding: 4px 12px; border-radius: 999px; cursor: pointer; font-size: 12px;
 }
 .dismiss-btn:hover { color: var(--text); background: var(--surface2); }
 
@@ -118,8 +118,8 @@
 .deferred-section { margin-bottom: 28px; }
 .deferred-toggle {
   background: transparent; border: none; cursor: pointer;
-  font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em;
-  color: var(--muted); padding: 0 0 8px 0;
+  font-size: 15px; font-weight: 700;
+  color: var(--muted); padding: 0 0 10px 4px;
   display: flex; align-items: center; gap: 6px;
   width: 100%;
   scroll-margin-top: 24px;
@@ -130,9 +130,9 @@
 
 .capacity-banner {
   display: flex; align-items: center; gap: 10px;
-  padding: 6px 10px; margin-bottom: 8px;
-  background: var(--surface2, rgba(255,255,255,0.04));
-  border-radius: 6px; border: 1px solid var(--border, rgba(255,255,255,0.08));
+  padding: 8px 12px; margin-bottom: 10px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  border-radius: 12px; border: none;
   font-size: 12px;
 }
 .capacity-total { font-weight: 600; color: var(--text); }

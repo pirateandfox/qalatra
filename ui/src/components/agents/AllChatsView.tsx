@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  LOCAL_INSTANCE_ID, createTerminalSession, fetchAgentDirectory, listTerminalSessions, getActiveInstanceId, setConversationPeer, fetchConversations, getHideLocalInstance,
+  LOCAL_INSTANCE_ID, canRunLocally, localServerInstance, createTerminalSession, fetchAgentDirectory, listTerminalSessions, getActiveInstanceId, setConversationPeer, fetchConversations, getHideLocalInstance,
   onInstanceConfigChange, setConversationHome, type Conversation, type DirectoryAgent, type QalatraInstance, type TerminalSession,
 } from '../../api'
 import ConversationView from './ConversationView'
@@ -8,6 +8,7 @@ import { ChatRow, NewChatPicker, TERMINAL_PREFIX, TerminalRow, fallbackAgent, so
 import TerminalSessionPane from './TerminalSessionPane'
 import { useLiveReload } from './useAgentWorkspace'
 import { listServers } from './servers'
+import { laptopItems, laptopTerminalKey, rememberLaptopItem } from './laptopItems'
 import { resolveLocalCopies, useLocalCopies, type LocalCopies } from './useLocalCopies'
 import './AgentWorkspace.css'
 
@@ -66,17 +67,32 @@ export default function AllChatsView({ onOpenOnServer }: {
     return () => { live = false }
   }, [servers, directoryTick])
 
+  // This computer's server when it is not one of the listed servers (its tab hidden): only the
+  // chats and terminals started on it from a server's New chat (Run on: This computer) are shown.
+  const [localExtra, setLocalExtra] = useState<QalatraInstance | null>(null)
+  useEffect(() => {
+    if (!servers || servers.some(s => s.id === LOCAL_INSTANCE_ID) || !canRunLocally()) { setLocalExtra(null); return }
+    let live = true
+    localServerInstance().then(l => { if (live) setLocalExtra(l) }).catch(() => { /* no server here */ })
+    return () => { live = false }
+  }, [servers])
+
   const refresh = useLiveReload(async () => {
     if (!servers) return
-    const results = await Promise.all(servers.map(async server => {
+    const started = laptopItems()
+    const listed = localExtra && started.size ? [...servers, localExtra] : servers
+    const results = await Promise.all(listed.map(async server => {
+      const onlyStarted = server === localExtra
       try {
-        const [open, all] = await Promise.all([
+        const [allOpen, all] = await Promise.all([
           fetchConversations({ status: 'open' }, server),
           listTerminalSessions(server).then(r => r.sessions).catch(() => [] as TerminalSession[]),
         ])
+        const open = onlyStarted ? allOpen.filter(c => started.has(c.id)) : allOpen
         for (const c of open) setConversationHome(c.id, server)
         const chatTerminals = new Set(open.map(c => c.live_terminal_id).filter(Boolean))
-        const terminals = all.filter(t => !chatTerminals.has(t.id) && !t.title.startsWith('💬'))
+        const terminals = all.filter(t => !chatTerminals.has(t.id) && !t.title.startsWith('💬')
+          && (!onlyStarted || started.has(laptopTerminalKey(t.id))))
         return { server, open, terminals, error: null }
       } catch (e) {
         return { server, open: [] as Conversation[], terminals: [] as TerminalSession[], error: e instanceof Error ? e.message : String(e) }
@@ -85,7 +101,7 @@ export default function AllChatsView({ onOpenOnServer }: {
     setSources(new Map(results.map(r => [r.server.id, r])))
     setLoaded(true)
   }, 10_000)
-  useEffect(() => { refresh() }, [servers, refresh])
+  useEffect(() => { refresh() }, [servers, localExtra, refresh])
 
   // Each server's local copies on this computer: a laptop chat in a copy shows as that server's agent.
   const [copiesByServer, setCopiesByServer] = useState<Map<string, LocalCopies>>(new Map())
@@ -170,14 +186,16 @@ export default function AllChatsView({ onOpenOnServer }: {
   const newServer = startServers.find(s => s.id === newOn) ?? startServers[0] ?? null
   const newCopies = useLocalCopies(newServer ? directories.get(newServer.id) ?? null : null, newServer)
 
-  async function openTerminal(cwd: string, title: string, agentPath: string | null) {
-    if (!newServer) throw new Error('No server to open it on.')
-    const session = await createTerminalSession({ cwd, title, agentPath }, newServer)
-    const key = `${TERMINAL_PREFIX}${newServer.id}:${session.id}`
+  async function openTerminal(cwd: string, title: string, agentPath: string | null, on?: QalatraInstance) {
+    const target = on ?? newServer
+    if (!target) throw new Error('No server to open it on.')
+    const session = await createTerminalSession({ cwd, title, agentPath }, target)
+    if (on && newServer) rememberLaptopItem(laptopTerminalKey(session.id), newServer.id)
+    const key = `${TERMINAL_PREFIX}${target.id}:${session.id}`
     setSources(prev => {
       const next = new Map(prev)
-      const src = next.get(newServer.id)
-      if (src) next.set(newServer.id, { ...src, terminals: [session, ...src.terminals] })
+      const src = next.get(target.id)
+      next.set(target.id, src ? { ...src, terminals: [session, ...src.terminals] } : { server: target, open: [], terminals: [session], error: null })
       return next
     })
     select(key)

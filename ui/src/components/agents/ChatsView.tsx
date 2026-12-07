@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
-  createTerminalSession, fetchConversations, getActiveInstance, listTerminalSessions, setConversationHome,
+  LOCAL_INSTANCE_ID, canRunLocally, createTerminalSession, fetchConversations, getActiveInstance, getInstances, listTerminalSessions,
+  localServerInstance, setConversationHome,
   type Conversation, type DirectoryAgent, type QalatraInstance, type TerminalSession,
 } from '../../api'
 import AgentAvatar from './AgentAvatar'
 import AgentsView from './AgentsView'
 import ConversationView from './ConversationView'
-import FolderPicker from './FolderPicker'
+import FolderPicker, { type FolderMachine } from './FolderPicker'
+import { laptopItems, laptopTerminalKey, rememberLaptopItem } from './laptopItems'
 import TerminalSessionPane from './TerminalSessionPane'
 import { ConversationBadge, NewConversation } from './ConversationList'
 import LocationBadge from './LocationBadge'
@@ -61,23 +63,40 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
   // terminal belongs to the chat and is left out.
   const [terminals, setTerminals] = useState<TerminalSession[]>([])
   const [terminalsLoaded, setTerminalsLoaded] = useState(false)
+  // This computer's own server, when the app is on another one: chats and terminals started here
+  // in another folder (New chat → Run on: This computer) run on it and are listed with these.
+  const [localHere, setLocalHere] = useState<QalatraInstance | null>(null)
+  const [localResolved, setLocalResolved] = useState(false)
+  useEffect(() => {
+    if (activeBackendKey() === LOCAL_INSTANCE_ID || !canRunLocally()) { setLocalResolved(true); return }
+    localServerInstance().then(setLocalHere).catch(() => { /* no server here */ }).finally(() => setLocalResolved(true))
+  }, [])
+  const [laptopTerminals, setLaptopTerminals] = useState<TerminalSession[]>([])
+  const [laptopReady, setLaptopReady] = useState(false)
 
   const refresh = useLiveReload(async () => {
     const loadLaptop = async () => {
-      if (!copies) { setLaptopOpen([]); setLaptopClosed([]); setLaptopLoadedFor(null); return }
+      const on = copies?.instance ?? localHere
+      const started = laptopItems(activeBackendKey())
+      if (!on || (!copies && started.size === 0)) {
+        setLaptopOpen([]); setLaptopClosed([]); setLaptopTerminals([]); setLaptopLoadedFor(copies ?? null)
+        if (localResolved) setLaptopReady(true)
+        return
+      }
       try {
-        const on = copies.instance
-        const mine = (list: Conversation[]) => list.filter(c => copies.byLocal.has(c.agent_path))
-        const [o, c] = await Promise.all([
+        const mine = (list: Conversation[]) => list.filter(c => !!copies?.byLocal.has(c.agent_path) || started.has(c.id))
+        const [o, c, t] = await Promise.all([
           fetchConversations({ status: 'open' }, on).then(mine),
           showClosed ? fetchConversations({ status: 'closed' }, on).then(mine) : Promise.resolve([] as Conversation[]),
+          listTerminalSessions(on).then(r => r.sessions.filter(x => started.has(laptopTerminalKey(x.id)))).catch(() => [] as TerminalSession[]),
         ])
         for (const conv of [...o, ...c]) setConversationHome(conv.id, on)
-        setLaptopOpen(o); setLaptopClosed(c); setLaptopError(null)
+        setLaptopOpen(o); setLaptopClosed(c); setLaptopTerminals(t); setLaptopError(null)
       } catch (e) {
         setLaptopError(e instanceof Error ? e.message : String(e))
       } finally {
-        setLaptopLoadedFor(copies)
+        setLaptopLoadedFor(copies ?? null)
+        setLaptopReady(true)
       }
     }
     const loadHere = async () => {
@@ -96,7 +115,7 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
     }
     await Promise.all([loadHere(), loadLaptop(), loadTerminals()])
   }, 10_000)
-  useEffect(() => { refresh() }, [showClosed, copies, refresh])
+  useEffect(() => { refresh() }, [showClosed, copies, localHere, localResolved, refresh])
 
   function select(id: string | null) {
     restored.current = false
@@ -127,12 +146,23 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
 
   const chatTerminalIds = useMemo(() => new Set([...(open ?? []), ...closed].map(c => c.live_terminal_id).filter(Boolean)), [open, closed])
   const plainTerminals = useMemo(() => terminals.filter(t => !chatTerminalIds.has(t.id) && !t.title.startsWith('💬')), [terminals, chatTerminalIds])
-  const selectedTerminal = selected?.startsWith(TERMINAL_PREFIX) ? plainTerminals.find(t => t.id === selected.slice(TERMINAL_PREFIX.length)) ?? null : null
+  // A laptop terminal is selected as term:laptop:<id> (terminal ids are per server).
+  const LAPTOP_TERMINAL = `${TERMINAL_PREFIX}laptop:`
+  const selectedLaptopTerminal = selected?.startsWith(LAPTOP_TERMINAL) ? laptopTerminals.find(t => t.id === selected.slice(LAPTOP_TERMINAL.length)) ?? null : null
+  const selectedTerminal = selectedLaptopTerminal
+    ?? (selected?.startsWith(TERMINAL_PREFIX) ? plainTerminals.find(t => t.id === selected.slice(TERMINAL_PREFIX.length)) ?? null : null)
+  const terminalOn = selectedLaptopTerminal ? copies?.instance ?? localHere ?? undefined : undefined
 
-  async function openTerminal(cwd: string, title: string, agentPath: string | null) {
-    const session = await createTerminalSession({ cwd, title, agentPath })
-    setTerminals(list => [session, ...list.filter(t => t.id !== session.id)])
-    select(TERMINAL_PREFIX + session.id)
+  async function openTerminal(cwd: string, title: string, agentPath: string | null, on?: QalatraInstance) {
+    const session = await createTerminalSession({ cwd, title, agentPath }, on)
+    if (on) {
+      rememberLaptopItem(laptopTerminalKey(session.id))
+      setLaptopTerminals(list => [session, ...list.filter(t => t.id !== session.id)])
+      select(LAPTOP_TERMINAL + session.id)
+    } else {
+      setTerminals(list => [session, ...list.filter(t => t.id !== session.id)])
+      select(TERMINAL_PREFIX + session.id)
+    }
     refresh()
   }
 
@@ -151,14 +181,14 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
   const selectedAgentPath = current?.agent_path ?? null
   // Wait for both lists before opening a remembered chat: a laptop chat's calls must go to this
   // computer's server, which is only known once its list has loaded.
-  const listsLoaded = open !== null && copiesReady && (!copies || laptopLoadedFor === copies)
+  const listsLoaded = open !== null && copiesReady && laptopReady && (!copies || laptopLoadedFor === copies)
   // A remembered chat that isn't in the lists (deleted, or closed with Closed folded away) is
   // dropped rather than opened as an error. One picked in this visit (from Questions, say) opens.
   const isTerminal = !!selected?.startsWith(TERMINAL_PREFIX)
   useEffect(() => {
     if (restored.current && listsLoaded && selected && !isTerminal && !current && !error && !laptopError) select(null)
-    if (restored.current && terminalsLoaded && isTerminal && !selectedTerminal) select(null)
-  }, [listsLoaded, terminalsLoaded, selected, isTerminal, selectedTerminal, current, error, laptopError])
+    if (restored.current && terminalsLoaded && laptopReady && isTerminal && !selectedTerminal) select(null)
+  }, [listsLoaded, terminalsLoaded, laptopReady, selected, isTerminal, selectedTerminal, current, error, laptopError])
 
   if (showDirectory) {
     return (
@@ -189,7 +219,7 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
     )
     : isTerminal
       ? selectedTerminal
-        ? <TerminalSessionPane key={selectedTerminal.id} session={selectedTerminal} onBack={() => select(null)}
+        ? <TerminalSessionPane key={selectedTerminal.id} session={selectedTerminal} on={terminalOn} onBack={() => select(null)}
             onEnded={() => { select(null); refresh() }} onRenamed={refresh} />
         : <div className="aw-page"><div className="aw-empty">{terminalsLoaded ? 'This terminal is gone.' : 'Loading…'}</div></div>
     : !current && (!listsLoaded || restored.current)
@@ -229,12 +259,16 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
           {shownOpen.map(c => (
             <ChatRow key={c.id} c={c} agent={agentFor(c.agent_path)} laptop={laptopIds.has(c.id)} on={c.id === selected && !picking} onPick={() => select(c.id)} />
           ))}
-          {plainTerminals.length > 0 && (
+          {plainTerminals.length + laptopTerminals.length > 0 && (
             <>
               <div className="aw-dim aw-small aw-chats-group">Terminals</div>
               {plainTerminals.map(t => (
                 <TerminalRow key={t.id} t={t} on={selected === TERMINAL_PREFIX + t.id && !picking} agent={t.agentPath ? agents.get(t.agentPath) ?? null : null}
                   onPick={() => select(TERMINAL_PREFIX + t.id)} />
+              ))}
+              {laptopTerminals.map(t => (
+                <TerminalRow key={`laptop:${t.id}`} t={t} laptop on={selected === LAPTOP_TERMINAL + t.id && !picking} agent={null}
+                  onPick={() => select(LAPTOP_TERMINAL + t.id)} />
               ))}
             </>
           )}
@@ -260,7 +294,9 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
 export const TERMINAL_PREFIX = 'term:'
 
 /** A plain terminal in the chats list. */
-export function TerminalRow({ t, agent, server, on, onPick }: { t: TerminalSession; agent: DirectoryAgent | null; server?: QalatraInstance; on: boolean; onPick: () => void }) {
+export function TerminalRow({ t, agent, server, laptop = false, on, onPick }: {
+  t: TerminalSession; agent: DirectoryAgent | null; server?: QalatraInstance; laptop?: boolean; on: boolean; onPick: () => void
+}) {
   const folder = t.cwd.split('/').filter(Boolean).pop() ?? t.cwd
   return (
     <button type="button" className={`aw-chat-item aw-term-item${on ? ' is-on' : ''}`} aria-current={on ? 'true' : undefined} onClick={onPick} title={t.cwd}>
@@ -272,6 +308,7 @@ export function TerminalRow({ t, agent, server, on, onPick }: { t: TerminalSessi
         </span>
         <span className="aw-chat-item-sub">
           <span className="aw-dim aw-small aw-chat-item-agent">{agent?.name ?? folder}</span>
+          {laptop && <LocationBadge compact laptop />}
           {server && <span className="aw-chat-item-server">{server.id === 'local-server' ? '💻 Laptop' : `☁ ${server.name}`}</span>}
           {t.status !== 'running' && <span className="aw-badge">Ended</span>}
         </span>
@@ -315,8 +352,8 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
   server?: QalatraInstance
   onCancel?: () => void
   onStarted: (id: string) => void
-  /** Offer "Terminal" too: a plain shell in an agent's folder (one click) or any folder. */
-  onOpenTerminal?: (cwd: string, title: string, agentPath: string | null) => Promise<void>
+  /** Offer "Terminal" too: a plain shell in an agent's folder (one click) or any folder; `on` is where (default: the server). */
+  onOpenTerminal?: (cwd: string, title: string, agentPath: string | null, on?: QalatraInstance) => Promise<void>
   onAllAgents?: () => void
   /** Shown above the agent list (All chats: which server to start on). */
   children?: ReactNode
@@ -328,12 +365,30 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
   const [pickingFolder, setPickingFolder] = useState(false)
   const [opening, setOpening] = useState(false)
   const [openError, setOpenError] = useState<string | null>(null)
-  async function terminalIn(cwd: string, title: string, agentPath: string | null) {
+  // Another folder can be on the server or on this computer (its own Qalatra Server).
+  const startedFrom = server?.id ?? activeBackendKey()
+  const [local, setLocal] = useState<QalatraInstance | null>(null)
+  useEffect(() => {
+    if (startedFrom === LOCAL_INSTANCE_ID || !canRunLocally()) return
+    let live = true
+    localServerInstance().then(l => { if (live) setLocal(l) }).catch(() => { /* no server here */ })
+    return () => { live = false }
+  }, [startedFrom])
+  const serverEntry = getInstances().find(i => i.id === startedFrom) ?? server ?? getActiveInstance()
+  const machines = useMemo<FolderMachine[] | undefined>(() => (local ? [
+    { key: 'server', label: `☁ ${serverEntry?.name ?? 'Server'}`, on: server },
+    { key: 'local', label: '💻 This computer', title: 'Runs on this computer while Qalatra is open', on: local },
+  ] : undefined), [local, server, serverEntry?.name])
+  // Where the folder picked under "another folder" is: undefined is the server.
+  const [pickedOn, setPickedOn] = useState<QalatraInstance | undefined>(undefined)
+  const pickedLocal = !!pickedOn && pickedOn === local
+  const startedHere = (id: string) => { if (pickedLocal) rememberLaptopItem(id, startedFrom); onStarted(id) }
+  async function terminalIn(cwd: string, title: string, agentPath: string | null, on?: QalatraInstance) {
     if (!onOpenTerminal || opening) return
     setOpening(true); setOpenError(null)
-    try { await onOpenTerminal(cwd, title, agentPath) } catch (e) { setOpenError(e instanceof Error ? e.message : String(e)) } finally { setOpening(false) }
+    try { await onOpenTerminal(cwd, title, agentPath, on) } catch (e) { setOpenError(e instanceof Error ? e.message : String(e)) } finally { setOpening(false) }
   }
-  const choose = (a: DirectoryAgent) => (kind === 'terminal' ? void terminalIn(a.path, a.name, a.path) : setAgent(a))
+  const choose = (a: DirectoryAgent) => { setPickedOn(undefined); if (kind === 'terminal') void terminalIn(a.path, a.name, a.path); else setAgent(a) }
   const folderName = (p: string) => p.split('/').filter(Boolean).pop() ?? p
   const [runOn, setRunOnState] = useState<'server' | 'laptop'>(() => (stored(RUN_ON_KEY) === 'laptop' ? 'laptop' : 'server'))
   const setRunOn = (v: 'server' | 'laptop') => { setRunOnState(v); store(RUN_ON_KEY, v === 'laptop' ? v : null) }
@@ -354,6 +409,7 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
     return (
       <div className="aw-page aw-picker" style={{ '--hue': agent.hue } as CSSProperties}>
         <button type="button" className="aw-back" onClick={() => setAgent(null)}>‹ Pick another agent</button>
+        {pickedLocal && <div className="aw-dim aw-small">💻 On this computer, in {agent.path}. Runs while Qalatra is open here.</div>}
         <div className="aw-picker-agent">
           <AgentAvatar initials={agent.initials} hue={agent.hue} image={agent.avatar} size={48} tilt={false} />
           <div>
@@ -377,13 +433,15 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
           </div>
         )}
         <NewConversation
-          key={onLaptop ? 'laptop' : 'server'}
+          key={onLaptop ? 'laptop' : pickedLocal ? 'here' : 'server'}
           agent={agent}
-          on={onLaptop ? copies!.instance : server}
+          on={onLaptop ? copies!.instance : pickedLocal ? pickedOn : server}
           folder={onLaptop ? localFolder! : undefined}
-          localCommand={onLaptop ? copies!.command ?? null : undefined}
+          // Started from a server's screen, it runs under that server's local command (its Claude
+          // account here) when one is set.
+          localCommand={onLaptop ? copies!.command ?? null : pickedLocal && serverEntry?.localCommand?.trim() ? serverEntry.localCommand.trim() : undefined}
           onCancel={() => setAgent(null)}
-          onStarted={onStarted}
+          onStarted={startedHere}
         />
       </div>
     )
@@ -407,12 +465,14 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
       {pickingFolder && (
         <FolderPicker
           on={server}
+          machines={machines}
           action={kind === 'terminal' ? 'Open terminal here' : 'Chat here'}
           onCancel={() => setPickingFolder(false)}
-          onPick={path => {
+          onPick={(path, on) => {
             setPickingFolder(false)
-            if (kind === 'terminal') void terminalIn(path, folderName(path), null)
-            else setAgent(fallbackAgent(path))
+            const here = !!on && on === local
+            if (kind === 'terminal') void terminalIn(path, folderName(path), null, here ? on : undefined)
+            else { setPickedOn(here ? on : undefined); setAgent(fallbackAgent(path)) }
           }}
         />
       )}

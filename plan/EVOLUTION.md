@@ -1,5 +1,17 @@
 # Qalatra — Evolution Notes
 
+## Chat or terminal in any folder, on the server or this computer (2026-12-07)
+
+New chat's "another folder" picker only browsed the server the screen is on. When this computer
+can run its own Qalatra Server and the screen is on another one, the picker now has a Run on
+switch: the server, or This computer, each browsing its own folders. A chat or terminal started on
+this computer runs on the local server; a chat uses the server's local command (its Claude account
+here, Settings → Instances) when one is set. Chats on a remote server's screen otherwise only list
+local-copy chats, so these are remembered with the server they were started from
+(`ui/src/components/agents/laptopItems.ts`, localStorage): that server's Chats lists them (with the
+Laptop badge, terminals as `term:laptop:<id>`), and All chats lists all of them even when the
+Laptop tab is hidden.
+
 ## A chat's questions are pinned at its top, from any server (2026-12-07)
 
 A chat already listed the questions its agent asked (ask_question with its conversation id or

@@ -332,11 +332,15 @@ function PriorityView({ data, selectedId, onSelect, onMeetingOpen, onMutate }: O
   if (activeData.view === 'today') return (
     <>
       {searchToolbar}
-      <DeferredSection title="Inbox" icon="📥" count={activeData.inbox?.length ?? 0} storageKey="section-inbox" defaultOpen>
-        {(activeData.inbox ?? []).map(t => (
-          <TaskRow key={t.id} task={t} selected={selectedId === t.id} onSelect={onSelect} onMutate={onMutate} onClearInbox={() => clearInbox(t.id)} />
-        ))}
-      </DeferredSection>
+      {/* The Inbox is always open at the top: it is what needs sorting first. */}
+      {(activeData.inbox?.length ?? 0) > 0 && (
+        <section className="task-section">
+          <h2>📥 Inbox <span className="count">{activeData.inbox!.length}</span></h2>
+          {activeData.inbox!.map(t => (
+            <TaskRow key={t.id} task={t} selected={selectedId === t.id} onSelect={onSelect} onMutate={onMutate} onClearInbox={() => clearInbox(t.id)} />
+          ))}
+        </section>
+      )}
       {(activeData.events?.length ?? 0) > 0 && (
         <section className="task-section">
           <h2>📅 Events <span className="count">{activeData.events!.length}</span></h2>
