@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import {
   closeConversation, conversationHome, conversationPeer, currentServerInstance, fetchConversationChat, fetchConversationQuestions, fetchConversationQuestionsOn, listTerminalSessions, onQuestionsChanged, openConversationTerminal,
-  pauseConversation, reopenConversation, sendConversationMessage, subscribeServerEvents, updateConversation,
+  pauseConversation, reopenConversation, resumeConversationSession, sendConversationMessage, subscribeServerEvents, updateConversation,
   type ChatItem, type ConversationChat, type DirectoryAgent, type QalatraInstance, type Question, type TerminalSession, type ToolCall,
 } from '../../api'
 import AgentAvatar from './AgentAvatar'
@@ -368,11 +368,37 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
                 </strong>
                 <span className="aw-dim aw-small">
                   {chat.live_screen.reason === 'no_claude'
-                    ? 'It may have exited or stopped at a prompt. This is what the terminal shows:'
+                    ? (chat.live_resume?.length ? 'It exited to the shell. Messages can’t reach it until it runs again.' : 'It may have exited or stopped at a prompt. This is what the terminal shows:')
                     : chat.live_screen.reason === 'prompt' ? 'It stopped at a prompt that only the terminal can answer:'
                     : 'It may be asking something in the terminal. This is what it shows:'}
                 </span>
-                <pre>{chat.live_screen.text}</pre>
+                {chat.live_screen.reason === 'no_claude' && chat.live_resume && chat.live_resume.length > 0 ? (
+                  <div className="aw-resume-list">
+                    <span className="aw-small">Resume a session in this folder:</span>
+                    {chat.live_resume.map((s, i) => (
+                      <div key={s.session_id} className="aw-resume-row">
+                        <div className="aw-resume-main">
+                          <div className="aw-resume-title">
+                            {s.title ?? 'Untitled session'}
+                            {i === 0 && <span className="aw-resume-tag">Latest</span>}
+                          </div>
+                          <div className="aw-dim aw-small">{s.account} account · {relativeTime(s.last_activity_at)} · {s.session_id.slice(0, 8)}</div>
+                          {s.preview && <div className="aw-resume-preview">{s.preview.role === 'user' ? 'You: ' : ''}{s.preview.text}</div>}
+                        </div>
+                        <button type="button" className={`aw-btn ${i === 0 ? 'primary' : 'soft'}`} disabled={busy !== null}
+                          onClick={() => void act('resume', () => resumeConversationSession(conversationId, s.session_id))}>
+                          {busy === 'resume' ? 'Resuming…' : 'Resume'}
+                        </button>
+                      </div>
+                    ))}
+                    <details className="aw-resume-screen">
+                      <summary className="aw-dim aw-small">What the terminal shows</summary>
+                      <pre>{chat.live_screen.text}</pre>
+                    </details>
+                  </div>
+                ) : (
+                  <pre>{chat.live_screen.text}</pre>
+                )}
                 <button type="button" className="aw-btn soft aw-self-start" disabled={busy === 'terminal'} onClick={() => void showTerminal()}>Open terminal</button>
               </div>
             )}

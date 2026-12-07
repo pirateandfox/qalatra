@@ -21,6 +21,7 @@ import * as conversations from './server/conversations.js'
 import { transcriptExists } from './server/transcripts.js'
 import { autoAttachMentionedFiles } from './server/mentioned-files.js'
 import { composeAgentPrompt } from './server/agent-prompt.js'
+import { loadMeeting, meetingRecord, meetingPrompt } from './server/meeting-record.js'
 // Pure business logic (date math, ai_context ordering, heartbeat/habit scheduling) is single-sourced
 // in server/task-logic.js — the same module mcp/db.js imports — so the two runtimes cannot silently
 // diverge (bugs C10/C15/C24). nextRecurrenceDate is the ONE exception: it stays defined below because
@@ -254,6 +255,9 @@ function migrate() {
   tryAlter('ALTER TABLE tasks ADD COLUMN hard_deadline INTEGER NOT NULL DEFAULT 0')
   tryAlter('ALTER TABLE tasks ADD COLUMN last_reviewed_at TEXT')
   tryAlter('ALTER TABLE tasks ADD COLUMN time_estimate INTEGER')
+  // Meetings (server/meeting-record.js): the pasted transcript and the recording's link.
+  tryAlter('ALTER TABLE tasks ADD COLUMN transcript TEXT')
+  tryAlter('ALTER TABLE tasks ADD COLUMN recording_url TEXT')
   tryAlter('ALTER TABLE agent_jobs ADD COLUMN session_id TEXT')
   tryAlter('ALTER TABLE agent_jobs ADD COLUMN user_message TEXT')
   // Orphan handling (app restart mid-job is infrastructure, not an agent failure):
@@ -613,9 +617,40 @@ function getSubtasks(id) { return attachTrustSignals(db.prepare(`SELECT * FROM t
 function getBacklog() { return attachSubtasks(db.prepare(`SELECT * FROM tasks WHERE status = 'backlog' AND parent_id IS NULL ORDER BY context ASC, project ASC NULLS LAST, sort_order ASC NULLS LAST, created_at ASC`).all()) }
 
 function getCodingTasks() {
-  const tasks = attachSubtasks(db.prepare(`SELECT * FROM tasks WHERE (task_type = 'coding' OR orchestrator IS NOT NULL) AND status NOT IN ('done','archived') AND parent_id IS NULL ORDER BY created_at DESC`).all())
+  const tasks = attachSubtasks(db.prepare(`SELECT * FROM tasks WHERE (task_type IN ('coding','background') OR orchestrator IS NOT NULL) AND status NOT IN ('done','archived') AND parent_id IS NULL ORDER BY created_at DESC`).all())
   stampAgentJobs(tasks)
   return tasks
+}
+
+// A meeting (an event task laid out as a run sheet) with its Markdown record and the copyable prompt.
+function getMeeting(id) {
+  const m = loadMeeting(db, id)
+  if (!m) return null
+  const record = meetingRecord(m)
+  return { ...m, record, prompt: meetingPrompt(record) }
+}
+
+// Finish: the record is saved on the meeting (outcome), so an agent pointed at the id has it all.
+function finishMeeting(id) {
+  const m = getMeeting(id)
+  if (!m) return null
+  db.prepare('UPDATE tasks SET outcome = ?, updated_at = ?, last_touched_human = ? WHERE id = ?').run(m.record, nowIso(), nowIso(), id)
+  return getMeeting(id)
+}
+
+// Every agent job queued or in flight, whatever started it (a task of any type, a heartbeat, a
+// chat turn), for the Background tab's "Running now" list.
+function listActiveAgentJobs() {
+  return db.prepare(`
+    SELECT j.id, j.status, j.agent_path, j.created_at, j.started_at, j.task_id, j.heartbeat_id, j.conversation_id,
+           t.title AS task_title, t.task_type, h.title AS heartbeat_title, c.title AS conversation_title
+    FROM agent_jobs j
+    LEFT JOIN tasks t ON t.id = j.task_id
+    LEFT JOIN heartbeats h ON h.id = j.heartbeat_id
+    LEFT JOIN conversations c ON c.id = j.conversation_id
+    WHERE j.status IN ('queued','running')
+    ORDER BY (j.status = 'running') DESC, coalesce(j.started_at, j.created_at) ASC
+  `).all()
 }
 
 function getReadingTasks() {
@@ -658,6 +693,7 @@ function searchTasks(args = {}) {
       CASE task_type
         WHEN 'task' THEN 0
         WHEN 'coding' THEN 1
+        WHEN 'background' THEN 1
         WHEN 'reading' THEN 2
         WHEN 'reminder' THEN 3
         WHEN 'event' THEN 4
@@ -729,7 +765,7 @@ function createTask(body) {
 function updateTask(id, body) {
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id)
   if (!existing) return { ok: false, reason: 'not_found' } // bug C16: 0-row PATCH must not report success
-  const MUTABLE = ['title','description','status','my_priority','energy_required','context','project','tags','source_url','due_date','hard_deadline','start_date','surface_after','task_type','event_time','end_time','recurrence','parent_id','agent_path','agent_resume','agent_autorun','agent_autorun_time','outcome','notes','inbox','time_estimate','missed_occurrence']
+  const MUTABLE = ['title','description','status','my_priority','energy_required','context','project','tags','source_url','due_date','hard_deadline','start_date','surface_after','task_type','event_time','end_time','recurrence','parent_id','agent_path','agent_resume','agent_autorun','agent_autorun_time','outcome','notes','inbox','time_estimate','missed_occurrence','transcript','recording_url']
   if (body.missed_occurrence !== undefined) body = { ...body, missed_occurrence: normalizeMissedOccurrence(body.missed_occurrence) }
   const now = nowIso()
   if (body.links !== undefined) db.prepare("UPDATE tasks SET links = ?, updated_at = datetime('now'), last_reviewed_at = ? WHERE id = ?").run(JSON.stringify(body.links), now, id)
@@ -1017,8 +1053,8 @@ function deleteContext(slug) { db.prepare('DELETE FROM contexts WHERE slug = ?')
 
 function getProjectSummaries() {
   const projects = db.prepare('SELECT * FROM projects WHERE archived = 0 ORDER BY name ASC').all()
-  const activeCounts = db.prepare(`SELECT project, COUNT(*) as n FROM tasks WHERE status = 'active' AND task_type NOT IN ('coding','event') AND orchestrator IS NULL AND project IS NOT NULL GROUP BY project`).all()
-  const codingCounts = db.prepare(`SELECT project, COUNT(*) as n FROM tasks WHERE (task_type = 'coding' OR orchestrator IS NOT NULL) AND status NOT IN ('done','archived') AND project IS NOT NULL GROUP BY project`).all()
+  const activeCounts = db.prepare(`SELECT project, COUNT(*) as n FROM tasks WHERE status = 'active' AND task_type NOT IN ('coding','background','event') AND orchestrator IS NULL AND project IS NOT NULL GROUP BY project`).all()
+  const codingCounts = db.prepare(`SELECT project, COUNT(*) as n FROM tasks WHERE (task_type IN ('coding','background') OR orchestrator IS NOT NULL) AND status NOT IN ('done','archived') AND project IS NOT NULL GROUP BY project`).all()
   const backlogCounts = db.prepare(`SELECT project, COUNT(*) as n FROM tasks WHERE status = 'backlog' AND project IS NOT NULL GROUP BY project`).all()
   // Fallback context from tasks for projects that predate the context column
   const ctxRows = db.prepare(`SELECT project, context FROM tasks WHERE project IS NOT NULL AND status NOT IN ('archived') GROUP BY project`).all()
@@ -1050,8 +1086,8 @@ function getProjectSummaries() {
 
 function getProjectDetail(name) {
   const project = db.prepare('SELECT * FROM projects WHERE name = ?').get(name)
-  const active = attachSubtasks(db.prepare(`SELECT * FROM tasks WHERE project = ? AND status = 'active' AND task_type NOT IN ('coding','event') AND orchestrator IS NULL AND parent_id IS NULL ORDER BY ${ORDER}`).all(name))
-  const coding = attachSubtasks(db.prepare(`SELECT * FROM tasks WHERE project = ? AND (task_type = 'coding' OR orchestrator IS NOT NULL) AND status NOT IN ('done','archived') AND parent_id IS NULL ORDER BY created_at DESC`).all(name))
+  const active = attachSubtasks(db.prepare(`SELECT * FROM tasks WHERE project = ? AND status = 'active' AND task_type NOT IN ('coding','background','event') AND orchestrator IS NULL AND parent_id IS NULL ORDER BY ${ORDER}`).all(name))
+  const coding = attachSubtasks(db.prepare(`SELECT * FROM tasks WHERE project = ? AND (task_type IN ('coding','background') OR orchestrator IS NOT NULL) AND status NOT IN ('done','archived') AND parent_id IS NULL ORDER BY created_at DESC`).all(name))
   const backlog = attachSubtasks(db.prepare(`SELECT * FROM tasks WHERE project = ? AND status = 'backlog' AND parent_id IS NULL ORDER BY ${ORDER}`).all(name))
   const doneRecent = attachSubtasks(db.prepare(`SELECT * FROM tasks WHERE project = ? AND status = 'done' AND parent_id IS NULL AND last_touched_human >= datetime('now','-14 days','localtime') ORDER BY last_touched_human DESC LIMIT 20`).all(name))
   stampAgentJobs(active, coding)
@@ -1875,7 +1911,7 @@ function recordThreadDeliveryDb(id, args) { return threads.recordThreadDelivery(
 // ── Dispatch ──────────────────────────────────────────────────────────────────
 
 const METHODS = {
-  getTasksForDate, getTask, getSubtasks, getBacklog, getCodingTasks, getReadingTasks,
+  getTasksForDate, getTask, getSubtasks, getBacklog, getCodingTasks, listActiveAgentJobs, getMeeting, finishMeeting, getReadingTasks,
   searchTasks,
   createTask, updateTask, deleteTask,
   completeTask, completeTaskWithSubtasks, uncompleteTask,

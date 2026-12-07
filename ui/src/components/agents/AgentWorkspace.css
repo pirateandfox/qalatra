@@ -554,3 +554,13 @@ button.aw-summary-tile { cursor: pointer; }
 .aw-chat-qbar-dot { width: 8px; height: 8px; border-radius: 50%; background: #8b45ff; }
 .aw-question-context-wrap { display: flex; flex-direction: column; gap: 4px; }
 .aw-question-context.is-clamped { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Claude exited in a Live chat's terminal: pick a session to resume (any account). */
+.aw-resume-list { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.aw-resume-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--text) 5%, transparent); }
+.aw-resume-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.aw-resume-title { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; }
+.aw-resume-tag { font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }
+.aw-resume-preview { font-size: 12.5px; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.aw-resume-screen summary { cursor: pointer; margin-top: 4px; }
+.aw-resume-screen pre { margin-top: 6px; }

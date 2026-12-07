@@ -27,7 +27,7 @@ export interface Task {
   my_priority: number | null
   energy_required: 'high' | 'medium' | 'low' | 'async' | null
   time_estimate: number | null
-  task_type: 'task' | 'event' | 'reminder' | 'coding' | 'reading'
+  task_type: 'task' | 'event' | 'reminder' | 'coding' | 'background' | 'reading'
   event_time: string | null
   recurrence: string | null
   /** Recurring tasks: 'skip' rolls a missed occurrence over; null (or 'keep') keeps it until done. */
@@ -46,6 +46,11 @@ export interface Task {
   agent_job_status?: 'queued' | 'running' | 'done' | 'failed' | 'orphaned' | 'timed_out' | null
   inbox: 0 | 1
   notes: string | null
+  /** Meetings: the pasted transcript, the recording's link, and the finished record. */
+  transcript?: string | null
+  recording_url?: string | null
+  outcome?: string | null
+  end_time?: string | null
   /** Set when an outside system (e.g. 'flightdesk') drives the task; such tasks are coding tasks. */
   orchestrator?: string | null
   orchestrator_ref?: string | null

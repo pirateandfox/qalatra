@@ -210,6 +210,8 @@ function initSchema(db) {
   if (!existingCols.includes('recurrence'))         db.exec('ALTER TABLE tasks ADD COLUMN recurrence TEXT');
   if (!existingCols.includes('conversation_id'))    db.exec('ALTER TABLE tasks ADD COLUMN conversation_id TEXT');
   if (!existingCols.includes('outcome'))            db.exec('ALTER TABLE tasks ADD COLUMN outcome TEXT');
+  if (!existingCols.includes('transcript'))         db.exec('ALTER TABLE tasks ADD COLUMN transcript TEXT');
+  if (!existingCols.includes('recording_url'))      db.exec('ALTER TABLE tasks ADD COLUMN recording_url TEXT');
   if (!existingCols.includes('end_time'))           db.exec('ALTER TABLE tasks ADD COLUMN end_time TEXT');
   if (!existingCols.includes('agent_path'))         db.exec('ALTER TABLE tasks ADD COLUMN agent_path TEXT');
   if (!existingCols.includes('links'))              db.exec("ALTER TABLE tasks ADD COLUMN links TEXT DEFAULT '[]'");

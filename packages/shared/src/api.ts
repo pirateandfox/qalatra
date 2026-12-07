@@ -185,6 +185,48 @@ export async function fetchBacklog(): Promise<Task[]> {
   return data.tasks ?? []
 }
 
+/** A meeting: the event task, its timed blocks (with items) and follow-ups, as data and as one record. */
+export interface MeetingBlock extends Task { start: string | null; items: Task[] }
+export interface Meeting {
+  meeting: Task
+  blocks: MeetingBlock[]
+  followups: Pick<Task, 'id' | 'title' | 'status' | 'due_date' | 'agent_path' | 'tags'>[]
+  record: string
+  prompt: string
+}
+
+export async function fetchMeeting(id: string): Promise<Meeting> {
+  const data = await v1(`/tasks/${enc(id)}/meeting`, { method: 'GET' })
+  return data.meeting
+}
+
+/** Save the meeting's record on it (outcome) and return the meeting. */
+export async function finishMeeting(id: string): Promise<Meeting> {
+  const data = await v1(`/tasks/${enc(id)}/meeting-finish`, jsonRequest('POST', {}))
+  return data.meeting
+}
+
+/** An agent job queued or running, with what started it. */
+export interface ActiveAgentJob {
+  id: string
+  status: 'queued' | 'running'
+  agent_path: string
+  created_at: string
+  started_at: string | null
+  task_id: string | null
+  heartbeat_id: string | null
+  conversation_id: string | null
+  task_title: string | null
+  task_type: string | null
+  heartbeat_title: string | null
+  conversation_title: string | null
+}
+
+export async function fetchActiveAgentJobs(): Promise<ActiveAgentJob[]> {
+  const data = await v1('/agent-jobs?active=1', { method: 'GET' })
+  return data.jobs ?? []
+}
+
 export async function fetchCodingTasks(): Promise<Task[]> {
   const data = await v1('/tasks/coding', { method: 'GET' })
   return data.tasks ?? []

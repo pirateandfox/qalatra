@@ -137,3 +137,20 @@
 }
 .capacity-total { font-weight: 600; color: var(--text); }
 .capacity-unestimated { color: var(--muted); }
+
+/* Background tab: every agent job queued or running, whatever started it. */
+.running-now-list { display: flex; flex-direction: column; gap: 6px; }
+.running-now-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; cursor: pointer;
+  padding: 10px 14px; border: none; border-radius: 14px; font: inherit; color: var(--text);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+.running-now-row:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+.running-now-row:disabled { cursor: default; }
+.running-now-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--accent); animation: running-now-pulse 1.6s ease-in-out infinite; }
+.running-now-row.is-queued .running-now-dot { background: var(--muted); animation: none; }
+@keyframes running-now-pulse { 50% { opacity: .35; } }
+.running-now-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.running-now-title { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.running-now-meta { font-size: 12px; color: var(--muted); }
+.running-now-time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }

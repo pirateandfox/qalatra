@@ -88,7 +88,7 @@ export function findTranscript(sessionId, { cwd = null, configDirs = null } = {}
  * Recent sessions started in a folder (any config dir), newest first — the "continue a terminal
  * session" picker. Title comes from Claude's own ai-title, else the first thing Justin typed.
  */
-export function listFolderSessions(cwd, { limit = 15, configDirs = null } = {}) {
+export function listFolderSessions(cwd, { limit = 15, configDirs = null, preview = false } = {}) {
   const dirs = configDirs ?? claudeConfigDirs()
   const found = []
   const seen = new Set()
@@ -102,12 +102,15 @@ export function listFolderSessions(cwd, { limit = 15, configDirs = null } = {}) 
       if (!name.endsWith('.jsonl')) continue
       try {
         const st = fs.statSync(path.join(dir, name))
-        found.push({ session_id: name.slice(0, -6), file: path.join(dir, name), size: st.size, last_activity_at: st.mtime.toISOString() })
+        if (!st.isFile() || st.size === 0) continue
+        found.push({ session_id: name.slice(0, -6), file: path.join(dir, name), size: st.size, last_activity_at: st.mtime.toISOString(), config_dir: d, account: accountName(d) })
       } catch {}
     }
   }
   found.sort((a, b) => b.last_activity_at.localeCompare(a.last_activity_at))
-  return found.slice(0, limit).map(s => ({ ...s, title: peekTitle(s.file), file: undefined }))
+  // The same session can sit under two spellings of one folder; keep the newest copy.
+  const unique = found.filter((s, i) => found.findIndex(o => o.session_id === s.session_id) === i)
+  return unique.slice(0, limit).map(s => ({ ...s, title: peekTitle(s.file), ...(preview ? { preview: lastSaid(s.file) } : {}), file: undefined }))
 }
 
 // Claude rewrites its ai-title record as the session goes, so the newest one is near the end; the
@@ -392,3 +395,35 @@ export function transcriptExists(sessionId, opts = {}) {
 }
 
 export function _resetTranscriptCache() { cache.clear() }
+
+function accountName(dir) {
+  const base = path.basename(dir)
+  return base === '.claude' ? 'default' : base.replace(/^\.claude-/, '')
+}
+
+/** The last user or assistant text in a transcript, from its tail. */
+function lastSaid(file) {
+  let text = ''
+  try {
+    const fd = fs.openSync(file, 'r')
+    try {
+      const size = fs.fstatSync(fd).size
+      const len = Math.min(size, 256 * 1024)
+      const buf = Buffer.alloc(len)
+      fs.readSync(fd, buf, 0, len, size - len)
+      text = buf.toString('utf8')
+    } finally { fs.closeSync(fd) }
+  } catch { return null }
+  const lines = text.split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let rec
+    try { rec = JSON.parse(lines[i]) } catch { continue }
+    if (rec?.type !== 'user' && rec?.type !== 'assistant') continue
+    if (rec.isMeta || rec.isSidechain) continue
+    const c = rec.message?.content
+    const said = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x?.type === 'text').map(x => x.text).join(' ') : ''
+    const clean = said.replace(/<[^>]+>[^<]*<\/[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+    if (clean) return { role: rec.type, text: clean.slice(0, 220) }
+  }
+  return null
+}

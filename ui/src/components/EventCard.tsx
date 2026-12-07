@@ -11,7 +11,7 @@ interface Props {
   onMutate: () => void
 }
 
-export default function EventCard({ event, onSelect, onMeetingOpen, onMutate }: Props) {
+export default function EventCard({ event, onMeetingOpen, onMutate }: Props) {
   const { getColor, getLabel } = useContexts()
   const color = getColor(event.context)
   const subtasks: Task[] = (event as any).subtasks ?? []
@@ -25,7 +25,7 @@ export default function EventCard({ event, onSelect, onMeetingOpen, onMutate }: 
       <div className="event-card-top">
         <div className="event-time">{timeStr}</div>
         <div className="event-body">
-          <span className="event-title" onClick={() => onSelect(event.id)}>{event.title}</span>
+          <span className="event-title" onClick={() => onMeetingOpen(event.id)} title="Open the meeting">{event.title}</span>
           <div className="event-meta">
             <span className="badge" style={{
               background: `${color}20`, color, border: `1px solid ${color}40`

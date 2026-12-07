@@ -190,6 +190,16 @@ export async function handleV1(req, url, ctx, { parseBody }) {
       return result(await ctx.dbCall('removeTaskDependency', id, blockedBy))
     }
     if (action === 'subtasks' && method === 'GET') return data('tasks', await ctx.dbCall('getSubtasks', id))
+    if (action === 'meeting' && method === 'GET') {
+      const meeting = await ctx.dbCall('getMeeting', id)
+      if (!meeting) return json({ error: 'Meeting not found' }, 404)
+      return data('meeting', meeting)
+    }
+    if (action === 'meeting-finish' && method === 'POST') {
+      const meeting = await ctx.dbCall('finishMeeting', id)
+      if (!meeting) return json({ error: 'Meeting not found' }, 404)
+      return data('meeting', meeting)
+    }
     if (action === 'subtasks' && method === 'POST') {
       const body = await parseBody(req)
       return data('task', await ctx.dbCall('createSubtask', id, body.title))
@@ -345,6 +355,10 @@ export async function handleV1(req, url, ctx, { parseBody }) {
       if (!capability) return json({ error: 'Capability not found' }, 404)
       return data('capability', capability)
     }
+  }
+
+  if (resource === 'agent-jobs' && !id && method === 'GET' && url.searchParams.get('active') === '1') {
+    return data('jobs', await ctx.dbCall('listActiveAgentJobs'))
   }
 
   if (resource === 'agent-jobs' && id && method === 'GET') {
@@ -626,6 +640,8 @@ export async function handleV1(req, url, ctx, { parseBody }) {
     }
     // Answer the question a Live terminal's Claude is waiting on (AskUserQuestion), by keystroke.
     if (id && action === 'answer-prompt' && method === 'POST') return data('conversation', await svc.answerPrompt(id, await parseBody(req)))
+    // Claude exited in the Live terminal: run it again on a session picked from the folder's recent ones.
+    if (id && action === 'resume-live' && method === 'POST') return data('conversation', await svc.resumeLive(id, await parseBody(req)))
     if (id && action === 'pause' && method === 'POST') return data('conversation', await svc.pause(id))
     if (id && action === 'close' && method === 'POST') {
       const body = await parseBody(req)

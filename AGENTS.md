@@ -21,6 +21,7 @@ Qalatra is Justin's personal task management system: a local SQLite database own
 │   └── conversations.js    ← Conversations: long-running chats with one agent, separate from tasks (schema, turns as task-less agent_jobs, close/wrap-up marker)
 │   └── conversation-service.js ← Server side of conversations: send (Turns job or typed into a Live tmux session), pause, close, idle sweep, answer delivery
 │   └── live-session.js     ← Which Claude session runs in a Live terminal (pane process tree → <config>/sessions/<pid>.json)
+│   └── meeting-record.js   ← Meetings as run sheets: how an event's subtasks map to timed blocks and items, and the Markdown record (Finish meeting, MCP get_meeting)
 │   └── folders.js          ← Folder existence check the app uses to pair a remote server's agents with their local copies
 │   └── transcripts.js      ← Reads Claude session transcripts (~/.claude*/projects/…/<session>.jsonl) into chat items; cached incremental parse
 │   └── integrations/       ← Opt-in external orchestrators; flightdesk/ polls FlightDesk dispatches into jobs (see docs/flightdesk-integration.md)
@@ -540,7 +541,9 @@ it, because a shell-less reply profile cannot read the env var), never by a name
   Live sessions are never paused automatically unless `conversationIdleMinutes` is set (> 0), which pauses a quiet one. Close sends the agent's
   close routine and closes when the reply contains `[[ready-to-close]]` (Turns: when the turn
   finishes; Live: a per-chat 3 s watcher that each message sent while closing arms and the agent's
-  next reply disarms, with the minute sweep as backstop). A Live terminal that goes away without a
+  next reply disarms, with the minute sweep as backstop). When Claude exits to the shell in a still-running Live terminal, the transcript response carries
+  `live_resume` (the folder's recent sessions, any account) and `resume-live` runs the picked one
+  under its account; a message is refused rather than typed into the shell. A Live terminal that goes away without a
   pause or close leaves the chat open in state `ended` ("Terminal ended", `live_ended_at`), never
   shown as paused; Resume, a message, Pause or Close clear it, and the session is always kept. Live terminals carry
   `QALATRA_CONVERSATION_ID`/`QALATRA_SESSION_ID`, and `ask_question` takes `conversation_id`, so

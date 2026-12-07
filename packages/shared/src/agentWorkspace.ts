@@ -281,6 +281,12 @@ export async function openConversationTerminal(id: string): Promise<string> {
   return data.terminal.terminal_id
 }
 
+/** Run Claude again in the chat's Live terminal on a session picked from the folder's recent ones. */
+export async function resumeConversationSession(id: string, sessionId: string): Promise<Conversation> {
+  const data = await onConversation(id, `/conversations/${enc(id)}/resume-live`, jsonRequest('POST', { session_id: sessionId }))
+  return data.conversation
+}
+
 /** Answer the question a Live terminal's Claude is waiting on (typed into the terminal for you). */
 export async function answerConversationPrompt(id: string, toolUseId: string, answers: LiveQuestionAnswer[]): Promise<Conversation> {
   const data = await onConversation(id, `/conversations/${enc(id)}/answer-prompt`, jsonRequest('POST', { tool_use_id: toolUseId, answers }))

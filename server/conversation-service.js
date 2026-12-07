@@ -26,6 +26,14 @@ function fail(status, message) {
   return err
 }
 
+// A command's own CLAUDE_CONFIG_DIR=… assignment (an instance's local command names its account).
+// Removed when a session must run under a different account: in `A=x A=y cmd` the later one wins,
+// so prefixing ours would otherwise lose to it.
+const CONFIG_DIR_ASSIGN = /(^|\s)CLAUDE_CONFIG_DIR=(?:'[^']*'|"[^"]*"|\S+)/g
+export function withoutConfigDir(command) {
+  return String(command).replace(CONFIG_DIR_ASSIGN, '$1').replace(/\s+/g, ' ').trim()
+}
+
 function shellQuote(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`
 }
@@ -251,22 +259,34 @@ export function createConversationService(ctx) {
     return rows.map(c => enrich(c))
   }
 
+  /**
+   * The shell line that runs Claude on the conversation's session. Resumes only a session Claude
+   * wrote (see conversationTurnSession); otherwise creates it. The first message rides in as the
+   * TUI's initial prompt, so nothing is typed before it is ready. The env lets the agent tag
+   * ask_question with this conversation, so answers come straight back. A session held by another
+   * Claude account is resumed under that account (see sessionConfigDir), overriding any account
+   * the command itself names.
+   */
+  function liveCommandLine(conv, { message = null } = {}) {
+    const base = liveCommandFor(conv.agent_path, loadSettings(), conv)
+    const started = transcriptExists(conv.session_id, { cwd: conv.agent_path })
+    const sessionFlag = started ? `--resume ${shellQuote(conv.session_id)}` : `--session-id ${shellQuote(conv.session_id)}`
+    const found = started ? sessionConfigDir(conv.session_id, { cwd: conv.agent_path, currentDir: '/nonexistent' }) : null
+    const named = /(?:^|\s)CLAUDE_CONFIG_DIR=('[^']*'|"[^"]*"|\S+)/.exec(base)?.[1]?.replace(/^['"]|['"]$/g, '')
+    const expand = d => d && d.startsWith('~') ? path.join(process.env.HOME ?? '', d.slice(1)) : d
+    const current = expand(named) || process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME ?? '', '.claude')
+    const profile = found && path.resolve(found) !== path.resolve(current) ? found : null
+    const env = `QALATRA_CONVERSATION_ID=${shellQuote(conv.id)} QALATRA_SESSION_ID=${shellQuote(conv.session_id)}`
+      + (profile ? ` CLAUDE_CONFIG_DIR=${shellQuote(profile)}` : '')
+    const note = `--append-system-prompt ${shellQuote(conversationSystemNote(conv.id))}`
+    return `${env} ${profile ? withoutConfigDir(base) : base} ${note} ${sessionFlag}${message ? ` ${shellQuote(message)}` : ''}`
+  }
+
   function startLive(conv, { message = null } = {}) {
     if (!terminalManager) throw fail(501, 'Live conversations need the terminal manager')
     const tmux = terminalManager.status()
     if (!tmux.ok) throw fail(400, `Live mode needs tmux on this server: ${tmux.error}`)
-    const base = liveCommandFor(conv.agent_path, loadSettings(), conv)
-    // Resume only a session Claude wrote (see conversationTurnSession); otherwise create it.
-    const started = transcriptExists(conv.session_id, { cwd: conv.agent_path })
-    const sessionFlag = started ? `--resume ${shellQuote(conv.session_id)}` : `--session-id ${shellQuote(conv.session_id)}`
-    // The first message rides in as the TUI's initial prompt, so nothing is typed before it is ready.
-    // The env lets the agent tag ask_question with this conversation, so answers come straight back.
-    // A session held by another Claude profile is resumed under that profile (see sessionConfigDir).
-    const profile = started ? sessionConfigDir(conv.session_id, { cwd: conv.agent_path, currentDir: process.env.CLAUDE_CONFIG_DIR }) : null
-    const env = `QALATRA_CONVERSATION_ID=${shellQuote(conv.id)} QALATRA_SESSION_ID=${shellQuote(conv.session_id)}`
-      + (profile ? ` CLAUDE_CONFIG_DIR=${shellQuote(profile)}` : '')
-    const note = `--append-system-prompt ${shellQuote(conversationSystemNote(conv.id))}`
-    const command = `${env} ${base} ${note} ${sessionFlag}${message ? ` ${shellQuote(message)}` : ''}`
+    const command = liveCommandLine(conv, { message })
     const session = terminalManager.createSession({
       cwd: conv.agent_path,
       title: `💬 ${conv.title || 'Conversation'}`,
@@ -284,6 +304,10 @@ export function createConversationService(ctx) {
     // While closing, every message reminds the agent how to say it's done (hidden in the chat).
     const outgoing = conv.closing && kind !== 'wrap_up' ? withClosingReminder(body) : body
     if (liveRunning(conv)) {
+      // Claude exited back to the shell: typing the message there runs it as a shell command.
+      if (terminalManager.panePids && !liveClaude(conv)) {
+        throw fail(409, 'Claude isn\'t running in this chat\'s terminal. Resume a session first.')
+      }
       terminalManager.sendText(conv.live_terminal_id, outgoing)
       liveSent.set(conv.id, { text: body, kind, at: Date.now() })
       conv = await dbCall('noteLiveMessageDb', conv.id, { text: body, kind })
@@ -376,6 +400,8 @@ export function createConversationService(ctx) {
       last_problem: problemOf(jobs[0]),
       live_screen: live.screen,
       live_question: live.question,
+      // Claude exited to the shell: the folder's recent sessions (any account) to resume.
+      live_resume: live.resume ?? null,
     }
   }
 
@@ -399,8 +425,18 @@ export function createConversationService(ctx) {
    * no transcript yet, or a sent message still unrecorded while Claude sits idle. That screen is
    * usually a prompt waiting for a keypress (trust this folder, a login, a permission question).
    */
+  // The chat polls every few seconds while Claude is gone; the folder scan reads file tails.
+  const resumeCache = new Map() // folder -> { at, list }
+  function resumeChoices(folder) {
+    const hit = resumeCache.get(folder)
+    if (hit && Date.now() - hit.at < 10_000) return hit.list
+    const list = listFolderSessions(folder, { limit: 5, preview: true })
+    resumeCache.set(folder, { at: Date.now(), list })
+    return list
+  }
+
   function liveView(conv, t, claude) {
-    if (!liveRunning(conv)) { liveSent.delete(conv.id); return { pending: null, screen: null, question: null } }
+    if (!liveRunning(conv)) { liveSent.delete(conv.id); return { pending: null, screen: null, question: null, resume: null } }
     const sent = liveSent.get(conv.id) ?? null
     const lastUserAt = Date.parse(t?.last_user_at ?? '') || 0
     const delivered = sent && lastUserAt >= sent.at - 5_000
@@ -422,7 +458,8 @@ export function createConversationService(ctx) {
       : null
     if (!stuck) return { pending, screen: null, question: null }
     const text = terminalManager?.captureScreen?.(conv.live_terminal_id) ?? ''
-    return { pending, screen: text ? { reason: stuck, text } : null, question: null }
+    const resume = stuck === 'no_claude' ? resumeChoices(conv.agent_path) : null
+    return { pending, screen: text ? { reason: stuck, text } : null, question: null, resume }
   }
 
   // The keys below are what Claude Code's question picker takes (checked against the TUI): an
@@ -462,6 +499,30 @@ export function createConversationService(ctx) {
     terminalManager.sendKeys(conv.live_terminal_id, keys)
     changed(conv.id)
     return get(conv.id)
+  }
+
+  /**
+   * Claude exited in the Live terminal (or the terminal is gone): run it again on a session the
+   * person picked from the folder's recent ones, under the account that holds that session. The
+   * chat's stored id is only what ran last, which can be a session resumed by mistake.
+   */
+  async function resumeLive(id, { session_id: sessionId } = {}) {
+    let conv = await dbCall('getConversationDb', id)
+    assertFolder(conv.agent_path)
+    const known = listFolderSessions(conv.agent_path, { limit: 50 }).find(s => s.session_id === sessionId)
+    if (!known) throw fail(404, 'That session was not found for this folder.')
+    if (liveRunning(conv) && liveClaude(conv)) throw fail(409, 'Claude is already running in this chat\'s terminal.')
+    if (conv.running_turns > 0) throw fail(409, 'A turn is running on this chat. Pause it first.')
+    conv = await dbCall('updateConversationDb', conv.id, { session_id: sessionId, session_started: true, live_ended_at: null })
+    if (liveRunning(conv)) {
+      terminalManager.sendText(conv.live_terminal_id, liveCommandLine(conv))
+    } else {
+      const terminalId = startLive(conv)
+      conv = await dbCall('updateConversationDb', conv.id, { live_terminal_id: terminalId })
+    }
+    liveSent.delete(conv.id)
+    changed(conv.id)
+    return enrich(conv)
   }
 
   async function sessionsForFolder(agentPath) {
@@ -536,7 +597,7 @@ export function createConversationService(ctx) {
     }
   }
 
-  return { list, get, send, pause, close, update, openTerminal, transcript, answerPrompt, sessionsForFolder, deliverAnswer, deliverForeignAnswer, sweep, enrich }
+  return { list, get, send, pause, close, update, openTerminal, transcript, answerPrompt, resumeLive, sessionsForFolder, deliverAnswer, deliverForeignAnswer, sweep, enrich }
 }
 
 function problemOf(job) {

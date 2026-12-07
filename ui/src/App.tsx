@@ -640,6 +640,7 @@ function AppInner() {
                 )}
                 {tasksTab === 'background' && (
                   <CodeAgentsView
+                    onOpenChat={(agentPath, conversationId) => { setAgentsFocus({ agentPath, conversationId }); setNav('agents'); setSelectedId(null) }}
                     selectedId={selectedId}
                     onSelect={id => setSelectedId(id)}
                     onMutate={() => { setCodeRefresh(n => n + 1); load(date, true) }}

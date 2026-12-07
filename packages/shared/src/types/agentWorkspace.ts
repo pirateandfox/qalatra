@@ -205,6 +205,8 @@ export interface ConversationChat {
   live_screen?: { reason: 'no_claude' | 'not_started' | 'not_received' | 'prompt'; text: string } | null
   /** An AskUserQuestion the Live terminal is waiting on; answer with answerConversationPrompt. */
   live_question?: LiveQuestion | null
+  /** Claude exited in the Live terminal: the folder's recent sessions, any account, newest first. */
+  live_resume?: ResumeChoice[] | null
 }
 
 export interface LiveQuestion {
@@ -220,6 +222,16 @@ export interface LiveQuestion {
 
 /** One per question: an option's index, or your own answer. */
 export type LiveQuestionAnswer = { option: number } | { text: string }
+
+/** A Claude session a Live chat can resume, with the account (config dir) that holds it. */
+export interface ResumeChoice {
+  session_id: string
+  last_activity_at: string
+  title: string | null
+  account: string
+  config_dir: string
+  preview: { role: 'user' | 'assistant'; text: string } | null
+}
 
 export interface FolderSession {
   session_id: string

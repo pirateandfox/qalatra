@@ -3,6 +3,7 @@ import { openDb, nowIso, today, appendAiContext, nextRecurrenceDate, withTimesta
 import { enrichTaskRows, getTaskDependencies, staleWhereClause } from './trust-signals.js';
 import { selectFields, fieldsSchema, withoutBodies } from '../field-select.js';
 import { NEXT_OCCURRENCE_SQL, nextOccurrenceRow } from '../../server/task-logic.js';
+import { loadMeeting, meetingRecord } from '../../server/meeting-record.js';
 
 // Freeform bodies get_task leaves out unless asked. A pipeline polling a task's status every pass
 // otherwise re-reads the whole plan each time, and the plan is the bulk of the record.
@@ -80,7 +81,7 @@ export const toolDefs = [
         tags:            { type: 'string', description: 'Comma-separated tags' },
         ai_context:      { type: 'string', description: 'Initial context note (day-stamped automatically; later notes append newest-last)' },
         status:          { type: 'string', description: 'active (default) | snoozed | backlog | archived' },
-        task_type:       { type: 'string', description: 'task (default) | event | reminder | reading | coding. Set coding only to explicitly route to the Code view. Agents can be assigned to any task type.' },
+        task_type:       { type: 'string', description: 'task (default) | event | reminder | reading | coding | background. task is work the human does and sees in Priority. coding and background are agent work that runs out of sight on the Background tab (coding: code changes in a repo; background: any other agent-owned work such as research, filing or inbox sweeps); they never appear in Priority or the briefings. Agents can be assigned to any task type.' },
         event_time:      { type: 'string', description: 'HH:MM start time for events (e.g. 14:30). Null = all-day.' },
         end_time:        { type: 'string', description: 'HH:MM end time for events. If omitted, defaults to 1hr after event_time.' },
         parent_id:       { type: 'string', description: 'ID of parent task (for subtasks)' },
@@ -118,7 +119,7 @@ export const toolDefs = [
         source_url:      { type: 'string' },
         tags:            { type: 'string' },
         ai_context:      { type: 'string', description: 'New note to append (day-stamped automatically, newest last). Oldest entries are trimmed past 50 entries / 8k chars.' },
-        task_type:       { type: 'string', description: 'task | event | reminder | coding | reading' },
+        task_type:       { type: 'string', description: 'task | event | reminder | coding | background | reading' },
         event_time:      { type: 'string', description: 'HH:MM start time for events. Null = all-day.' },
         end_time:        { type: 'string', description: 'HH:MM end time for events. Defaults to 1hr after event_time if omitted.' },
         recurrence:      { type: 'string', description: 'daily | weekdays | weekly | monthly | null to clear. Also accepts full RRULE strings (e.g. FREQ=WEEKLY;BYDAY=MO for every Monday).' },
@@ -130,6 +131,8 @@ export const toolDefs = [
         agent_autorun:       { type: 'boolean', description: 'Whether the agent should run automatically on a schedule.' },
         agent_autorun_time:  { type: 'string', description: 'HH:MM time for the daily auto-run (e.g. "05:00"). Requires agent_autorun: true.' },
         inbox:               { type: 'boolean', description: 'Set to false to clear from inbox (move to normal task list).' },
+        transcript:          { type: 'string', description: 'Meetings: the meeting transcript.' },
+        recording_url:       { type: 'string', description: 'Meetings: link to the recording.' },
       },
       required: ['task_id'],
     },
@@ -142,6 +145,20 @@ export const toolDefs = [
       properties: {
         task_id: { type: 'string' },
         fields:  { type: 'string', description: 'Comma-separated columns to return, e.g. "status,due_date,agent_path" or "description". Defaults to every column except description, ai_context and notes; "*" returns the complete record. id is always included; unknown names error.' },
+      },
+      required: ['task_id'],
+    },
+  },
+  {
+    name: 'get_meeting',
+    description: 'Everything about a meeting as one Markdown record: goal, the timed run sheet with what was covered and the notes taken, items not covered, follow-ups, other notes, the recording link and the transcript. Use this when told a meeting happened and given its id. '
+      + 'Setting one up (a run sheet the human works through in the Qalatra meeting screen): create the meeting with create_task task_type="event", due_date, event_time "HH:MM", end_time, and description = the one goal; '
+      + 'each timed block is a subtask (parent_id = meeting id) with time_estimate = minutes and description = what to do in it, created in order; '
+      + 'each question or point to cover inside a block is a subtask of that block, with description = the prepared answer and tags = a label such as "Bug", "Missing", "Unclear" (add "Spend time here" for the important ones). Put a call link in links.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task_id: { type: 'string', description: 'The meeting (event task) id.' },
       },
       required: ['task_id'],
     },
@@ -211,7 +228,7 @@ export const toolDefs = [
         query:          { type: 'string', description: 'Searches title, description, ai_context' },
         context:        { type: 'string', description: 'Context slug or label (e.g. "monroe" or "Monroe Institute"). Use list_contexts to see all values.' },
         status:         { type: 'string', description: 'active | snoozed | backlog | archived | done' },
-        task_type:      { type: 'string', description: 'Filter by type: task | event | reminder | coding | reading' },
+        task_type:      { type: 'string', description: 'Filter by type: task | event | reminder | coding | background | reading' },
         tags:           { type: 'string' },
         assigned_agent: { type: 'string', description: 'Filter by assigned_agent name (partial match, case-insensitive)' },
         agent_path:     { type: 'string', description: 'Filter by agent_path folder (partial match, e.g. "muzebook/agents/plan")' },
@@ -466,7 +483,7 @@ export const handlers = {
       'context', 'project', 'tags', 'source_url', 'due_date', 'hard_deadline', 'start_date', 'surface_after',
       'task_type', 'event_time', 'end_time', 'recurrence', 'parent_id', 'agent_path',
       'assigned_agent', 'agent_autorun', 'agent_autorun_time', 'inbox', 'time_estimate',
-      'missed_occurrence',
+      'missed_occurrence', 'transcript', 'recording_url',
     ];
     if (args.missed_occurrence !== undefined) args.missed_occurrence = normalizeMissedOccurrence(args.missed_occurrence);
 
@@ -544,6 +561,13 @@ export const handlers = {
     if (!task) throw new Error(`Task not found: ${args.task_id}`);
     task.current_occurrence_id = currentOccurrenceId(db, task);
     return withoutBodies(enrichTaskRows(db, [task])[0], args.fields, TASK_BODY_FIELDS);
+  },
+
+  get_meeting(args) {
+    const db = openDb();
+    const m = loadMeeting(db, args.task_id);
+    if (!m) throw new Error(`Task not found: ${args.task_id}`);
+    return { meeting_id: m.meeting.id, title: m.meeting.title, finished: Boolean(m.meeting.outcome), record: meetingRecord(m) };
   },
 
   mark_reviewed(args) {

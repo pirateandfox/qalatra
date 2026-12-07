@@ -319,7 +319,7 @@ function PriorityView({ data, selectedId, onSelect, onMeetingOpen, onMutate }: O
   const scheduledTasks = allRaw.filter(t => t.agent_autorun === 1 && !t.agent_job_status)
   const scheduledIds = new Set(scheduledTasks.map(t => t.id))
   // Coding tasks (including anything an orchestrator drives) live in the Code view, not Priority
-  const allTasks = allRaw.filter(t => !scheduledIds.has(t.id) && t.task_type !== 'coding' && !t.orchestrator)
+  const allTasks = allRaw.filter(t => !scheduledIds.has(t.id) && t.task_type !== 'coding' && t.task_type !== 'background' && !t.orchestrator)
   const waitingTasks = allTasks.filter(t => !!t.blocked)
   const actionableTasks = allTasks.filter(t => !t.blocked)
   const noCurrentMatches = !!trimmedQuery && currentMatchCount === 0

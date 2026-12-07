@@ -1,5 +1,44 @@
 # Qalatra — Evolution Notes
 
+## Background tasks, a "Running now" list, and resuming a Live chat after Claude exits (2026-12-07)
+
+- **`background` task type.** Priority is the work Justin wants to see; `coding` and the new
+  `background` are agent work that runs out of sight. Both show only on Tasks → Background and are
+  left out of Priority, project counts, the briefings and triage, exactly as `coding` was. `coding`
+  was not renamed: FlightDesk, the job runner (`agent.config` `coding: true`) and agents on every
+  box write it. Clicking Run on a Priority task does not move it.
+- **Running now.** The Background tab starts with every agent job queued or running, whatever
+  started it: a task of any type, a heartbeat, or a chat turn (`listActiveAgentJobs`,
+  `GET /agent-jobs?active=1`). A row opens its task or chat.
+- **Resume after Claude exits.** When Claude exits to the shell in a Live chat's terminal, the chat
+  lists the folder's recent sessions from every Claude account (title, account, last thing said)
+  with Resume on each (`POST /conversations/:id/resume-live`). The stored session id is only what
+  ran last, which can be one resumed by mistake. Resume runs Claude under the account that holds the
+  session, and an account named in the chat's own command (`CLAUDE_CONFIG_DIR=…`) no longer
+  overrides it (`withoutConfigDir`); before, `A=x A=y cmd` let the command's account win.
+- A chat message sent while Claude is not running in the terminal is refused (409) instead of being
+  typed into the shell as a command.
+
+## Task detail: title, key facts, then Overview · Subtasks · Details (2026-12-07)
+
+The detail panel put a dozen field rows above the description and recurrence below it. It is now
+(layout D from the detail-panel design canvas):
+
+- Header: the context as a coloured pill (a select), the task id, close.
+- Title and the completion controls.
+- Three key-fact tiles: **Due** (red when overdue, amber today; click opens the date picker),
+  **Priority** (with energy and estimate underneath; click to pick), **Repeats** (opens Details).
+- Tabs. **Overview** is the main screen: the description, links and attachments as one row of
+  chips (+ Link, + File), dependencies, then **History** — `ai_context` entries and task notes merged
+  oldest first and read down like a chat, ending with the latest agent run's status — and a composer
+  pinned to the bottom. With an agent assigned, its "Agent" toggle sends the note to the agent and
+  runs it on the task (the existing note-plus-run path). **Subtasks** has the list and an add row.
+  **Details** holds everything else: energy, estimate, type, project, agent (run, mode, auto-run),
+  start/due/hard deadline, recurrence and if-missed, reviewed, delete.
+
+All of it is the same data and the same calls as before; only the layout changed (`DetailPanel.tsx`,
+`DetailPanel.css`).
+
 ## Chat or terminal in any folder, on the server or this computer (2026-12-07)
 
 New chat's "another folder" picker only browsed the server the screen is on. When this computer
@@ -3264,3 +3303,20 @@ Now Close starts a closing state that lasts until the chat closes:
   which `stripQalatraNotes` hides from the chat and from pending messages.
 - The button reads "Closing… Close now" and closes at once. The ▾ menu's "Don't close" calls it off
   (`PATCH closing: false`). The chat list shows "Closing".
+
+### Meetings as a run sheet (2026-12-07)
+
+The meeting screen was an agenda checklist beside one big notes box, with the real agenda usually
+pasted into the description. It is now a run sheet (`ui/src/components/MeetingView.tsx`), built on
+what a task already stores (`server/meeting-record.js` documents the mapping): the event's
+description is the goal; each subtask is a timed block (`time_estimate` = minutes, start times count
+from `event_time`, the current block is marked Now); each subtask of a block is an item to cover
+(done = covered, description = prepared answer, notes = what was said, tags = Bug / Missing /
+"Spend time here"). Wrap up holds "Anything else" (notes), a pasted transcript and a recording link
+(new `transcript`, `recording_url` columns). Follow-ups are tasks tagged `meeting:<id>`.
+
+**Finish meeting** saves one Markdown record on the meeting (`outcome`) and copies it as a prompt;
+**Copy prompt** does the same without saving. MCP `get_meeting` returns the record, so an agent told
+"this meeting happened" can read everything from the id, and its description tells an agent how to
+set one up. Clicking an event's title opens the meeting, never the task panel. API:
+`GET /tasks/:id/meeting`, `POST /tasks/:id/meeting-finish`.

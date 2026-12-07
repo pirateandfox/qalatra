@@ -93,7 +93,7 @@ export const handlers = {
     const overdue = db.prepare(
       `SELECT id, title, task_type, tags, context, project, due_date, my_priority, energy_required, time_estimate, source_url, parent_id
        FROM tasks WHERE status = 'active' AND due_date IS NOT NULL AND due_date < ?
-         AND task_type NOT IN ('event', 'reading', 'coding') AND ${NOT_ORCHESTRATED}
+         AND task_type NOT IN ('event', 'reading', 'coding', 'background') AND ${NOT_ORCHESTRATED}
        ORDER BY due_date ASC`
     ).all(t);
 
@@ -107,16 +107,16 @@ export const handlers = {
 
     const due_today = db.prepare(
       `SELECT id, title, task_type, tags, context, project, due_date, my_priority, energy_required, time_estimate, source_url, parent_id
-       FROM tasks WHERE status = 'active' AND due_date = ? AND task_type NOT IN ('event', 'reading', 'coding') AND ${NOT_ORCHESTRATED}
+       FROM tasks WHERE status = 'active' AND due_date = ? AND task_type NOT IN ('event', 'reading', 'coding', 'background') AND ${NOT_ORCHESTRATED}
        ORDER BY my_priority ASC NULLS LAST`
     ).all(t);
 
     const { active_count } = db.prepare(
-      `SELECT count(*) as active_count FROM tasks WHERE status = 'active' AND task_type NOT IN ('event', 'coding') AND ${NOT_ORCHESTRATED}`
+      `SELECT count(*) as active_count FROM tasks WHERE status = 'active' AND task_type NOT IN ('event', 'coding', 'background') AND ${NOT_ORCHESTRATED}`
     ).get();
 
     const contextRows = db.prepare(
-      `SELECT context, count(*) as count FROM tasks WHERE status = 'active' AND task_type NOT IN ('event', 'coding') AND ${NOT_ORCHESTRATED} GROUP BY context ORDER BY count DESC`
+      `SELECT context, count(*) as count FROM tasks WHERE status = 'active' AND task_type NOT IN ('event', 'coding', 'background') AND ${NOT_ORCHESTRATED} GROUP BY context ORDER BY count DESC`
     ).all();
 
     const by_context = Object.fromEntries(contextRows.map(r => [r.context, r.count]));
@@ -142,20 +142,20 @@ export const handlers = {
 
     const completed_today = db.prepare(
       `SELECT id, title, context, project, last_touched_human
-       FROM tasks WHERE status = 'done' AND task_type NOT IN ('event', 'coding') AND ${NOT_ORCHESTRATED} AND last_touched_human >= ?
+       FROM tasks WHERE status = 'done' AND task_type NOT IN ('event', 'coding', 'background') AND ${NOT_ORCHESTRATED} AND last_touched_human >= ?
        ORDER BY last_touched_human DESC`
     ).all(t);
 
     const still_active = db.prepare(
       `SELECT id, title, task_type, tags, context, project, due_date, my_priority, energy_required, time_estimate, source_url
-       FROM tasks WHERE status = 'active' AND task_type NOT IN ('event', 'reading', 'coding') AND ${NOT_ORCHESTRATED}
+       FROM tasks WHERE status = 'active' AND task_type NOT IN ('event', 'reading', 'coding', 'background') AND ${NOT_ORCHESTRATED}
        ORDER BY my_priority ASC NULLS LAST, due_date ASC NULLS LAST`
     ).all();
 
     const overdue = db.prepare(
       `SELECT id, title, task_type, tags, context, project, due_date, my_priority, time_estimate, source_url, parent_id
        FROM tasks WHERE status = 'active' AND due_date IS NOT NULL AND due_date < ?
-         AND task_type NOT IN ('event', 'reading', 'coding') AND ${NOT_ORCHESTRATED}
+         AND task_type NOT IN ('event', 'reading', 'coding', 'background') AND ${NOT_ORCHESTRATED}
        ORDER BY due_date ASC`
     ).all(t);
 
