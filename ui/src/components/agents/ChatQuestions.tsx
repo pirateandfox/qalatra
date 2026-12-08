@@ -56,8 +56,10 @@ export default function ChatQuestions({ questions, agentName, initials, hue, onC
           <button type="button" className="aw-link aw-small" onClick={() => setCollapsed(true)}>Hide</button>
         </span>
       </div>
-      <QuestionCard key={current.id} question={current} agentName={agentName} initials={initials} hue={hue}
-        nudgeHours={getNudgeHours()} compact onChanged={onChanged} />
+      <div className="aw-chat-qbar-scroll">
+        <QuestionCard key={current.id} question={current} agentName={agentName} initials={initials} hue={hue}
+          nudgeHours={getNudgeHours()} compact onChanged={onChanged} />
+      </div>
     </div>
   )
 }

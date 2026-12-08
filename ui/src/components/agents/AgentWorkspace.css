@@ -546,6 +546,8 @@ button.aw-summary-tile { cursor: pointer; }
 /* A chat's open questions, pinned under its header: a slim label row, then the card itself. */
 .aw-chat-qbar { display: flex; flex-direction: column; gap: 6px; }
 .aw-chat-qbar-head { display: flex; align-items: center; gap: 8px; padding: 0 4px; }
+/* A tall question scrolls inside itself, so the chat and composer stay on screen. */
+.aw-chat-qbar-scroll { max-height: 62vh; overflow-y: auto; overscroll-behavior: contain; border-radius: 16px; }
 .aw-chat-qbar-head .aw-h3 { font-size: 13px; }
 .aw-chat-qbar-nav { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .aw-chat-qbar-nav .aw-btn { height: 26px; min-width: 26px; padding: 0 8px; }

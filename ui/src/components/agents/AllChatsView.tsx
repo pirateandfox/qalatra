@@ -61,7 +61,7 @@ export default function AllChatsView({ onOpenOnServer }: {
     let live = true
     for (const server of servers) {
       fetchAgentDirectory(undefined, server)
-        .then(d => { if (live) setDirectories(prev => new Map(prev).set(server.id, d.agents)) })
+        .then(d => { if (live && d?.agents) setDirectories(prev => new Map(prev).set(server.id, d.agents)) })
         .catch(() => { /* the chat list reports the server as unreachable */ })
     }
     return () => { live = false }

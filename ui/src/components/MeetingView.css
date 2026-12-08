@@ -12,6 +12,10 @@
 .mt-btn--pri:hover { background: color-mix(in srgb, var(--accent) 85%, #fff); }
 
 .mt-top { display: flex; align-items: center; gap: 14px; padding: 14px 28px; border-bottom: 1px solid color-mix(in srgb, var(--text) 7%, transparent); }
+/* The meeting takes the whole window (no sidebar), so its bar starts clear of the macOS window
+   buttons and doubles as the window's drag area, as the sidebar's top does. */
+.mt-top { padding-left: 88px; min-height: 52px; box-sizing: border-box; -webkit-app-region: drag; }
+.mt-top button, .mt-top a, .mt-top input { -webkit-app-region: no-drag; }
 .mt-head { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .mt-title { font-size: 18px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mt-when { font-size: 12.5px; color: var(--muted); }

@@ -15,6 +15,7 @@ import BacklogView from './components/BacklogView'
 import CodeAgentsView from './components/CodeAgentsView'
 import ChatsView, { chatsSelectedKey } from './components/agents/ChatsView'
 import AllChatsView from './components/agents/AllChatsView'
+import ViewBoundary from './components/ViewBoundary'
 import AllQuestionsView from './components/agents/AllQuestionsView'
 import QuestionsView from './components/agents/QuestionsView'
 import { useWorkspaceBadges } from './components/agents/useAgentWorkspace'
@@ -539,9 +540,11 @@ function AppInner() {
         <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
           {header}
           <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+            <ViewBoundary resetKey={allView}>
             {allView === 'questions'
               ? <div style={{ height: '100%', overflowY: 'auto' }}><AllQuestionsView onOpenOnServer={openOnServer} /></div>
               : <AllChatsView onOpenOnServer={openOnServer} />}
+            </ViewBoundary>
           </div>
         </div>
         {mdView}
@@ -572,6 +575,7 @@ function AppInner() {
 
         <div className={`layout ${selectedId ? 'panel-open' : ''}`} style={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden' }}>
           <div style={{ flex: 1, overflowY: nav === 'settings' || nav === 'agents' || nav === 'threads' || nav === 'daily' || nav === 'terminals' || nav === 'files' || nav === 'boxWeb' ? 'hidden' : 'auto', minWidth: 0 }}>
+            <ViewBoundary resetKey={nav}>
             {nav === 'settings' ? (
               <SettingsView sidebarConfig={sidebarConfig} onSidebarConfigChange={handleSidebarConfigChange} />
             ) : nav === 'daily' ? (
@@ -659,6 +663,7 @@ function AppInner() {
                 )}
               </>
             )}
+            </ViewBoundary>
           </div>
 
           <DetailPanel

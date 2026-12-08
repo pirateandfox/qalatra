@@ -34,6 +34,8 @@ const questionHomes = new Map<string, QalatraInstance>()
 export async function fetchAgentDirectory(agentPath?: string, on?: QalatraInstance): Promise<AgentDirectory> {
   const q = agentPath ? `?agent_path=${encodeURIComponent(agentPath)}` : ''
   const data = await v1On(on, `/agent-directory${q}`, { method: 'GET' })
+  // Offline or mid-reconnect a server can answer without a directory; fail like a network error.
+  if (!data?.directory) throw new Error('No agent directory in the response')
   return data.directory
 }
 
