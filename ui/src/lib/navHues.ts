@@ -8,6 +8,7 @@ export const NAV_HUES: Partial<Record<NavIconName, string>> = {
   project: '#14b8a6',
   terminals: '#64748b',
   files: '#0ea5e9',
+  desktop: '#0891b2',
   boxWeb: '#f97316',
   reading: '#ec4899',
   backlog: '#94a3b8',

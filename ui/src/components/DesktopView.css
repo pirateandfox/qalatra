@@ -1,0 +1,71 @@
+.desktop-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--panel-bg);
+}
+
+/* noVNC draws its own screen element inside this one and scales it to fit. */
+.desktop-screen {
+  position: absolute;
+  inset: 0;
+}
+
+.desktop-name {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.desktop-hint {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: help;
+}
+
+.desktop-notice {
+  color: var(--text);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.desktop-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  background: var(--panel-bg);
+}
+
+.desktop-overlay strong { color: var(--text); font-size: 14px; }
+
+.desktop-overlay input {
+  width: min(280px, 100%);
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .desktop-hint { display: none; }
+}
+
+/* Full screen: toolbar + desktop fill the display. */
+.desktop-view.is-fullscreen {
+  width: 100vw;
+  height: 100vh;
+}

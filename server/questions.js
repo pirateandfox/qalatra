@@ -407,9 +407,31 @@ export function withdrawQuestion(db, id, { asker = null, reason = null } = {}) {
 }
 
 /**
- * Answers waiting for this asker. Scoped to its folder, and narrowed to its session (or, for a job,
- * its task) when known, so two conversations with one agent don't take each other's answers. Marks
- * what it returns as delivered unless ack is false; include_delivered re-reads them.
+ * Which of a folder's questions belong to this asker. A question asked from a conversation belongs to
+ * that conversation alone: its session may be unrecorded (NULL), so the session test cannot be what
+ * keeps two chats with one agent apart. Otherwise the session (or, for a job, its task) narrows it;
+ * an asker with none of these (a terminal Qalatra did not start) gets only questions no conversation
+ * owns, since those are typed back into their own chat.
+ */
+function askerScope(asker) {
+  const notAnotherChat = asker.conversation_id ? '(conversation_id IS NULL OR conversation_id = ?)' : 'conversation_id IS NULL'
+  const chatArgs = asker.conversation_id ? [asker.conversation_id] : []
+  if (asker.conversation_id) {
+    // Its own chat's questions, plus unowned ones that match its session (or name none).
+    return {
+      sql: `(conversation_id = ? OR (conversation_id IS NULL AND ${asker.session_id ? '(session_id = ? OR session_id IS NULL)' : '1'}))`,
+      args: [asker.conversation_id, ...(asker.session_id ? [asker.session_id] : [])],
+    }
+  }
+  if (asker.session_id) return { sql: `(session_id = ? OR (session_id IS NULL AND ${notAnotherChat}))`, args: [asker.session_id, ...chatArgs] }
+  if (asker.task_id) return { sql: `(task_id = ? OR task_id IS NULL) AND ${notAnotherChat}`, args: [asker.task_id, ...chatArgs] }
+  return { sql: notAnotherChat, args: chatArgs }
+}
+
+/**
+ * Answers waiting for this asker: its folder, narrowed by askerScope so two conversations with one
+ * agent never take each other's answers. Marks what it returns as delivered unless ack is false;
+ * include_delivered re-reads them.
  */
 export function getAnswers(db, { asker, question_ids = null, include_delivered = false, ack = true } = {}) {
   if (!asker?.agent_path) throw fail(400, 'asker is required')
@@ -418,12 +440,10 @@ export function getAnswers(db, { asker, question_ids = null, include_delivered =
   if (Array.isArray(question_ids) && question_ids.length) {
     where.push(`id IN (${question_ids.map(() => '?').join(',')})`)
     args.push(...question_ids.map(String))
-  } else if (asker.session_id) {
-    where.push('(session_id = ? OR session_id IS NULL)')
-    args.push(asker.session_id)
-  } else if (asker.task_id) {
-    where.push('(task_id = ? OR task_id IS NULL)')
-    args.push(asker.task_id)
+  } else {
+    const scope = askerScope(asker)
+    where.push(scope.sql)
+    args.push(...scope.args)
   }
   if (!include_delivered) where.push('delivered_at IS NULL')
   const rows = db.prepare(`SELECT * FROM questions WHERE ${where.join(' AND ')} ORDER BY answered_at ASC LIMIT ${MAX_LIST}`).all(...args)
@@ -432,7 +452,8 @@ export function getAnswers(db, { asker, question_ids = null, include_delivered =
     const mark = db.prepare('UPDATE questions SET delivered_at = COALESCE(delivered_at, ?), updated_at = ? WHERE id = ?')
     db.transaction(() => { for (const r of rows) mark.run(ts, ts, r.id) })()
   }
-  const open = db.prepare(`SELECT COUNT(*) AS n FROM questions WHERE agent_path = ? AND status = 'open'`).get(asker.agent_path).n
+  const openScope = askerScope(asker)
+  const open = db.prepare(`SELECT COUNT(*) AS n FROM questions WHERE agent_path = ? AND status = 'open' AND ${openScope.sql}`).get(asker.agent_path, ...openScope.args).n
   return {
     answers: rows.map(r => {
       const q = hydrate(r)

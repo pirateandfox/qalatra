@@ -12,7 +12,7 @@ const THEME_CYCLE: ThemeMode[] = ['system', 'light', 'dark']
 // The dynamic Tools/boxWeb item slots into the "tools" cluster, right after Files
 // (matching its original placement). It follows the last still-visible tool-group
 // section so it stays put even when some of those sections are hidden.
-const TOOL_GROUP: NavSection[] = ['priority', 'agents', 'questions', 'project', 'terminals', 'files']
+const TOOL_GROUP: NavSection[] = ['priority', 'agents', 'questions', 'project', 'terminals', 'files', 'desktop']
 
 interface Props {
   nav: NavSection

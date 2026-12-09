@@ -49,7 +49,55 @@ polled first. Add `.flightdeskrc` to the folder's `.gitignore`.
   `tasks.orchestrator = 'flightdesk'` / `orchestrator_ref = <FlightDesk task id>`. `source` and
   `source_url` keep saying where the task was born.
 - `resumeSession: false` on a dispatch starts the turn on a fresh session; otherwise the task's
-  latest session resumes.
+  latest session *from the same folder* resumes. Two folders can work one FlightDesk task (a
+  builder and a QA agent), and each keeps its own conversation.
+
+## A QA agent folder
+
+FlightDesk sends preview QA (trigger `QA_PREVIEW_TRIGGER`, phase `CODE_REVIEW`) as an ordinary
+`CUSTOM` dispatch to the task's QA assignee. When that assignee is an agent user bound to a folder
+on a box, Qalatra runs it like any other dispatch. Nothing QA-specific is built in. The folder needs:
+
+- **Its own `.flightdeskrc`** holding the QA agent user's key ("Wisp QA"), never the builder's.
+  Each folder with an rc is polled with its own credential, so a QA folder and the builder's folder
+  on one box poll separately. The folder must sit inside the box's scan root and hold an
+  `agent.config`, or the scan never finds it and it is never polled. Nesting under another agent's
+  folder is fine.
+- **The MCP authorization override.** The box's FlightDesk MCP entry sends
+  `${CLAUDE_MCP_FLIGHTDESK_AUTHORIZATION}`, which is the *box's* identity. The tools QA depends on
+  (`record_qa_result`, `get_preview_pass`, `request_human_qa`) check that the caller is the task's
+  assigned agent, so the folder must override it with its own key:
+  `"env": { "CLAUDE_MCP_FLIGHTDESK_AUTHORIZATION": "Bearer ${FLIGHTDESK_API_KEY}" }`.
+  `FLIGHTDESK_API_KEY` is filled from the folder's rc before `env` expands. The fleet's `.zshrc`
+  skips re-sourcing the box's MCP env inside a job (`QALATRA_JOB_ID` set), so the override survives
+  the login shell. The `flightdesk` CLI (screenshot upload with `task attachments add`,
+  `preview pass`) reads `FLIGHTDESK_API_KEY` from the environment and needs nothing extra.
+- **No worktree.** Leave `worktrees` unset. The job runs in the folder itself, and nothing in the
+  dispatch path assumes a git checkout or a branch. At most one QA run happens at a time per folder
+  (the folder is its own `concurrency_key`). It runs beside the builder's jobs, not behind them.
+- **Memory for a browser.** Playwright's Chromium started by the agent (for example through a
+  Playwright MCP server) runs inside the job's cgroup scope and counts against `memory_high` /
+  `memory_max`, which default to 1G / 2G. 1G throttles a browser on a heavy app, so give a QA folder
+  `"memory_high": "2G", "memory_max": "3G"`. Size the box's `qalatra-agents.slice` for it: QA and a
+  build can run at once, so the slice needs room for both (3G + 2G here), or the slice limit kills
+  one of them first. An OOM kill ends the dispatch as `FAILED`, with the OOM headline leading
+  `diagnostics.text` (kind `error` until FlightDesk accepts `oom`) and `resumable: true`.
+- **A fresh session each time.** FlightDesk sends QA with `resumeSession: false`. A builder's later
+  fix turn resumes the builder's own session, not QA's.
+
+Example `agent.config`:
+
+```json
+{
+  "name": "Wisp QA",
+  "description": "Browser QA of mi-core changes on FlightDesk previews: checks spec, behaviour, visuals and staging data, then records a verdict in FlightDesk or hands off to human QA",
+  "context": "monroe",
+  "command": "claude --dangerously-skip-permissions",
+  "env": { "CLAUDE_MCP_FLIGHTDESK_AUTHORIZATION": "Bearer ${FLIGHTDESK_API_KEY}" },
+  "memory_high": "2G",
+  "memory_max": "3G"
+}
+```
 
 ## Lifecycle reporting
 

@@ -709,6 +709,7 @@ function setupTerminalIpc(win) {
   // Clipboard writes must go through the main process: the preload runs sandboxed,
   // where require('electron') does not expose the `clipboard` module.
   ipcMain.on('clipboard:write', (_, text) => { try { clipboard.writeText(String(text ?? '')) } catch {} })
+  ipcMain.handle('clipboard:read', () => { try { return clipboard.readText() } catch { return '' } })
   // A file path an agent mentioned in a chat, clicked by the person. The path comes from agent
   // text, so anything that would run code (an app, a script, an installer) is only shown in Finder.
   ipcMain.handle('shell:open-path', async (_, raw) => {

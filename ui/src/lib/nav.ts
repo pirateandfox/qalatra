@@ -16,7 +16,7 @@
 import { getActiveInstanceId, getInstances, LOCAL_INSTANCE_ID } from '@qalatra/shared'
 
 export type NavSection =
-  | 'priority' | 'agents' | 'questions' | 'daily' | 'code' | 'terminals' | 'files' | 'boxWeb'
+  | 'priority' | 'agents' | 'questions' | 'daily' | 'code' | 'terminals' | 'files' | 'desktop' | 'boxWeb'
   | 'reading' | 'project' | 'backlog' | 'habits' | 'heartbeats' | 'threads' | 'settings'
 
 export interface NavItem { key: NavSection; icon: string; label: string }
@@ -34,6 +34,8 @@ export const NAV_ITEMS: NavItem[] = [
   { key: 'project',    icon: '⊞',  label: 'Projects' },
   { key: 'terminals',  icon: '_$', label: 'Terminals' },
   { key: 'files',      icon: '▤',  label: 'Files' },
+  // Shown only for a server with a desktop (App checks /api/desktop/status).
+  { key: 'desktop',    icon: '▭',  label: 'Desktop' },
   { key: 'reading',    icon: '📖', label: 'Reading' },
   { key: 'backlog',    icon: '≡',  label: 'Backlog' },
   { key: 'habits',     icon: '◎',  label: 'Habits' },

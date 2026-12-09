@@ -13,6 +13,7 @@ import type {
   BackupItem,
   BoxWebSession,
   BoxWebStatus,
+  DesktopStatus,
   Context,
   DirectoryEntry,
   Habit,
@@ -60,6 +61,28 @@ export async function getBoxWebStatus(): Promise<BoxWebStatus> {
     statusCode: data.statusCode,
     error: data.error,
   }
+}
+
+/** The box's desktop. An older server without the route has no desktop. */
+export async function getDesktopStatus(): Promise<DesktopStatus> {
+  const active = await currentServerInstance()
+  try {
+    const data = await httpJson(active, '/api/desktop/status', { method: 'GET' })
+    return { available: !!data.available, protocol: data.protocol ?? null, target: data.target ?? null, error: data.error ?? null }
+  } catch (e) {
+    return { available: false, protocol: null, target: null, error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/** A one-time socket URL for the desktop; the ticket in it works once, within a minute. */
+export async function desktopSocketUrl(): Promise<string> {
+  const active = await currentServerInstance()
+  const data = await httpJson(active, '/api/desktop/session', { method: 'POST' })
+  const url = new URL(active.url)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  url.pathname = '/api/desktop/socket'
+  url.searchParams.set('ticket', data.session.ticket)
+  return url.toString()
 }
 
 // The Markdown editor's file calls take `on`: a file named in a chat that runs on another server

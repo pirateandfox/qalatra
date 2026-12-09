@@ -54,6 +54,15 @@ export interface BoxWebStatus {
   error?: string
 }
 
+/** Whether the box has a desktop (a VNC server on loopback) the Desktop view can open. */
+export interface DesktopStatus {
+  available: boolean
+  /** RFB version the server greeted with, e.g. "3.8". */
+  protocol: string | null
+  target: string | null
+  error: string | null
+}
+
 export interface BackupItem {
   key: string
   size: number

@@ -1,5 +1,46 @@
 # Qalatra — Evolution Notes
 
+## Two agents on one FlightDesk task keep their own sessions; QA agent folders (2026-12-09)
+
+FlightDesk now dispatches preview QA to an agent, so one FlightDesk task can be worked by two folders on a
+box: the builder and a QA agent. The resume lookup in `getQueuedJobs` (db-worker.js) took the task's latest
+session whatever folder it came from. QA arrives fresh (`resumeSession: false`), but the builder's fix turn
+after a failed QA would have resumed QA's session. A session now resumes only from a job in the same folder.
+Covered in `test-flightdesk-dispatch.mjs` (7b).
+
+Checked, nothing to build: a QA folder with its own `.flightdeskrc` is polled under its own identity. Its
+`agent.config` `env` can point the FlightDesk MCP at that identity (`Bearer ${FLIGHTDESK_API_KEY}`), and the
+fleet's `.zshrc` leaves that alone inside jobs. A folder that is not a git checkout runs with no git
+assumptions, and an OOM kill reports FAILED with the OOM headline. `docs/flightdesk-integration.md` gained
+"A QA agent folder", with memory guidance (2G/3G per run, slice sized for QA and a build at once).
+
+## The box's desktop in the app, and a remote-access log (2026-12-08)
+
+- **Desktop** in the sidebar, for a server that has a VNC desktop (`GET /api/desktop/status` reads
+  the RFB greeting on `127.0.0.1:5900`; `desktopVncPort` / `QALATRA_DESKTOP_VNC_PORT` override).
+  It opens with the app's own token: no Cloudflare Access login, no VNC password prompt.
+  `server/desktop.js` is a WebSocket ↔ VNC bridge on the API server. The client takes a one-time
+  ticket (`POST /api/desktop/session`, full_access, 60 s) and opens `/api/desktop/socket?ticket=…`,
+  so the long-lived token never goes in a URL. Nothing new is exposed: VNC stays on loopback.
+- **The VNC password stays on the box.** The bridge reads it from a vncpasswd-format file
+  (`/etc/x11vnc.pass`, `~/.vnc/passwd`, TigerVNC's, or `desktopVncPasswordFile` /
+  `QALATRA_DESKTOP_VNC_PASSWORD[_FILE]`), answers the server's VNC Authentication itself, and
+  offers the client "None". Node on the boxes has no DES (OpenSSL 3), so `server/vnc-des.js` carries
+  noVNC's. Without a password file the bridge is a plain pipe and the view asks for the password.
+- **Mac keys on a Linux desktop** (`ui/src/components/DesktopView.tsx`, noVNC 1.7): ⌘V puts this
+  Mac's clipboard on the box (CLIPBOARD and PRIMARY, verified on shi) and presses Ctrl+V; ⌘⇧V types
+  it out instead (terminals, and text outside Latin-1, which x11vnc's clipboard can't carry);
+  ⌘C/X/A/Z/F/S/T/W/L/R/N/O/P/Y become Ctrl+…; Command alone is never sent; other ⌘ shortcuts go to
+  the app. Text copied on the box lands on the Mac's clipboard (`clipboard:read` IPC added).
+- **Remote-access log.** Every terminal and desktop session is written to
+  `<dataDir>/remote-access.log` (JSON lines, rotated at 5 MB): token id and label, client IP
+  (`cf-connecting-ip`), user agent, start/end, duration, bytes, how the desktop authenticated.
+  `GET /api/remote-access/log`. Never the token, ticket or password. Covered by
+  `npm run test:desktop`.
+- Next: TigerVNC (`Xvnc`) in place of Xvfb + x11vnc would carry UTF-8 clipboard both ways and
+  resize the desktop to the window instead of scaling it; the client already asks for both. That is a
+  qalatra-fleet role change and restarts the display (and the Chrome running on it).
+
 ## Background tasks, a "Running now" list, and resuming a Live chat after Claude exits (2026-12-07)
 
 - **`background` task type.** Priority is the work Justin wants to see; `coding` and the new

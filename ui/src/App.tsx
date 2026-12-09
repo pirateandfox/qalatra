@@ -3,6 +3,7 @@ import {
   fetchTasks, fetchSettings, updateTask, api,
   getActiveInstanceId, onInstanceConfigChange, setActiveInstance, LOCAL_INSTANCE_ID,
   type TaskData,
+  getDesktopStatus,
 } from './api'
 import { today as todayStr } from './lib/constants'
 import { ContextsProvider } from './lib/ContextsProvider'
@@ -45,6 +46,7 @@ const DailyNote = lazy(() => import('./components/DailyNote'))
 const TerminalManagerView = lazy(() => import('./components/TerminalManagerView'))
 const WorkspaceFilesView = lazy(() => import('./components/WorkspaceFilesView'))
 const BoxWebView = lazy(() => import('./components/BoxWebView'))
+const DesktopView = lazy(() => import('./components/DesktopView'))
 
 function dirname(filePath: string) {
   const idx = filePath.lastIndexOf('/')
@@ -157,6 +159,18 @@ function AppInner() {
   // toolsLabel), so it derives from sidebarConfig and reacts to config edits and
   // backend switches automatically — no separate state or instance subscription.
   const boxWebItem = sidebarConfig.toolsEnabled ? { label: toolsLabelOrDefault(sidebarConfig) } : null
+  // Desktop shows only for a server with a VNC desktop (server/desktop.js). Switching servers
+  // reloads the app, so one check per load is enough.
+  const [desktopAvailable, setDesktopAvailable] = useState<boolean | null>(null)
+  useEffect(() => {
+    let live = true
+    getDesktopStatus().then(s => { if (live) setDesktopAvailable(s.available) }).catch(() => { if (live) setDesktopAvailable(false) })
+    return () => { live = false }
+  }, [])
+  const sidebarHidden = useMemo<NavSection[]>(
+    () => (desktopAvailable ? sidebarConfig.hidden : [...sidebarConfig.hidden, 'desktop']),
+    [desktopAvailable, sidebarConfig.hidden],
+  )
 
   const handleSidebarConfigChange = useCallback((config: SidebarConfig) => {
     setSidebarConfig(config)
@@ -269,11 +283,11 @@ function AppInner() {
   useEffect(() => { load(date) }, [date, load])
 
   useEffect(() => {
-    if (nav === 'boxWeb' && !boxWebItem) {
+    if ((nav === 'boxWeb' && !boxWebItem) || (nav === 'desktop' && desktopAvailable === false)) {
       setNav(sidebarConfig.landing)
       setSelectedId(null)
     }
-  }, [nav, boxWebItem, sidebarConfig.landing])
+  }, [nav, boxWebItem, desktopAvailable, sidebarConfig.landing])
 
   // Background poll — 30s normally, 5s while agent jobs are running
   useEffect(() => {
@@ -562,7 +576,7 @@ function AppInner() {
         agentsNeedingYou={agentsNeedingYou}
         openQuestions={openQuestions}
         boxWebItem={boxWebItem}
-        hiddenSections={sidebarConfig.hidden}
+        hiddenSections={sidebarHidden}
         onNewTask={() => setCreateOpen(true)}
         dailyNoteActive={nav === 'daily'}
         onDailyNoteOpen={() => { setNav('daily'); setSelectedId(null) }}
@@ -574,7 +588,7 @@ function AppInner() {
         {header}
 
         <div className={`layout ${selectedId ? 'panel-open' : ''}`} style={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden' }}>
-          <div style={{ flex: 1, overflowY: nav === 'settings' || nav === 'agents' || nav === 'threads' || nav === 'daily' || nav === 'terminals' || nav === 'files' || nav === 'boxWeb' ? 'hidden' : 'auto', minWidth: 0 }}>
+          <div style={{ flex: 1, overflowY: nav === 'settings' || nav === 'agents' || nav === 'threads' || nav === 'daily' || nav === 'terminals' || nav === 'files' || nav === 'desktop' || nav === 'boxWeb' ? 'hidden' : 'auto', minWidth: 0 }}>
             <ViewBoundary resetKey={nav}>
             {nav === 'settings' ? (
               <SettingsView sidebarConfig={sidebarConfig} onSidebarConfigChange={handleSidebarConfigChange} />
@@ -593,6 +607,10 @@ function AppInner() {
             ) : nav === 'files' ? (
               <Suspense fallback={<div style={{ color: 'var(--muted)', padding: '40px', textAlign: 'center' }}>Loading files...</div>}>
                 <WorkspaceFilesView />
+              </Suspense>
+            ) : nav === 'desktop' ? (
+              <Suspense fallback={<div style={{ color: 'var(--muted)', padding: '40px', textAlign: 'center' }}>Loading desktop...</div>}>
+                <DesktopView />
               </Suspense>
             ) : nav === 'boxWeb' ? (
               <Suspense fallback={<div style={{ color: 'var(--muted)', padding: '40px', textAlign: 'center' }}>Loading Box Web App...</div>}>

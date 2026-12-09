@@ -167,6 +167,22 @@ try {
   batch = await dbCall('getQueuedJobs', 10)
   check('default resume_session → latest session resumed', batch.find(j => j.id === cont.id)?.prevSessionId, 'sess-5')
 
+  // ── 7b. A second folder on the same task (a QA agent beside the builder) keeps its own session ──
+  // QA arrives fresh (FlightDesk sends resumeSession: false) and finishes last; the builder's next
+  // turn must still resume the builder's session, and QA's next turn QA's.
+  {
+    const qaPath = path.join(path.dirname(agent.path), 'qa-agent')
+    const qa1 = await dbCall('queueExternalJob', { task_id: t2.id, agent_path: qaPath, prompt: 'qa', external_ref: 'd5qa', external_meta: { ...meta, agent_path: qaPath }, resume_session: false })
+    batch = await dbCall('getQueuedJobs', 10)
+    check('QA turn on a builder task starts fresh', batch.find(j => j.id === qa1.id)?.prevSessionId, null)
+    await dbCall('startAgentJob', qa1.id); await dbCall('finishAgentJob', qa1.id, 'done', 'ok', 'sess-qa')
+    const qa2 = await dbCall('queueExternalJob', { task_id: t2.id, agent_path: qaPath, prompt: 'qa again', external_ref: 'd5qa2', external_meta: { ...meta, agent_path: qaPath } })
+    batch = await dbCall('getQueuedJobs', 10)
+    check("builder's fix turn resumes the builder's session, not QA's", batch.find(j => j.id === cont.id)?.prevSessionId, 'sess-5')
+    check("QA's resumed turn resumes QA's own session", batch.find(j => j.id === qa2.id)?.prevSessionId, 'sess-qa')
+    await dbCall('startAgentJob', qa2.id); await dbCall('finishAgentJob', qa2.id, 'done', 'ok', 'sess-qa')
+  }
+
   // ── 8. Restart: orphaned jobs reported FAILED/orphaned; ACKNOWLEDGED with no job → FAILED ──
   await dbCall('startAgentJob', cont.id)
   fd.add({ id: 'd6', taskId: 'fd-task-2', kind: 'EXECUTE', prompt: 'cont' }); fd.requests.get('d6').status = 'RUNNING'

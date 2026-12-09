@@ -22,6 +22,8 @@ Qalatra is Justin's personal task management system: a local SQLite database own
 │   └── conversation-service.js ← Server side of conversations: send (Turns job or typed into a Live tmux session), pause, close, idle sweep, answer delivery
 │   └── live-session.js     ← Which Claude session runs in a Live terminal (pane process tree → <config>/sessions/<pid>.json)
 │   └── meeting-record.js   ← Meetings as run sheets: how an event's subtasks map to timed blocks and items, and the Markdown record (Finish meeting, MCP get_meeting)
+│   └── desktop.js          ← The box's desktop in the app: one-time ticket + WebSocket ↔ VNC bridge (loopback :5900) that answers the VNC password itself (vnc-des.js); Desktop view is ui/src/components/DesktopView.tsx
+│   └── remote-access.js    ← Remote-access log: every terminal and desktop session (token label, IP, duration) in <dataDir>/remote-access.log; GET /api/remote-access/log
 │   └── folders.js          ← Folder existence check the app uses to pair a remote server's agents with their local copies
 │   └── transcripts.js      ← Reads Claude session transcripts (~/.claude*/projects/…/<session>.jsonl) into chat items; cached incremental parse
 │   └── integrations/       ← Opt-in external orchestrators; flightdesk/ polls FlightDesk dispatches into jobs (see docs/flightdesk-integration.md)

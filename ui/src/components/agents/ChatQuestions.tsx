@@ -41,9 +41,8 @@ export default function ChatQuestions({ questions, agentName, initials, hue, onC
     <div className="aw-chat-qbar" role="region" aria-label="Questions from this conversation">
       <div className="aw-chat-qbar-head">
         <span className="aw-chat-qbar-dot" aria-hidden="true" />
-        <span className="aw-h3">
-          {many ? `Question ${index + 1} of ${questions.length}` : 'Question for you'}
-        </span>
+        {/* No "n of m": answered questions leave the list, so it always read "1 of" a shrinking count. */}
+        <span className="aw-h3">Question for you</span>
         <span className="aw-chat-qbar-nav">
           {many && (
             <>

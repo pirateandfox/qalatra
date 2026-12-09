@@ -180,6 +180,39 @@ button.aw-summary-tile { cursor: pointer; }
 .aw-swatch-btn.is-on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text); }
 
 /* ── Questions ────────────────────────────────────────────────────────────── */
+/* Questions are for reading: a plain surface, not the tile's tinted gradient. The purple ring, the
+   agent's avatar and the draft box carry the colour. */
+.aw-tile.aw-question { background: var(--aw-tile-bg); }
+
+/* All questions: one at a time, centred at a reading width. The arrows sit at the window's edges,
+   centred vertically (All questions fills the window, so fixed positioning lines up with it). */
+.aw-question-focus { max-width: 760px; margin: 0 auto; }
+.aw-question-focus-card { min-width: 0; }
+.aw-focus-arrow {
+  position: fixed; top: 50%; transform: translateY(-50%); z-index: 5;
+  width: 64px; height: 64px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; padding: 0 0 4px;
+  border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); background: var(--aw-tile-bg);
+  color: var(--text); font-size: 42px; line-height: 1; cursor: pointer;
+  box-shadow: 0 8px 24px -12px color-mix(in srgb, #000 60%, transparent);
+}
+.aw-focus-arrow.is-prev { left: 28px; }
+.aw-focus-arrow.is-next { right: 28px; }
+.aw-focus-arrow:hover { border-color: var(--aw-attention); color: var(--aw-attention); }
+.aw-question-focus .aw-question { padding: 28px; gap: 16px; }
+.aw-question-focus .aw-question-title { font-size: 17px; font-weight: 600; }
+.aw-question-focus .aw-question-context,
+.aw-question-focus .aw-approval-body { font-size: 16px; line-height: 1.6; }
+.aw-question-focus .aw-approval-msg { font-size: 15px; line-height: 1.55; }
+.aw-question-focus .aw-option { font-size: 15px; }
+.aw-question-list { max-width: 760px; margin: 24px auto 0; display: flex; flex-direction: column; gap: 12px; }
+@media (max-width: 960px) {
+  .aw-focus-arrow { width: 48px; height: 48px; font-size: 32px; }
+  .aw-focus-arrow.is-prev { left: 12px; }
+  .aw-focus-arrow.is-next { right: 12px; }
+}
+@media (max-width: 860px) { .aw-focus-arrow { display: none; } }
+
 .aw-question-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 16px; align-items: start; }
 .aw-question { display: flex; flex-direction: column; gap: 14px; padding: 22px; }
 .aw-question-head { display: flex; align-items: center; gap: 12px; }

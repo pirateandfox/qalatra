@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   conversationHome, fetchAgentDirectory, fetchQuestions, onInstanceConfigChange,
   type DirectoryAgent, type Question, type QalatraInstance,
@@ -98,6 +98,35 @@ export default function AllQuestionsView({ onOpenOnServer }: {
   const late = allOpen.filter(r => minutesSince(r.q.created_at) >= nudge * 60).length
   const errors = [...sources.values()].filter(s => s.error)
 
+  // One question at a time. Answering one shows the next in its place; arrows (and ←/→) move.
+  const [currentId, setCurrentId] = useState<string | null>(null)
+  const [lastIndex, setLastIndex] = useState(0)
+  const found = open.findIndex(r => rowKey(r) === currentId)
+  const index = open.length === 0 ? -1 : found >= 0 ? found : Math.min(lastIndex, open.length - 1)
+  const current = index >= 0 ? open[index] : null
+  useEffect(() => {
+    if (!current) return
+    if (rowKey(current) !== currentId) setCurrentId(rowKey(current))
+    if (index !== lastIndex) setLastIndex(index)
+  }, [current, currentId, index, lastIndex])
+  const step = (by: number) => {
+    const next = open[index + by]
+    if (next) { setCurrentId(rowKey(next)); setLastIndex(index + by) }
+  }
+  const stepRef = useRef(step)
+  useEffect(() => { stepRef.current = step })
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
+      const el = e.target as HTMLElement | null
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
+      e.preventDefault()
+      stepRef.current(e.key === 'ArrowLeft' ? -1 : 1)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   function pickTab(t: string) { setTab(t); try { localStorage.setItem(TAB_KEY, t) } catch { /* non-fatal */ } }
   function pickNudge(h: number) { setNudge(h); localStorage.setItem(NUDGE_KEY, String(h)) }
 
@@ -170,12 +199,25 @@ export default function AllQuestionsView({ onOpenOnServer }: {
           {allOpen.length > 0 ? 'Nothing waiting on this server. Other servers have questions.' : 'No questions right now. When an agent on any server asks you something, it lands here.'}
         </div>
       )}
-      <div className="aw-question-grid">{open.map(card)}</div>
+      {current && (
+        <div className="aw-question-focus">
+          {/* An arrow shows only when there is a question that way. */}
+          {index > 0 && (
+            <button type="button" className="aw-focus-arrow is-prev" onClick={() => step(-1)}
+              aria-label="Previous question" title="Previous question (←)">‹</button>
+          )}
+          <div className="aw-question-focus-card">{card(current)}</div>
+          {index < open.length - 1 && (
+            <button type="button" className="aw-focus-arrow is-next" onClick={() => step(1)}
+              aria-label="Next question" title="Next question (→)">›</button>
+          )}
+        </div>
+      )}
       {done.length > 0 && (
-        <>
+        <div className="aw-question-list">
           <h2 className="aw-h2">Answered</h2>
-          <div className="aw-question-grid">{done.map(card)}</div>
-        </>
+          {done.map(card)}
+        </div>
       )}
     </div>
   )

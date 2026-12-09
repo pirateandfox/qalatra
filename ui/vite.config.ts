@@ -7,7 +7,9 @@ export default defineConfig(({ mode }) => ({
   base: mode === 'hosted' ? '/' : process.env.NODE_ENV === 'production' ? './' : '/',
   // Hosted publishing cannot accidentally inherit the free desktop gate setting.
   define: mode === 'hosted' ? { 'import.meta.env.VITE_QALATRA_ACCOUNT_AUTH': JSON.stringify('true') } : {},
-  build: mode === 'hosted' ? { outDir: 'dist-hosted' } : {},
+  // noVNC (the Desktop view) uses top-level await, which needs an ES2022 target.
+  build: { target: 'es2022', ...(mode === 'hosted' ? { outDir: 'dist-hosted' } : {}) },
+  optimizeDeps: { esbuildOptions: { target: 'es2022' } },
   resolve: {
     alias: {
       // Consume the shared core as source (bundled at build time). No npm link /

@@ -19,6 +19,8 @@ import { createConversationService } from './conversation-service.js'
 import { startIntegrations } from './integrations/index.js'
 import { createTerminalManager } from './terminal-sessions.js'
 import { createBoxWebProxy } from './box-web.js'
+import { createDesktopBridge } from './desktop.js'
+import { createRemoteAccessLog } from './remote-access.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
@@ -265,6 +267,8 @@ async function main() {
   ctx.terminalManager = terminalManager
   ctx.conversations = createConversationService(ctx)
   const boxWebProxy = createBoxWebProxy()
+  const accessLog = createRemoteAccessLog(DATA_DIR)
+  const desktop = createDesktopBridge({ loadSettings, accessLog })
   // NOTE: background workers are started only AFTER a successful port bind (in the
   // server.listen callback below). Binding the API port is the single-instance lock: a second
   // process against the same data dir fails EADDRINUSE, never enters the callback, and therefore
@@ -360,6 +364,25 @@ async function main() {
 
       if (url.pathname === '/api/box-web/session' && req.method === 'POST') {
         sendJson(res, 200, { ok: true, session: boxWebProxy.createSession() })
+        return
+      }
+
+      // The box's desktop (server/desktop.js): is a VNC server running, and a one-time socket ticket.
+      if (url.pathname === '/api/desktop/status' && req.method === 'GET') {
+        const status = await desktop.status()
+        sendJson(res, 200, { ok: true, available: status.available, protocol: status.protocol ?? null, target: status.target, error: status.error ?? null })
+        return
+      }
+
+      if (url.pathname === '/api/desktop/session' && req.method === 'POST') {
+        sendJson(res, 200, { ok: true, session: desktop.createTicket({ id: user.id, label: user.label }) })
+        return
+      }
+
+      // Terminal and desktop sessions opened on this box (server/remote-access.js).
+      if (url.pathname === '/api/remote-access/log' && req.method === 'GET') {
+        const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') || '200', 10) || 200, 1), 2000)
+        sendJson(res, 200, { ok: true, entries: accessLog.recent(limit) })
         return
       }
 
@@ -544,8 +567,24 @@ async function main() {
 
   const terminalWss = new WebSocketServer({ noServer: true })
   terminalWss.on('error', err => logProcessProblem('terminal websocket server error', err))
+  // noVNC asks for a subprotocol (usually "binary"); echo the first one offered, since a browser
+  // drops a socket whose requested protocol isn't answered.
+  const desktopWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, handleProtocols: protocols => protocols.values().next().value ?? false })
+  desktopWss.on('error', err => logProcessProblem('desktop websocket server error', err))
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, `http://${req.headers.host || `${API_HOST}:${API_PORT}`}`)
+
+    if (url.pathname === '/api/desktop/socket') {
+      const user = desktop.redeem(url.searchParams.get('ticket') || '')
+      if (!user) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
+        socket.destroy()
+        return
+      }
+      desktopWss.handleUpgrade(req, socket, head, ws => desktop.attach(ws, { user, req }))
+      return
+    }
+
     const match = url.pathname.match(/^\/api\/terminal\/sessions\/([^/]+)\/socket$/)
     if (!match) {
       socket.destroy()
@@ -562,6 +601,8 @@ async function main() {
     }
 
     terminalWss.handleUpgrade(req, socket, head, ws => {
+      const logged = accessLog.open({ kind: 'terminal', user, req, target: decodeURIComponent(match[1]) })
+      ws.on('close', () => logged.close())
       try {
         terminalManager.attachWebSocket(ws, decodeURIComponent(match[1]), url.searchParams)
       } catch (e) {

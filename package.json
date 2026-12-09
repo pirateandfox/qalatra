@@ -45,6 +45,7 @@
     "test:habit-history": "node scripts/test-habit-history.mjs",
     "test:threads": "node scripts/test-threads.mjs",
     "test:questions": "node scripts/test-questions.mjs",
+    "test:desktop": "node scripts/test-desktop-bridge.mjs",
     "test:conversations": "node scripts/test-conversations.mjs && node scripts/test-conversation-close-watch.mjs && node scripts/test-conversation-live-ended.mjs && node scripts/test-conversation-live-question.mjs && node scripts/test-conversation-e2e.mjs && node scripts/test-add-agent.mjs",
     "test:agent-profiles": "node scripts/test-agent-profiles.mjs",
     "test:thread-peers": "node scripts/test-thread-peers.mjs",

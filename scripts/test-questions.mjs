@@ -113,6 +113,36 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
 }
 
 // ── get_answers: scoped, delivered once ─────────────────────────────────────
+// Two Live chats with one agent, questions saved with their conversation but no session (as on
+// 2026-12-08: chat B's get_answers took every answer chat A was owed).
+{
+  const db = freshDb()
+  const chatA = resolveQuestionAsker(db, { agent: '/w/wisp', conversation_id: 'conv-a' })
+  const chatB = resolveQuestionAsker(db, { agent: '/w/wisp', conversation_id: 'conv-b' })
+  const qa1 = askQuestion(db, { asker: chatA, title: 'A one' })
+  const qa2 = askQuestion(db, { asker: chatA, title: 'A two' })
+  const qb = askQuestion(db, { asker: chatB, title: 'B one' })
+  const loose = askQuestion(db, { asker: resolveQuestionAsker(db, { agent: '/w/wisp' }), title: 'asked from a plain terminal' })
+  for (const q of [qa1, qa2, qb, loose]) answerQuestion(db, q.id, { text: 'yes' })
+
+  // Chat B, even passing a session id that matches nothing recorded, gets only its own + the unowned one.
+  const b = getAnswers(db, { asker: { ...chatB, session_id: 'sess-b' } })
+  assert.deepEqual(b.answers.map(a => a.id).sort(), [qb.id, loose.id].sort(), "a chat never takes another chat's answers")
+  assert.equal(getQuestion(db, qa1.id).delivered_at, null, "chat A's answers stay undelivered")
+  assert.deepEqual(getAnswers(db, { asker: chatA }).answers.map(a => a.id), [qa1.id, qa2.id])
+  // A terminal Qalatra did not start (no conversation, no session) never takes a chat's answers.
+  const db2 = freshDb()
+  const c = resolveQuestionAsker(db2, { agent: '/w/wisp', conversation_id: 'conv-c' })
+  const cq = askQuestion(db2, { asker: c, title: 'C' })
+  answerQuestion(db2, cq.id, { text: 'ok' })
+  assert.equal(getAnswers(db2, { asker: resolveQuestionAsker(db2, { agent: '/w/wisp' }) }).answers.length, 0)
+  assert.equal(getAnswers(db2, { asker: resolveQuestionAsker(db2, { agent: '/w/wisp', session_id: 'other' }) }).answers.length, 0)
+  // Still open counts are per chat too.
+  const open = askQuestion(db2, { asker: c, title: 'C open' })
+  assert.equal(getAnswers(db2, { asker: resolveQuestionAsker(db2, { agent: '/w/wisp', conversation_id: 'conv-d' }) }).still_open, 0)
+  assert.equal(getAnswers(db2, { asker: c }).still_open, 1, `open: ${open.id}`)
+}
+
 {
   const db = freshDb()
   const s1 = resolveQuestionAsker(db, { agent: '/w/a', session_id: 's1' })

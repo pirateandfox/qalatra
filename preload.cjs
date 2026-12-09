@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('terminal:exit', handler)
   },
   writeClipboard: (text) => ipcRenderer.send('clipboard:write', text),
+  // The Desktop view's ⌘V reads the Mac clipboard to paste it on the box.
+  readClipboard: () => ipcRenderer.invoke('clipboard:read'),
   // Open a file path from a chat with this computer's default app (see shell:open-path).
   openPath: (p) => ipcRenderer.invoke('shell:open-path', p),
   // Resolve a dragged-in File to its absolute path (File.path was removed in

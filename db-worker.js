@@ -1342,8 +1342,11 @@ function getQueuedJobs(limit, { which = 'tasks' } = {}) {
     }
     const task = job.task_id ? db.prepare('SELECT agent_resume FROM tasks WHERE id = ?').get(job.task_id) : null
     const canResume = task?.agent_resume !== 0 && job.resume_session !== 0
+    // Only a session from this folder: two agents can work one task (a builder and a QA agent on
+    // one FlightDesk task), and a session belongs to the folder it ran in. Taking the other agent's
+    // would hand its conversation to this one, or fail to resume at all.
     const prev = canResume && job.task_id
-      ? db.prepare(`SELECT session_id FROM agent_jobs WHERE task_id = ? AND session_id IS NOT NULL AND (status IN ('done', 'timed_out', 'orphaned') OR (status = 'failed' AND terminated_by IN ('oom', 'exited_with_children'))) ORDER BY completed_at DESC, rowid DESC LIMIT 1`).get(job.task_id)
+      ? db.prepare(`SELECT session_id FROM agent_jobs WHERE task_id = ? AND agent_path = ? AND session_id IS NOT NULL AND (status IN ('done', 'timed_out', 'orphaned') OR (status = 'failed' AND terminated_by IN ('oom', 'exited_with_children'))) ORDER BY completed_at DESC, rowid DESC LIMIT 1`).get(job.task_id, job.agent_path)
       : canResume ? threadReplySession(job) : null
     return { ...job, prevSessionId: prev?.session_id ?? null }
   })

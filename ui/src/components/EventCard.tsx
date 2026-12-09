@@ -49,7 +49,8 @@ export default function EventCard({ event, onMeetingOpen, onMutate }: Props) {
         )}
         <button className="meeting-btn" onClick={() => onMeetingOpen(event.id)}>▶ Meeting</button>
       </div>
-      {subtasks.length > 0 && (
+      {/* Progress through the agenda; an empty track read as a stray line, so it waits for the first. */}
+      {done > 0 && (
         <div className="event-progress">
           <div className="event-progress-fill" style={{ width: `${pct}%`, background: color }} />
         </div>

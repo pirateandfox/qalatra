@@ -7,7 +7,7 @@ import type {
   Conversation, ConversationChat, ConversationMode, ConversationTask, FolderSession, LiveQuestionAnswer, QalatraInstance,
 } from './types'
 import {
-  canRunLocally, conversationHome, conversationPeer, currentServerInstance, enc, getActiveInstance, httpJson, jsonRequest,
+  canRunLocally, conversationHome, conversationPeer, currentServerInstance, enc, httpJson, jsonRequest,
   localServerInstance, v1,
 } from './runtime'
 import { createEmitter } from './emitter'
@@ -102,9 +102,11 @@ async function forwardAnswer(q: Question, answeredOn: QalatraInstance | undefine
   if (q.status !== 'answered' || q.delivered_at || !q.conversation_id) return null
   let home = conversationHome(q.conversation_id) ?? null
   if (!home) {
-    // Answered from the inbox before the chat list ran: try this computer's server when the
-    // server in use keeps a local copy here.
-    if (answeredOn || !canRunLocally() || !getActiveInstance()?.localFolder) return null
+    // The app hasn't seen where this chat runs yet (answered from All questions before any chat list
+    // loaded it). A chat whose question sits on another server runs on this computer, so try its
+    // server: one without the chat answers 404 and nothing is typed. Leaving it undelivered let the
+    // agent's other open chat collect it with get_answers.
+    if (!canRunLocally()) return null
     home = await localServerInstance().catch(() => null)
   }
   if (!home || (answeredOn && answeredOn.id === home.id)) return null
