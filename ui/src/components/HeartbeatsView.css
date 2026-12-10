@@ -356,3 +356,35 @@
 .hb-preview-run { color: var(--text); font-variant-numeric: tabular-nums; }
 .hb-preview-error, .hb-form-error { color: #f87171; font-size: 12px; }
 .hb-card-upcoming { margin-top: 6px; }
+
+/* New look (overrides the older outlined styles above): soft cards, pill buttons, soft inputs. */
+.heartbeats-view { max-width: 800px; padding: 24px 16px; }
+.hb-card { background: color-mix(in srgb, var(--surface) 70%, transparent); border: none; border-radius: 14px; padding: 14px 16px; }
+.hb-card:hover { background: var(--surface); border: none; }
+.hb-form, .hb-edit-form { background: var(--surface); border: none; border-radius: 14px; }
+.hb-input, .hb-textarea, .hb-select {
+  border: none; border-radius: 12px; background: var(--bg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
+}
+.hb-input, .hb-select { min-height: 36px; }
+.hb-input:focus, .hb-textarea:focus, .hb-select:focus { border: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent); }
+.hb-btn-primary, .hb-btn-cancel { height: 34px; padding: 0 14px; border: none; border-radius: 12px; font-size: 12.5px; font-weight: 600; }
+.hb-btn-primary { background: var(--accent); color: #fff; }
+.hb-btn-cancel { background: color-mix(in srgb, var(--text) 8%, transparent); color: color-mix(in srgb, var(--text) 85%, transparent); }
+.hb-toggle-btn, .hb-icon-btn {
+  width: 30px; height: 30px; border: none; border-radius: 10px;
+  background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--muted);
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.hb-toggle-btn:hover, .hb-icon-btn:hover { background: color-mix(in srgb, var(--text) 13%, transparent); color: var(--text); }
+.hb-delete-btn:hover { background: color-mix(in srgb, #ef4444 16%, transparent); color: #fca5a5; }
+.hb-title { font-size: 14.5px; font-weight: 600; }
+.hb-card-path { font-size: 11px; opacity: .8; }
+.hb-expand-btn { padding: 4px 10px; margin-top: 6px; border-radius: 999px; background: color-mix(in srgb, var(--text) 6%, transparent); }
+.hb-expand-btn:hover { background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--text); }
+.hb-job { border: none; border-radius: 12px; background: var(--bg); }
+.heartbeats-summary { display: inline-flex; gap: 10px; }
+.hb-jobs { border-top: none; }
+.hb-job-done .hb-job-status { color: #22c55e; }
+.hb-job-failed .hb-job-status, .hb-job-orphaned .hb-job-status, .hb-job-timed_out .hb-job-status { color: #f87171; }
+.hb-job-running .hb-job-status { color: var(--accent); }

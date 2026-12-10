@@ -9,7 +9,7 @@ import net from 'net'
 import os from 'os'
 import path from 'path'
 import { WebSocket, WebSocketServer } from 'ws'
-import { createDesktopBridge } from '../server/desktop.js'
+import { createDesktopBridge, listeningInProc } from '../server/desktop.js'
 import { createRemoteAccessLog } from '../server/remote-access.js'
 import { vncChallengeResponse, encodeVncPasswordFile, decodeVncPasswordFile } from '../server/vnc-des.js'
 
@@ -169,5 +169,18 @@ assert.ok(!JSON.stringify(entries).includes('s3cret'), 'password never logged')
 
 vnc.close(); api.close(); wss.close()
 fs.rmSync(dataDir, { recursive: true, force: true })
+// The status check reads the socket table instead of connecting: TigerVNC counts every connection
+// that closes before logging in as a failed login and blocks 127.0.0.1 after five.
+{
+  const header = '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n'
+  const tcp = header + '   0: 0100007F:170C 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1 1\n' +
+    '   1: 0100007F:0D80 0100007F:9C40 01 00000000:00000000 00:00000000 00000000  1000        0 2 1\n'
+  const files = { '/proc/net/tcp': tcp, '/proc/net/tcp6': header }
+  const read = f => { if (!(f in files)) throw new Error('ENOENT'); return files[f] }
+  assert.equal(listeningInProc(5900, read), true, 'a LISTEN socket on 5900 counts')
+  assert.equal(listeningInProc(3456, read), false, 'an established connection is not a listener')
+  assert.equal(listeningInProc(5900, () => { throw new Error('ENOENT') }), null, 'no /proc falls back to the greeting')
+}
+
 console.log('desktop bridge: all checks passed')
 process.exit(0)

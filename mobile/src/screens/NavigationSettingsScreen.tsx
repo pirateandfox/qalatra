@@ -136,11 +136,9 @@ const styles = StyleSheet.create({
   content: { paddingVertical: space.md },
   intro: { color: colors.muted, fontSize: 13, lineHeight: 19, paddingHorizontal: space.lg, marginBottom: space.sm },
   section: {
-    color: colors.muted2,
-    fontSize: 12,
+    color: colors.text,
+    fontSize: 14,
     fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
     paddingHorizontal: space.lg,
     marginTop: space.lg,
     marginBottom: space.sm,

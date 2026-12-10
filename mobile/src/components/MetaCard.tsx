@@ -45,9 +45,7 @@ export function MetaRow({ label, value, placeholder = '—', valueColor, first, 
 const styles = StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
+    borderRadius: radius.lg,
     marginTop: space.lg,
     overflow: 'hidden',
   },

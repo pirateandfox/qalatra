@@ -195,3 +195,27 @@
 .thread-new-label { font-size: 12px; margin-top: 4px; }
 .thread-peer-picker { max-height: 140px; }
 .thread-peer-error { color: #f87171; }
+
+/* New look, matching Chats (overrides above). */
+.threads-list { width: 300px; padding: 16px 12px; gap: 6px; background: color-mix(in srgb, var(--surface) 45%, transparent); }
+.threads-list-header { padding: 0 2px 6px; }
+.threads-filter {
+  display: flex; gap: 2px; padding: 3px; margin: 0 2px 8px; border-radius: 12px; width: fit-content;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.threads-filter button { border: none; border-radius: 9px; padding: 5px 14px; font-weight: 600; background: transparent; }
+.threads-filter button.active { background: var(--text); color: var(--bg); }
+.threads-filter button:hover:not(.active) { background: transparent; color: var(--text); }
+.threads-item { border: none; border-radius: 14px; padding: 10px 12px; }
+.threads-item:hover { background: var(--surface); }
+.threads-item.selected { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); border: none; }
+.threads-item-title { font-weight: 600; }
+.thread-actions button, .thread-close-form button, .thread-composer button {
+  height: 32px; padding: 0 14px; border: none; border-radius: 12px; font-weight: 600;
+  background: color-mix(in srgb, var(--text) 8%, transparent); color: color-mix(in srgb, var(--text) 85%, transparent);
+}
+.thread-composer button[type='submit'], .thread-close-form button[type='submit'] { background: var(--accent); color: #fff; }
+.thread-close-form textarea, .thread-composer textarea, .thread-new input:not([type='checkbox']), .thread-new textarea {
+  border: none; border-radius: 12px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
+}
+.thread-pane-header, .thread-composer, .thread-ended { border-color: color-mix(in srgb, var(--text) 7%, transparent); }

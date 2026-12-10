@@ -24,16 +24,19 @@ import type { RootTabParamList } from '../navigation/types'
 // The "Tools" tab (boxWeb) is NOT a standard toggleable tab — it's an opt-in web
 // tool with a custom label, handled by toolsEnabled/toolsLabel below (mirroring
 // the desktop). So it's excluded from the standard tab set here.
-export type TabSection = 'priority' | 'search' | 'reading'
-export type MoreSection = 'dailyNote' | 'habits' | 'backlog' | 'code' | 'terminals' | 'files'
+export type TabSection = 'priority' | 'chats' | 'questions' | 'search'
+export type MoreSection = 'reading' | 'projects' | 'dailyNote' | 'habits' | 'backlog' | 'code' | 'terminals' | 'files'
 export type NavSection = TabSection | MoreSection
 
 export interface NavConfigItem { key: NavSection; label: string; level: 'tab' | 'more' }
 
 export const NAV_ITEMS: NavConfigItem[] = [
-  { key: 'priority',  label: 'Priority',   level: 'tab' },
+  { key: 'priority',  label: 'Today',      level: 'tab' },
+  { key: 'chats',     label: 'Chats',      level: 'tab' },
+  { key: 'questions', label: 'Questions',  level: 'tab' },
   { key: 'search',    label: 'Search',     level: 'tab' },
-  { key: 'reading',   label: 'Reading',    level: 'tab' },
+  { key: 'reading',   label: 'Reading',    level: 'more' },
+  { key: 'projects',  label: 'Projects',   level: 'more' },
   { key: 'dailyNote', label: 'Daily Note', level: 'more' },
   { key: 'habits',    label: 'Habits',     level: 'more' },
   { key: 'backlog',   label: 'Backlog',    level: 'more' },
@@ -42,11 +45,12 @@ export const NAV_ITEMS: NavConfigItem[] = [
   { key: 'files',     label: 'Files',      level: 'more' },
 ]
 
-export const TAB_SECTIONS: TabSection[] = ['priority', 'search', 'reading']
+export const TAB_SECTIONS: TabSection[] = ['priority', 'chats', 'questions', 'search']
 export const TAB_ROUTE: Record<TabSection, keyof RootTabParamList> = {
   priority: 'PriorityTab',
+  chats: 'ChatsTab',
+  questions: 'QuestionsTab',
   search: 'SearchTab',
-  reading: 'ReadingTab',
 }
 
 const VALID = new Set<NavSection>(NAV_ITEMS.map(i => i.key))
@@ -71,15 +75,15 @@ export interface NavConfig {
 // only known sections in `hidden`, a valid tab for `landing`, and the landing
 // forced visible so the app can never launch into a hidden tab.
 //
-// toolsEnabled defaults to TRUE on mobile to preserve the historical behavior
-// (the Tools tab was always shown here), unlike desktop where boxWeb was opt-in.
+// toolsEnabled defaults to FALSE, as on desktop: with Chats and Questions in the tab bar a sixth
+// default tab no longer fits a phone. Navigation settings turn it on per backend.
 export function normalizeNavConfig(raw: Partial<NavConfig> | null | undefined): NavConfig {
   const hidden = new Set<NavSection>(
     Array.isArray(raw?.hidden) ? raw!.hidden.filter((s): s is NavSection => VALID.has(s as NavSection)) : [],
   )
   const landing: TabSection = raw?.landing && VALID_TABS.has(raw.landing) ? raw.landing : DEFAULT_LANDING
   hidden.delete(landing)
-  const toolsEnabled = raw?.toolsEnabled === undefined ? true : raw.toolsEnabled === true
+  const toolsEnabled = raw?.toolsEnabled === true
   const toolsLabel = typeof raw?.toolsLabel === 'string' ? raw.toolsLabel : 'Tools'
   return { hidden: [...hidden], landing, toolsEnabled, toolsLabel }
 }

@@ -82,6 +82,6 @@ const styles = StyleSheet.create({
   activeTag: { color: colors.accent, fontSize: 13, fontWeight: '400' },
   url: { color: colors.muted, fontSize: 13, marginTop: 2 },
   remove: { color: colors.danger, fontSize: 13 },
-  add: { marginTop: space.md, padding: space.md, alignItems: 'center', borderWidth: 1, borderColor: colors.borderStrong, borderRadius: radius.md },
+  add: { marginTop: space.md, padding: space.md, alignItems: 'center', backgroundColor: colors.surface2, borderRadius: radius.pill },
   addText: { color: colors.accent, fontSize: 15, fontWeight: '600' },
 })

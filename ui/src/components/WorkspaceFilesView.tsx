@@ -131,8 +131,8 @@ function TreeNode({
           onClick={() => isDirectory ? toggleDirectory() : onOpenFile(entry.path)}
           title={entry.path}
         >
-          <span className="ide-tree-twist">{isDirectory ? (expanded ? '▾' : '▸') : ''}</span>
-          <span className="ide-tree-icon">{isDirectory ? '□' : '·'}</span>
+          <span className={`ide-tree-twist${expanded ? ' open' : ''}`}>{isDirectory && <TreeChevron />}</span>
+          <span className="ide-tree-icon">{isDirectory ? <FolderIcon open={expanded} /> : <FileIcon />}</span>
           <span className="ide-tree-name">{entry.name}</span>
         </button>
         {isDirectory && (
@@ -321,7 +321,7 @@ export default function WorkspaceFilesView() {
     <div className="agent-ide workspace-files">
       <aside className="ide-sidebar file-only-sidebar">
         <div className="ide-section file-tree-section">
-          <div className="ide-section-title">Workspace</div>
+          <div className="ide-screen-head"><h1 className="screen-title">Files</h1></div>
           <div className="ide-tree" key={treeKey}>
             {roots.map(root => (
               <RootNode key={root.path} root={root} {...treeProps} />
@@ -381,5 +381,34 @@ export default function WorkspaceFilesView() {
         </section>
       </main>
     </div>
+  )
+}
+
+function TreeChevron() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function FolderIcon({ open }: { open: boolean }) {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d={open
+          ? 'M1.5 4.5a1 1 0 0 1 1-1h3.2l1.5 1.5h5.3a1 1 0 0 1 1 1v.8H4.2L2.3 12.5h-.8V4.5Zm2.7 2.8h10.8l-2 5.2H2.3l1.9-5.2Z'
+          : 'M1.5 4a1 1 0 0 1 1-1h3.2l1.5 1.5h6.3a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V4Z'}
+        fill="currentColor"
+      />
+    </svg>
+  )
+}
+
+function FileIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M4 1.5h5L12.5 5v9a.5.5 0 0 1-.5.5H4a.5.5 0 0 1-.5-.5V2a.5.5 0 0 1 .5-.5Z M9 1.5V5h3.5" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+    </svg>
   )
 }

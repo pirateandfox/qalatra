@@ -32,14 +32,21 @@ export default function ReadingView({ selectedId, onSelect, onMutate, refreshTok
 
   if (!tasks.length) return (
     <div className="task-list-container">
+      <div className="screen-head">
+        <h1 className="screen-title">Reading <span className="count">{tasks.length}</span></h1>
+        <span className="screen-sub">Articles, books and links saved to read.</span>
+      </div>
       <div className="empty-state">No reading tasks. Mark a task as Reading in the detail panel to add it here.</div>
     </div>
   )
 
   return (
     <div className="task-list-container">
+      <div className="screen-head">
+        <h1 className="screen-title">Reading <span className="count">{tasks.length}</span></h1>
+        <span className="screen-sub">Articles, books and links saved to read.</span>
+      </div>
       <section className="task-section">
-        <h2>📖 To Read <span className="count">{tasks.length}</span></h2>
         {tasks.map(t => (
           <TaskRow
             key={t.id}

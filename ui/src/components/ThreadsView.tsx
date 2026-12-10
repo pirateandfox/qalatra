@@ -106,11 +106,12 @@ export default function ThreadsView() {
     <div className="threads-view">
       <aside className="threads-list">
         <div className="threads-list-header">
-          <div className="threads-filter">
-            <button className={filter === 'open' ? 'active' : ''} onClick={() => setFilter('open')}>Open</button>
-            <button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All</button>
-          </div>
-          <button className="threads-new-btn" onClick={() => { setComposing(true); setSelectedId(null) }}>+ New</button>
+          <h1 className="screen-title">Threads</h1>
+          <button className="btn-primary" onClick={() => { setComposing(true); setSelectedId(null) }}>+ New thread</button>
+        </div>
+        <div className="threads-filter">
+          <button className={filter === 'open' ? 'active' : ''} onClick={() => setFilter('open')}>Open</button>
+          <button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All</button>
         </div>
         {threads.length === 0 ? (
           <div className="threads-empty">

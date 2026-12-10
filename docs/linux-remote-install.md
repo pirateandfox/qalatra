@@ -300,13 +300,22 @@ If Claude Code runs on the Linux machine, add this to `~/.claude.json`:
   "mcpServers": {
     "qalatra": {
       "type": "http",
-      "url": "http://localhost:3457/mcp"
+      "url": "http://localhost:3457/mcp",
+      "headers": {
+        "X-Qalatra-Conversation-Id": "${QALATRA_CONVERSATION_ID:-}",
+        "X-Qalatra-Job-Id": "${QALATRA_JOB_ID:-}"
+      }
     }
   }
 }
 ```
 
 Restart Claude Code after editing the file. No auth is needed — loopback requests bypass token checking by default.
+
+The two headers tell Qalatra which chat or job is calling. Qalatra sets those variables for every
+agent it starts, and Claude Code fills them in (empty outside Qalatra). The questions tools and
+`create_task` use them ahead of the ids an agent passes, so an answer always goes back to the chat
+that asked. Add them to every Qalatra MCP entry, including ones with an `Authorization` header.
 
 ### Remote MCP via Cloudflare Tunnel
 

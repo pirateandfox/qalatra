@@ -73,13 +73,13 @@ export function CreateTerminalScreen({ navigation }: CreateTerminalProps) {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   content: { padding: space.lg },
-  label: { color: colors.muted2, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: space.lg, marginBottom: space.sm },
+  label: { color: colors.text, fontSize: 14, fontWeight: '700', marginTop: space.lg, marginBottom: space.sm },
   input: {
-    backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.md,
+    backgroundColor: colors.input, borderRadius: radius.md,
     color: colors.textDim, padding: space.md, fontSize: 16,
   },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginTop: space.sm },
-  chip: { borderWidth: 1, borderColor: colors.borderStrong, borderRadius: radius.sm, paddingHorizontal: space.md, paddingVertical: space.sm },
+  chip: { backgroundColor: colors.surface2, borderRadius: radius.pill, paddingHorizontal: space.md, paddingVertical: space.sm },
   chipText: { color: colors.muted, fontSize: 13 },
   submit: { backgroundColor: colors.accentStrong, borderRadius: radius.md, paddingVertical: space.md, alignItems: 'center', marginTop: space.xl },
   submitText: { color: '#fff', fontSize: 16, fontWeight: '600' },

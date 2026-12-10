@@ -135,9 +135,39 @@ async function negotiate({ server, client, sendServer, sendClient, password }) {
   return 'spliced'
 }
 
-/** Connects and reads the RFB greeting ("RFB 003.008\n"), so a port that is open but is not VNC
- *  doesn't show a desktop button. */
-function probe(port) {
+/**
+ * Is anything listening on the VNC port? Read from the kernel's socket table, never by connecting:
+ * TigerVNC counts a connection that closes before logging in as a failed login, and after five it
+ * blocks 127.0.0.1 — the address every viewer and this bridge come from — so a status check that
+ * connected locked the box's desktop after a few days of the app asking. null when /proc isn't
+ * there (not Linux); the caller falls back to reading the greeting.
+ */
+export function listeningInProc(port, read = file => fs.readFileSync(file, 'utf8')) {
+  let seen = false
+  for (const file of ['/proc/net/tcp', '/proc/net/tcp6']) {
+    let text
+    try { text = read(file) } catch { continue }
+    seen = true
+    for (const line of text.split('\n').slice(1)) {
+      const cols = line.trim().split(/\s+/)
+      if (cols.length < 4 || cols[3] !== '0A') continue // 0A = LISTEN
+      const local = cols[1] ?? ''
+      if (parseInt(local.slice(local.lastIndexOf(':') + 1), 16) === port) return true
+    }
+  }
+  return seen ? false : null
+}
+
+async function probe(port) {
+  const listening = listeningInProc(port)
+  if (listening === true) return { available: true, protocol: null }
+  if (listening === false) return { available: false, error: 'No desktop is running on this box' }
+  return probeGreeting(port)
+}
+
+/** Connects and reads the RFB greeting ("RFB 003.008\n"). Only where /proc is missing: on a
+ *  TigerVNC server each call counts as a failed login. */
+function probeGreeting(port) {
   return new Promise(resolve => {
     const socket = net.connect({ host: VNC_HOST, port })
     let banner = ''

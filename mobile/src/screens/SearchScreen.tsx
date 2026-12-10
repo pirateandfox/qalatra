@@ -1,20 +1,20 @@
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, FlatList, StyleSheet, Text, TextInput, View } from 'react-native'
+import { ActivityIndicator, ScrollView, StyleSheet, TextInput, View } from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { useNavigation } from '@react-navigation/native'
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import { searchTasks, type Task } from '@qalatra/shared'
 import type { TaskStackParamList } from '../navigation/types'
-import { TaskRow } from '../components/TaskRow'
-import { Screen } from '../components/ui'
-import { ChipRow, type ChipValue } from '../components/ChipRow'
-import { colors, space } from '../theme'
+import { TaskGroups } from '../components/TaskListView'
+import { EmptyView, Icon, ScreenHeader, Segmented } from '../components/ui'
+import { colors, radius, space } from '../theme'
 
 type Nav = NativeStackNavigationProp<TaskStackParamList>
 
 export function SearchScreen() {
   const navigation = useNavigation<Nav>()
   const [query, setQuery] = useState('')
-  const [scope, setScope] = useState<ChipValue>('open')
+  const [scope, setScope] = useState<'open' | 'all'>('open')
   const [results, setResults] = useState<Task[]>([])
   const [loading, setLoading] = useState(false)
   const [searched, setSearched] = useState(false)
@@ -29,7 +29,7 @@ export function SearchScreen() {
     setLoading(true)
     const handle = setTimeout(async () => {
       try {
-        setResults(await searchTasks(q, scope === 'all' ? 'all' : 'open'))
+        setResults(await searchTasks(q, scope))
       } catch {
         setResults([])
       } finally {
@@ -41,52 +41,43 @@ export function SearchScreen() {
   }, [query, scope])
 
   return (
-    <Screen>
-      <View style={styles.searchBar}>
+    <SafeAreaView style={styles.screen} edges={['top']}>
+      <ScreenHeader title="Search" count={searched ? results.length : null} />
+      <View style={styles.bar}>
+        <Icon name="search" size={17} color={colors.muted2} />
         <TextInput
           style={styles.input}
           value={query}
           onChangeText={setQuery}
-          placeholder="Search tasks…"
+          placeholder="Tasks, notes, projects"
           placeholderTextColor={colors.muted2}
           autoCapitalize="none"
           autoCorrect={false}
-          autoFocus
           returnKeyType="search"
+          clearButtonMode="while-editing"
         />
+        {loading ? <ActivityIndicator size="small" color={colors.muted} /> : null}
       </View>
-      <ChipRow
-        label=""
-        value={scope}
-        options={[{ value: 'open', label: 'Open' }, { value: 'all', label: 'All' }]}
-        onChange={setScope}
-      />
-      {loading ? (
-        <View style={styles.center}><ActivityIndicator color={colors.muted} /></View>
+      <View style={styles.seg}>
+        <Segmented value={scope} options={[{ value: 'open', label: 'Open' }, { value: 'all', label: 'All' }]} onChange={setScope} />
+      </View>
+      {!query.trim() ? (
+        <EmptyView icon="search-outline" message="Find any task by its title, notes or project." />
+      ) : searched && !results.length && !loading ? (
+        <EmptyView icon="search-outline" message={`Nothing matches “${query.trim()}”.`} />
       ) : (
-        <FlatList
-          style={styles.flex}
-          data={results}
-          keyExtractor={t => t.id}
-          renderItem={({ item }) => <TaskRow task={item} onPress={() => navigation.navigate('TaskDetail', { taskId: item.id })} />}
-          ListEmptyComponent={
-            <View style={styles.center}>
-              <Text style={styles.dim}>{searched ? 'No matches.' : 'Type to search your tasks.'}</Text>
-            </View>
-          }
-        />
+        <ScrollView contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+          <TaskGroups groups={[{ key: 'r', label: '', tasks: results }]} onOpen={id => navigation.navigate('TaskDetail', { taskId: id })} />
+        </ScrollView>
       )}
-    </Screen>
+    </SafeAreaView>
   )
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  searchBar: { padding: space.lg, paddingBottom: 0 },
-  input: {
-    backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 8,
-    color: colors.textDim, paddingHorizontal: space.md, paddingVertical: space.sm, fontSize: 16,
-  },
-  center: { alignItems: 'center', justifyContent: 'center', padding: space.xl },
-  dim: { color: colors.muted2, fontSize: 14 },
+  screen: { flex: 1, backgroundColor: colors.bg },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginHorizontal: space.lg, paddingHorizontal: 14, backgroundColor: colors.input, borderRadius: radius.md },
+  input: { flex: 1, color: colors.text, fontSize: 16, paddingVertical: 12 },
+  seg: { paddingHorizontal: space.lg, paddingTop: space.md },
+  list: { paddingBottom: 48 },
 })

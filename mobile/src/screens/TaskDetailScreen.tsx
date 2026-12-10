@@ -221,7 +221,7 @@ export function TaskDetailScreen({ route, navigation }: TaskDetailProps) {
             {done ? (
               <Action label="Uncomplete" onPress={() => act(() => api.uncomplete(taskId))} disabled={busy} />
             ) : (
-              <Action label="✓ Complete" primary onPress={() => act(() => api.complete(taskId), { back: true })} disabled={busy} />
+              <Action label="Complete" primary onPress={() => act(() => api.complete(taskId), { back: true })} disabled={busy} />
             )}
             <Action label="Activate" onPress={() => act(() => api.activate(taskId))} disabled={busy} />
             <Action label="Skip" onPress={() => act(() => api.skip(taskId), { back: true })} disabled={busy} />
@@ -497,22 +497,22 @@ function Action({ label, onPress, primary, disabled }: { label: string; onPress:
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   content: { padding: space.lg },
-  title: { color: colors.text, fontSize: 22, fontWeight: '600', lineHeight: 28 },
+  title: { color: colors.text, fontSize: 26, fontWeight: '800', lineHeight: 32, letterSpacing: -0.3 },
   statusRow: { flexDirection: 'row', marginTop: space.md },
-  statusBadge: { backgroundColor: colors.surface, borderRadius: radius.sm, paddingHorizontal: 8, paddingVertical: 3 },
+  statusBadge: { backgroundColor: colors.surface2, borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 3 },
   statusBadgeDone: { backgroundColor: colors.selected },
   statusText: { color: colors.muted, fontSize: 12, fontWeight: '600', textTransform: 'capitalize' },
   statusTextDone: { color: colors.success },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginTop: space.lg },
-  action: { borderWidth: 1, borderColor: colors.borderStrong, borderRadius: radius.sm, paddingHorizontal: space.md, paddingVertical: space.sm },
-  actionPrimary: { backgroundColor: colors.accentStrong, borderColor: colors.accentStrong },
+  action: { backgroundColor: colors.surface2, borderRadius: radius.pill, paddingHorizontal: 16, paddingVertical: 10 },
+  actionPrimary: { backgroundColor: colors.accent },
   actionDim: { opacity: 0.5 },
-  actionText: { color: colors.textDim, fontSize: 13, fontWeight: '600' },
+  actionText: { color: colors.text, fontSize: 15, fontWeight: '700' },
   actionTextPrimary: { color: '#fff' },
   field: { marginTop: space.xl },
-  fieldLabel: { color: colors.muted2, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: space.sm },
+  fieldLabel: { color: colors.text, fontSize: 14, fontWeight: '700', marginBottom: space.sm },
   multiline: {
-    backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.md,
+    backgroundColor: colors.input, borderRadius: radius.md,
     color: colors.textDim, padding: space.md, fontSize: 15, minHeight: 64, textAlignVertical: 'top',
   },
   subtask: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: 6 },
@@ -520,11 +520,11 @@ const styles = StyleSheet.create({
   subtaskText: { color: colors.textDim, fontSize: 15, flex: 1 },
   subtaskDone: { color: colors.muted2, textDecorationLine: 'line-through' },
   logItem: { marginBottom: space.md },
-  logAuthor: { color: colors.muted2, fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
+  logAuthor: { color: colors.text, fontSize: 14, fontWeight: '700' },
   logBody: { color: colors.textDim, fontSize: 14, marginTop: 2 },
   dim: { color: colors.muted2, fontSize: 14 },
   linkChips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-  linkChip: { borderWidth: 1, borderColor: colors.borderStrong, borderRadius: radius.sm, paddingHorizontal: space.md, paddingVertical: space.sm, backgroundColor: colors.surface },
+  linkChip: { backgroundColor: colors.surface2, borderRadius: radius.pill, paddingHorizontal: space.md, paddingVertical: space.sm },
   linkChipText: { color: colors.muted, fontSize: 13, fontWeight: '600' },
   attachment: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   attachmentMain: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
@@ -533,12 +533,12 @@ const styles = StyleSheet.create({
   attachmentDelete: { color: colors.muted2, fontSize: 16, paddingLeft: space.md },
   attachmentActions: { flexDirection: 'row', gap: space.sm, marginTop: space.sm },
   job: { marginTop: space.md, padding: space.md, backgroundColor: colors.surface, borderRadius: radius.md },
-  jobStatus: { color: colors.muted, fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
+  jobStatus: { color: colors.muted, fontSize: 14, fontWeight: '700' },
   jobResult: { color: colors.textDim, fontSize: 13, marginTop: 4 },
   jobTime: { color: colors.muted2, fontSize: 11, marginTop: 4 },
   addNote: { marginTop: space.md, gap: space.sm },
   addNoteInput: {
-    backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.md,
+    backgroundColor: colors.input, borderRadius: radius.md,
     color: colors.textDim, padding: space.md, fontSize: 15, minHeight: 44, textAlignVertical: 'top',
   },
   footer: { height: 60 },

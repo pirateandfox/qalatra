@@ -549,7 +549,11 @@ it, because a shell-less reply profile cannot read the env var), never by a name
   pause or close leaves the chat open in state `ended` ("Terminal ended", `live_ended_at`), never
   shown as paused; Resume, a message, Pause or Close clear it, and the session is always kept. Live terminals carry
   `QALATRA_CONVERSATION_ID`/`QALATRA_SESSION_ID`, and `ask_question` takes `conversation_id`, so
-  an answer is typed back into the conversation that asked. The chat pins its open questions under its header and looks for them on
+  an answer is typed back into the conversation that asked. The MCP entry forwards
+  `QALATRA_CONVERSATION_ID`/`QALATRA_JOB_ID` as `X-Qalatra-Conversation-Id`/`X-Qalatra-Job-Id`
+  headers (`mcp/caller.js`, read at initialize); the questions tools and `create_task` use them ahead
+  of the ids the agent passes, a header job id only when the job is on this server, and a known
+  conversation id alone identifies the asker, and its folder wins over a passed `agent`. The chat pins its open questions under its header and looks for them on
   every connected server, since an agent's MCP may point at a different server than the one running the chat. A desktop app can run a remote server's agent in this computer's copy of its folder
   (Settings → Instances → Local copies, `QalatraInstance.localFolder`, matched by the agent's
   `relative_path`): the chat is created on the local server and listed with the remote one, and the

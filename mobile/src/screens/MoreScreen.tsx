@@ -1,26 +1,53 @@
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { useNavigation } from '@react-navigation/native'
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import { getActiveInstance, removeInstance, clearAccountToken } from '@qalatra/shared'
 import type { TaskStackParamList } from '../navigation/types'
-import { Screen } from '../components/ui'
+import { Icon, ListGroup, ListRow, ScreenHeader, SectionLabel } from '../components/ui'
 import { isHidden, useNavConfig, type MoreSection } from '../lib/navConfig'
 import { colors, radius, space } from '../theme'
 
 type Nav = NativeStackNavigationProp<TaskStackParamList>
+
+type Item = { key: MoreSection; label: string; icon: Parameters<typeof ListRow>[0]['icon']; tint: string; go: keyof TaskStackParamList }
+
+const GROUPS: { label: string; items: Item[] }[] = [
+  {
+    label: 'Work',
+    items: [
+      { key: 'projects', label: 'Projects', icon: 'grid-outline', tint: '#2dd4bf', go: 'Projects' },
+      { key: 'backlog', label: 'Backlog', icon: 'archive-outline', tint: '#94a3b8', go: 'Backlog' },
+      { key: 'code', label: 'Code', icon: 'code-slash-outline', tint: '#a78bfa', go: 'Code' },
+      { key: 'reading', label: 'Reading', icon: 'book-outline', tint: '#f472b6', go: 'Reading' },
+    ],
+  },
+  {
+    label: 'Daily',
+    items: [
+      { key: 'dailyNote', label: 'Daily note', icon: 'create-outline', tint: '#fbbf24', go: 'DailyNote' },
+      { key: 'habits', label: 'Habits', icon: 'repeat-outline', tint: '#34d399', go: 'Habits' },
+    ],
+  },
+  {
+    label: 'Server',
+    items: [
+      { key: 'terminals', label: 'Terminals', icon: 'terminal-outline', tint: '#94a3b8', go: 'Terminal' },
+      { key: 'files', label: 'Files', icon: 'document-text-outline', tint: '#38bdf8', go: 'FileBrowser' },
+    ],
+  },
+]
 
 export function MoreScreen() {
   const navigation = useNavigation<Nav>()
   const active = getActiveInstance()
   const navConfig = useNavConfig()
   const show = (key: MoreSection) => !isHidden(navConfig, key)
-  // A section header only renders when at least one of its rows is visible.
-  const anyVisible = (...keys: MoreSection[]) => keys.some(show)
 
   function disconnect() {
     Alert.alert(
       'Disconnect',
-      `Remove the connection to ${active?.name ?? 'this backend'}? You'll need its URL + token to reconnect.`,
+      `Remove the connection to ${active?.name ?? 'this server'}? You'll need its URL and token to reconnect.`,
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Disconnect', style: 'destructive', onPress: () => active && removeInstance(active.id) },
@@ -29,65 +56,56 @@ export function MoreScreen() {
   }
 
   return (
-    <Screen>
-      <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
-        {anyVisible('dailyNote', 'habits') && <Text style={styles.section}>Daily</Text>}
-        {show('dailyNote') && <Row label="Daily Note" onPress={() => navigation.navigate('DailyNote')} />}
-        {show('habits') && <Row label="Habits" onPress={() => navigation.navigate('Habits')} />}
+    <SafeAreaView style={styles.screen} edges={['top']}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <ScreenHeader title="More" />
 
-        {anyVisible('backlog', 'code') && <Text style={styles.section}>Lists</Text>}
-        {show('backlog') && <Row label="Backlog" onPress={() => navigation.navigate('Backlog')} />}
-        {show('code') && <Row label="Code" onPress={() => navigation.navigate('Code')} />}
-
-        {anyVisible('terminals', 'files') && <Text style={styles.section}>Box</Text>}
-        {show('terminals') && <Row label="Terminal" onPress={() => navigation.navigate('Terminal')} />}
-        {show('files') && <Row label="Files" onPress={() => navigation.navigate('FileBrowser')} />}
-
-        <Text style={styles.section}>Connection</Text>
-        <View style={styles.card}>
-          <Text style={styles.name}>{active?.name ?? 'Not connected'}</Text>
-          {active?.url ? <Text style={styles.url}>{active.url}</Text> : null}
+        <View style={styles.server}>
+          <View style={styles.serverIcon}><Icon name="server-outline" size={20} color={colors.accent} /></View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.serverName}>{active?.name ?? 'Not connected'}</Text>
+            {active?.url ? <Text style={styles.serverUrl} numberOfLines={1}>{active.url}</Text> : null}
+          </View>
+          <View style={styles.online} />
         </View>
-        <Row label="Backends (switch / add)" onPress={() => navigation.navigate('Instances')} />
-        <Row label="Disconnect" destructive onPress={disconnect} />
 
-        <Text style={styles.section}>Account</Text>
-        <Row label="Sign out of Qalatra" onPress={clearAccountToken} />
+        {GROUPS.map(g => {
+          const items = g.items.filter(i => show(i.key))
+          if (!items.length) return null
+          return (
+            <View key={g.label}>
+              <SectionLabel label={g.label} />
+              <ListGroup>
+                {items.map((i, n) => (
+                  <ListRow key={i.key} label={i.label} icon={i.icon} iconTint={i.tint} last={n === items.length - 1} onPress={() => navigation.navigate(i.go as never)} />
+                ))}
+              </ListGroup>
+            </View>
+          )
+        })}
 
-        <Text style={styles.section}>App</Text>
-        <Row label="Navigation" onPress={() => navigation.navigate('NavigationSettings')} />
+        <SectionLabel label="Settings" />
+        <ListGroup>
+          <ListRow label="Servers" detail="Switch or add a server" icon="swap-horizontal-outline" iconTint={colors.accent} onPress={() => navigation.navigate('Instances')} />
+          <ListRow label="Navigation" detail="Tabs and this menu" icon="options-outline" iconTint={colors.accent} last onPress={() => navigation.navigate('NavigationSettings')} />
+        </ListGroup>
+
+        <SectionLabel label="Account" />
+        <ListGroup>
+          <ListRow label="Disconnect from this server" destructive onPress={disconnect} />
+          <ListRow label="Sign out of Qalatra" destructive last onPress={clearAccountToken} />
+        </ListGroup>
       </ScrollView>
-    </Screen>
-  )
-}
-
-function Row({ label, onPress, destructive }: { label: string; onPress: () => void; destructive?: boolean }) {
-  return (
-    <Pressable style={({ pressed }) => [styles.row, pressed && styles.rowPressed]} onPress={onPress}>
-      <Text style={[styles.rowLabel, destructive && styles.destructive]}>{label}</Text>
-      <Text style={styles.chevron}>›</Text>
-    </Pressable>
+    </SafeAreaView>
   )
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  content: { paddingVertical: space.md },
-  section: { color: colors.muted2, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, paddingHorizontal: space.lg, marginTop: space.lg, marginBottom: space.sm },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: space.lg,
-    paddingVertical: space.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-  },
-  rowPressed: { backgroundColor: colors.surface },
-  rowLabel: { color: colors.textDim, fontSize: 16 },
-  destructive: { color: colors.danger },
-  chevron: { color: colors.muted2, fontSize: 20 },
-  card: { marginHorizontal: space.lg, padding: space.md, backgroundColor: colors.surface, borderRadius: radius.md },
-  name: { color: colors.text, fontSize: 15, fontWeight: '600' },
-  url: { color: colors.muted, fontSize: 13, marginTop: 2 },
+  screen: { flex: 1, backgroundColor: colors.bg },
+  content: { paddingBottom: 48 },
+  server: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginHorizontal: space.lg, marginTop: space.sm, padding: space.md, backgroundColor: colors.surface, borderRadius: radius.lg },
+  serverIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
+  serverName: { color: colors.text, fontSize: 16, fontWeight: '700' },
+  serverUrl: { color: colors.muted2, fontSize: 13, marginTop: 1 },
+  online: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.success },
 })

@@ -5,6 +5,7 @@
 // the Qalatra app's Questions inbox; the agent collects answers with get_answers.
 
 import { openDb } from '../db.js';
+import { withCaller } from '../caller.js';
 import {
   resolveQuestionAsker,
   askQuestion,
@@ -28,7 +29,7 @@ const IDENTITY = {
   },
   conversation_id: {
     type: 'string',
-    description: 'Optional: the value of the QALATRA_CONVERSATION_ID environment variable when it is set (you are in a Qalatra conversation). The answer is then typed straight back into this conversation.',
+    description: 'Optional: the value of the QALATRA_CONVERSATION_ID environment variable when it is set (you are in a Qalatra conversation). The answer is then typed straight back into this conversation. If your MCP connection already sends it (X-Qalatra-Conversation-Id), that value is used instead of this one.',
   },
 };
 
@@ -147,15 +148,21 @@ export const toolDefs = [
   },
 ];
 
-function asker(db, args) {
-  return resolveQuestionAsker(db, { job_id: args.job_id, agent: args.agent, session_id: args.session_id, conversation_id: args.conversation_id });
+// The ids the agent's MCP connection sends (mcp/caller.js) win over the ones it passes. A job id
+// from a header counts only when the job is on this server: an agent whose MCP points at another
+// server still identifies itself by folder.
+function asker(db, args, caller) {
+  const localCaller = { ...caller };
+  if (localCaller.job_id && !db.prepare('SELECT 1 FROM agent_jobs WHERE id = ?').get(localCaller.job_id)) localCaller.job_id = null;
+  const id = withCaller(args, localCaller);
+  return resolveQuestionAsker(db, { job_id: id.job_id, agent: id.agent, session_id: id.session_id, conversation_id: id.conversation_id });
 }
 
 export const handlers = {
-  ask_question(args) {
+  ask_question(args, { caller } = {}) {
     const db = openDb();
     const q = askQuestion(db, {
-      asker: asker(db, args),
+      asker: asker(db, args, caller),
       title: args.title,
       context: args.context ?? null,
       answer_type: args.answer_type ?? 'free_text',
@@ -176,18 +183,22 @@ export const handlers = {
     };
   },
 
-  get_answers(args) {
+  get_answers(args, { caller } = {}) {
     const db = openDb();
     return getAnswers(db, {
-      asker: asker(db, args),
+      asker: asker(db, args, caller),
       question_ids: args.question_ids ?? null,
       include_delivered: !!args.include_delivered,
     });
   },
 
-  list_questions(args) {
+  list_questions(args, { caller } = {}) {
     const db = openDb();
-    const who = (args.job_id || args.agent) ? asker(db, args) : null;
+    let who = (args.job_id || args.agent) ? asker(db, args, caller) : null;
+    // A chat or job whose connection names it lists its own questions, not the whole inbox.
+    if (!who && (caller?.job_id || caller?.conversation_id)) {
+      try { who = asker(db, args, caller); } catch { who = null; }
+    }
     const questions = listQuestions(db, {
       status: args.status ?? 'open',
       agent_path: who?.agent_path ?? null,
@@ -204,8 +215,8 @@ export const handlers = {
     };
   },
 
-  withdraw_question(args) {
+  withdraw_question(args, { caller } = {}) {
     const db = openDb();
-    return withdrawQuestion(db, args.question_id, { asker: asker(db, args), reason: args.reason ?? null });
+    return withdrawQuestion(db, args.question_id, { asker: asker(db, args, caller), reason: args.reason ?? null });
   },
 };

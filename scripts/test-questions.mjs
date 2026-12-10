@@ -10,6 +10,7 @@ import {
   countOpenQuestions, answerQuestion, withdrawQuestion, getAnswers,
 } from '../server/questions.js'
 import { answerDeliveryMessage } from '../server/conversations.js'
+import { callerFromHeaders, withCaller } from '../mcp/caller.js'
 
 function freshDb() {
   const db = new Database(':memory:')
@@ -245,6 +246,42 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   const q3 = askQuestion(db, { asker: a, title: 'x', message })
   assert.match(answerDeliveryMessage(answerQuestion(db, q3.id, { choices: ['dont_send'] })), /Do not send it\.$/)
   throwsStatus(() => askQuestion(db, { asker: a, title: 'x', answer_type: 'free_text', options: [], replaces: q3.id }), 400, /only for message_approval/)
+}
+
+// ── The MCP connection names the caller ──────────────────────────────────────
+// Qalatra jobs and chats forward QALATRA_CONVERSATION_ID / QALATRA_JOB_ID as headers; those win over
+// whatever the agent passes, so an agent that forgets its id, or passes another chat's, still gets
+// its own answers.
+{
+  const req = h => ({ headers: h })
+  assert.deepEqual(callerFromHeaders(req({ 'x-qalatra-conversation-id': ' conv-a ', 'x-qalatra-job-id': '' })), { conversation_id: 'conv-a', job_id: null })
+  // An unset variable expands to an empty header; junk is ignored rather than trusted.
+  assert.deepEqual(callerFromHeaders(req({ 'x-qalatra-conversation-id': 'a b; drop', 'x-qalatra-job-id': 'x'.repeat(129) })), { conversation_id: null, job_id: null })
+  assert.deepEqual(callerFromHeaders(req({})), { conversation_id: null, job_id: null })
+
+  assert.deepEqual(withCaller({ agent: '/w/wisp', conversation_id: 'conv-b' }, { conversation_id: 'conv-a', job_id: null }),
+    { agent: '/w/wisp', conversation_id: 'conv-a' })
+  assert.deepEqual(withCaller({ agent: '/w/wisp' }, {}), { agent: '/w/wisp' })
+
+  // A chat on this server needs nothing but its conversation id: the folder comes from the chat.
+  const db = freshDb()
+  db.exec(`CREATE TABLE conversations (id TEXT PRIMARY KEY, agent_path TEXT NOT NULL, session_id TEXT NOT NULL)`)
+  db.prepare(`INSERT INTO conversations VALUES ('conv-a', '/w/wisp', 'sess-a')`).run()
+  const a = resolveQuestionAsker(db, { conversation_id: 'conv-a' })
+  assert.deepEqual([a.agent_path, a.conversation_id, a.session_id, a.verified], ['/w/wisp', 'conv-a', 'sess-a', 0])
+  assert.equal(resolveQuestionAsker(db, { agent: '/w/somewhere-else', conversation_id: 'conv-a' }).agent_path, '/w/wisp')
+  // An id this server doesn't know still needs a folder.
+  throwsStatus(() => resolveQuestionAsker(db, { conversation_id: 'conv-elsewhere' }), 400)
+  assert.equal(resolveQuestionAsker(db, { agent: '/w/wisp', conversation_id: 'conv-elsewhere' }).conversation_id, 'conv-elsewhere')
+  // Without a conversations table (an old database) it falls back the same way.
+  throwsStatus(() => resolveQuestionAsker(freshDb(), { conversation_id: 'conv-a' }), 400)
+
+  // The answer to a question asked with the header goes only to that chat.
+  const q = askQuestion(db, { asker: a, title: 'Which tag?' })
+  answerQuestion(db, q.id, { text: 'v2' })
+  const other = resolveQuestionAsker(db, withCaller({ agent: '/w/wisp', conversation_id: 'conv-a' }, { conversation_id: 'conv-b' }))
+  assert.equal(getAnswers(db, { asker: other }).answers.length, 0)
+  assert.equal(getAnswers(db, { asker: resolveQuestionAsker(db, withCaller({}, { conversation_id: 'conv-a' })) }).answers.length, 1)
 }
 
 console.log('test-questions: all passed')

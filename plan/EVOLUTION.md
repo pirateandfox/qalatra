@@ -1,5 +1,50 @@
 # Qalatra — Evolution Notes
 
+## The Desktop status check no longer locks TigerVNC (2026-12-10)
+
+`server/desktop.js` checked for a desktop by connecting to the VNC port and hanging up after the
+greeting. TigerVNC counts a connection that closes before logging in as a failed login and, after
+five with no successful login in between, blocks 127.0.0.1, which every viewer and the bridge come
+from. Its one retry after each block was taken by the next status check, so the block doubled and
+never cleared: shi's Desktop showed "Too many security failures" after a few days. The status now
+reads `/proc/net/tcp{,6}` for a listener (`listeningInProc`) and only falls back to the greeting
+where /proc is missing. Recovering a box: `systemctl restart xvfb.service` clears the list.
+
+## Mobile app: new look, Chats and Questions (2026-12-09)
+
+The Expo app now matches the desktop's palette and components (`mobile/src/theme.ts`,
+`mobile/src/components/ui.tsx`: ScreenHeader, Card, PillButton, SoftInput, Segmented, ListGroup,
+Avatar, Ionicons). Tabs are Today, Chats, Questions (badge = open questions), Search, More; Reading
+moved into More next to the new Projects list. New screens: Chats (open/closed), a chat
+(transcript with markdown, tool-call rows, composer, pinned questions, Live prompts, pause/close),
+New chat (agent picker), Questions (choices, free text, message approvals), Projects and a project.
+Task rows complete from their circle. The Tools tab is now off by default (Navigation settings turn
+it on), since six tabs don't fit a phone. Deep links `qalatra://today|chats|questions|projects|…`.
+`EXPO_PUBLIC_QALATRA_PREVIEW=1` (plus `_URL`/`_TOKEN`) skips the account gate in development builds
+only, for previewing against a demo server; `npx expo start --web` runs the same app in a browser.
+Mobile is still dark-only.
+
+## The remaining screens get the new look (2026-12-09)
+
+Backlog, Reading, Habits, Heartbeats, the Projects list, Threads, Terminals, Files and Settings now
+match the Tasks and Chats restyle: a bold title row with the screen's main action as a filled button,
+soft rounded cards with no borders, pill buttons, soft inputs, context dots instead of coloured side
+lines, and sentence-case labels instead of small uppercase ones. Shared classes live in
+`ui/src/index.css` (`screen-head`, `screen-title`, `btn-soft`, `btn-primary`, `soft-input`,
+`ctx-dot`). Settings' panes set many inline styles, so `SettingsView.css` overrides those in one
+scoped block. Styling only: no behaviour changed.
+
+## The MCP connection names the chat that is asking (2026-12-09)
+
+Answers going to the right chat depended on the agent passing its conversation id; one Wisp agent
+didn't, and two chats swapped answers. Now the MCP entry in `~/.claude.json` sends
+`X-Qalatra-Conversation-Id: ${QALATRA_CONVERSATION_ID:-}` and `X-Qalatra-Job-Id: ${QALATRA_JOB_ID:-}`
+(Claude Code expands them from the agent's environment, empty when unset; verified with
+`claude mcp list`). `mcp/caller.js` reads them at initialize, and the questions tools and
+`create_task` prefer them over arguments. A header job id counts only when the job is on this
+server; a conversation id this server knows is enough on its own, and its folder wins over a passed `agent`. Needs the headers added to each
+box's MCP entries (fleet) and the Mac's. Covered in `scripts/test-questions.mjs`.
+
 ## Two agents on one FlightDesk task keep their own sessions; QA agent folders (2026-12-09)
 
 FlightDesk now dispatches preview QA to an agent, so one FlightDesk task can be worked by two folders on a

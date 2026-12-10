@@ -20,6 +20,9 @@ const SCRIPT = join(ROOT, 'scripts', 'check-mobile-runtime.mjs')
 const APP = JSON.parse(readFileSync(join(ROOT, 'mobile', 'app.json'), 'utf8'))
 const PKG = JSON.parse(readFileSync(join(ROOT, 'mobile', 'package.json'), 'utf8'))
 const LEDGER = JSON.parse(readFileSync(join(ROOT, 'mobile', 'runtime-versions.json'), 'utf8'))
+// A version no entry has minted yet: one minor past the current app, so the cases below stay true
+// after every real bump.
+const NEXT = PKG.version.replace(/^(\d+)\.(\d+)\.\d+$/, (_, major, minor) => `${major}.${Number(minor) + 1}.0`)
 
 const passed = []
 
@@ -190,8 +193,8 @@ check('a version bump with no ledger entry is caught', {
   tree: () => {
     const app = clone(APP)
     const pkg = clone(PKG)
-    app.expo.version = '0.5.0'
-    pkg.version = '0.5.0'
+    app.expo.version = NEXT
+    pkg.version = NEXT
     return makeTree({ app, pkg })
   },
   code: 1,
@@ -324,23 +327,23 @@ check('--base allows an appended entry', {
   tree: () => {
     const app = clone(APP)
     const pkg = clone(PKG)
-    app.expo.version = '0.5.0'
-    pkg.version = '0.5.0'
+    app.expo.version = NEXT
+    pkg.version = NEXT
     pkg.dependencies['expo-system-ui'] = '~6.0.0'
     const dir = makeGitTree({ baseline: {}, head: { app, pkg } })
-    // Mint 0.5.0 with whatever signature the guard computes for the bumped tree — the two-step fix
+    // Mint NEXT with whatever signature the guard computes for the bumped tree — the two-step fix
     // the NATIVE SURFACE CHANGED message tells a reader to apply.
     const output = run(dir, []).output
     const signature = output.match(/"nativeSignature": "([0-9a-f]{12})"/)?.[1]
     assert.ok(signature, `the guard must print the signature to record:\n${output}`)
     const ledger = clone(LEDGER)
-    ledger.minted.push({ appVersion: '0.5.0', expoSdkMajor: 58, nativeSignature: signature })
+    ledger.minted.push({ appVersion: NEXT, expoSdkMajor: 58, nativeSignature: signature })
     writeTree(dir, { ledger })
     return dir
   },
   args: ['--base', 'HEAD'],
   code: 0,
-  includes: ['0.5.0', 'append-only verified against HEAD'],
+  includes: [NEXT, 'append-only verified against HEAD'],
 })
 
 // ── A baseline that was asked for must be readable ───────────────────────────

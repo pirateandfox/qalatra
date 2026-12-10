@@ -412,7 +412,7 @@ function knownConversation(db, id) {
 }
 
 export const handlers = {
-  create_task(args) {
+  create_task(args, { caller } = {}) {
     const db = openDb();
     const id = uuidv4();
     const now = nowIso();
@@ -461,7 +461,7 @@ export const handlers = {
       inbox:           args.inbox ? 1 : 0,
       time_estimate:   args.time_estimate   ?? null,
       missed_occurrence: normalizeMissedOccurrence(args.missed_occurrence),
-      conversation_id: knownConversation(db, args.conversation_id),
+      conversation_id: knownConversation(db, caller?.conversation_id || args.conversation_id),
     });
     // Register the project so it appears in list/summary views (bug C22): those read exclusively
     // FROM the projects table, whose backfill runs only at server startup. Mirror db-worker.

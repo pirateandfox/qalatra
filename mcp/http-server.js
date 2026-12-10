@@ -6,6 +6,7 @@ import { randomUUID } from 'crypto';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
+import { callerFromHeaders } from './caller.js';
 import { initAuth, authenticate, requireScope } from '../server/auth.js';
 import { logMcpMetric, toolCallMetric, toolListMetric } from './telemetry.js';
 
@@ -80,7 +81,7 @@ function checkMcpAuth(req, res) {
 const allDefs     = [...taskDefs, ...triageDefs, ...briefingDefs, ...syncDefs, ...notesDefs, ...agentDefs, ...habitDefs, ...healthDefs, ...heartbeatDefs, ...capabilityDefs, ...threadDefs, ...questionDefs];
 const allHandlers = { ...taskHandlers, ...triageHandlers, ...briefingHandlers, ...syncHandlers, ...notesHandlers, ...agentHandlers, ...habitHandlers, ...healthHandlers, ...heartbeatHandlers, ...capabilityHandlers, ...threadHandlers, ...questionHandlers };
 
-function createMcpServer({ fullAccess = false } = {}) {
+function createMcpServer({ fullAccess = false, caller = {} } = {}) {
   const server = new Server(
     { name: 'qalatra', version: '1.0.0' },
     {
@@ -116,7 +117,7 @@ function createMcpServer({ fullAccess = false } = {}) {
     let lastErr;
     for (let attempt = 0; attempt <= delays.length; attempt++) {
       try {
-        const result = await handler(args ?? {});
+        const result = await handler(args ?? {}, { caller });
         logMcpMetric('tool_call', toolCallMetric({ name, args, result, startedAt, ok: true }));
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       } catch (err) {
@@ -177,7 +178,7 @@ const httpServer = http.createServer(async (req, res) => {
   }, REQUEST_TIMEOUT_MS);
   res.setHeader('Access-Control-Allow-Origin', 'http://localhost:5173');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, mcp-session-id, last-event-id, Authorization');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, mcp-session-id, last-event-id, Authorization, X-Qalatra-Conversation-Id, X-Qalatra-Job-Id');
 
   res.on('finish', () => clearTimeout(timeout));
   res.on('close',  () => clearTimeout(timeout));
@@ -231,7 +232,7 @@ const httpServer = http.createServer(async (req, res) => {
       // Bind the caller's access level at session creation. A session belongs to one token,
       // so scopes are fixed for its lifetime; checkMcpAuth still re-validates the token
       // (revocation/expiry) on every request before we ever reach here.
-      const server = createMcpServer({ fullAccess: !!req._mcpFullAccess });
+      const server = createMcpServer({ fullAccess: !!req._mcpFullAccess, caller: callerFromHeaders(req) });
       await server.connect(transport);
       await transport.handleRequest(req, res, body);
       return;

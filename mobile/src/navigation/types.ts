@@ -21,6 +21,13 @@ export type TaskStackParamList = {
   TerminalSession: { sessionId: string; title?: string }
   CreateTerminal: undefined
   FileBrowser: { path?: string; title?: string } | undefined
+  Chats: undefined
+  Chat: { conversationId: string; title?: string }
+  NewChat: undefined
+  Questions: undefined
+  Projects: undefined
+  Project: { name: string }
+  Reading: undefined
 }
 
 export type ListProps = NativeStackScreenProps<TaskStackParamList, 'List'>
@@ -35,6 +42,8 @@ export type FileBrowserProps = NativeStackScreenProps<TaskStackParamList, 'FileB
 
 export type RootTabParamList = {
   PriorityTab: undefined
+  ChatsTab: undefined
+  QuestionsTab: undefined
   SearchTab: undefined
   ReadingTab: undefined
   ToolsTab: undefined

@@ -5,13 +5,16 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { ActivityIndicator, AppState, Pressable, StatusBar, StyleSheet, Text, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
-import { DarkTheme, NavigationContainer, type Theme } from '@react-navigation/native'
+import { DarkTheme, NavigationContainer, type LinkingOptions, type Theme } from '@react-navigation/native'
+import type { RootTabParamList } from './src/navigation/types'
 import {
   createAccountAccessController,
   clearAccountToken,
   getActiveInstance,
   hydrateInstances,
   onInstanceConfigChange,
+  setActiveInstance,
+  upsertInstance,
 } from '@qalatra/shared'
 import { hydrateNavConfig } from './src/lib/navConfig'
 import { OnboardingScreen } from './src/screens/OnboardingScreen'
@@ -19,6 +22,38 @@ import { RootNavigator } from './src/navigation/RootNavigator'
 import { ErrorBoundary } from './src/ErrorBoundary'
 import { colors } from './src/theme'
 import { AccountScreen } from './src/screens/AccountScreen'
+
+// Simulator preview without a qalatra.com sign-in: development builds only, and only when started
+// with EXPO_PUBLIC_QALATRA_PREVIEW=1 (Metro inlines the value; release builds are never __DEV__).
+const PREVIEW = __DEV__ && process.env.EXPO_PUBLIC_QALATRA_PREVIEW === '1'
+
+async function seedPreviewServer() {
+  const url = process.env.EXPO_PUBLIC_QALATRA_PREVIEW_URL
+  const token = process.env.EXPO_PUBLIC_QALATRA_PREVIEW_TOKEN
+  if (!PREVIEW || !url || !token || getActiveInstance()) return
+  const instance = upsertInstance({ id: 'preview', name: 'Preview', url, token })
+  setActiveInstance(instance.id)
+}
+
+// Typed loosely: nested stack params aren't modelled in RootTabParamList.
+const linking: LinkingOptions<RootTabParamList> = {
+  prefixes: ['qalatra://'],
+  config: {
+    screens: {
+      PriorityTab: { screens: { List: 'today' } },
+      ChatsTab: { screens: { List: 'chats', Chat: 'chats/:conversationId', NewChat: 'chats/new' } },
+      QuestionsTab: { screens: { List: 'questions' } },
+      SearchTab: { screens: { List: 'search' } },
+      MoreTab: {
+        screens: {
+          Menu: 'more', Projects: 'projects', Project: 'projects/:name', Backlog: 'backlog', Code: 'code',
+          Reading: 'reading', DailyNote: 'daily-note', Habits: 'habits', Terminal: 'terminals', FileBrowser: 'files',
+          TaskDetail: 'tasks/:taskId', CreateTask: 'tasks/new',
+        },
+      },
+    },
+  } as LinkingOptions<RootTabParamList>['config'],
+}
 
 const navTheme: Theme = {
   ...DarkTheme,
@@ -42,6 +77,7 @@ export default function App() {
     setBackendError('')
     try {
       await Promise.all([hydrateInstances(), hydrateNavConfig()])
+      await seedPreviewServer()
       setReady(true)
     } catch {
       setBackendError('Could not load your connections. Please try again.')
@@ -62,7 +98,11 @@ export default function App() {
     <SafeAreaProvider>
       <ErrorBoundary>
       <StatusBar barStyle="light-content" />
-      {account.status === 'checking' ? (
+      {PREVIEW && ready && connected ? (
+        <NavigationContainer theme={navTheme} linking={linking}>
+          <RootNavigator />
+        </NavigationContainer>
+      ) : account.status === 'checking' ? (
         <View style={styles.center}>
           <ActivityIndicator color={colors.muted} />
         </View>
@@ -82,7 +122,7 @@ export default function App() {
           <Pressable onPress={clearAccountToken} style={{ padding: 16, backgroundColor: colors.bg }}><Text style={{ color: colors.accent, textAlign: 'center' }}>Sign out of Qalatra</Text></Pressable>
         </View>
       ) : (
-        <NavigationContainer theme={navTheme}>
+        <NavigationContainer theme={navTheme} linking={linking}>
           <RootNavigator />
         </NavigationContainer>
       )}

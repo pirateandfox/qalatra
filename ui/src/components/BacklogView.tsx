@@ -52,6 +52,10 @@ export default function BacklogView({ refreshToken, selectedId, onSelect, onMuta
 
   return (
     <div className="task-list-container backlog-view">
+      <div className="screen-head">
+        <h1 className="screen-title">Backlog <span className="count">{tasks.length}</span></h1>
+        <span className="screen-sub">Not scheduled yet. Open one to give it a date.</span>
+      </div>
       {tasks.length === 0 && (
         <div className="empty-state">Backlog is empty.</div>
       )}
@@ -61,8 +65,9 @@ export default function BacklogView({ refreshToken, selectedId, onSelect, onMuta
         const ctxTotal = Object.values(projects).reduce((n, ts) => n + ts.length, 0)
 
         return (
-          <section key={ctx} className="task-section context-section" style={{ borderLeft: `3px solid ${color}`, paddingLeft: 12 }}>
-            <h2 style={{ color, fontSize: 13, textTransform: 'none', letterSpacing: 0 }}>
+          <section key={ctx} className="task-section context-section">
+            <h2>
+              <span className="ctx-dot" style={{ background: color }} />
               {ctxLabel} <span className="count">{ctxTotal}</span>
             </h2>
             {Object.entries(projects).map(([proj, projTasks]) => {

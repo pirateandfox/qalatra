@@ -50,9 +50,9 @@ export function ButtonRow({ label, actions }: { label: string; actions: { label:
 
 const styles = StyleSheet.create({
   row: { marginTop: space.lg },
-  label: { color: colors.muted2, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: space.sm },
+  label: { color: colors.text, fontSize: 14, fontWeight: '700', marginBottom: space.sm },
   chips: { gap: space.sm, paddingRight: space.lg },
-  chip: { borderWidth: 1, borderColor: colors.borderStrong, borderRadius: radius.sm, paddingHorizontal: space.md, paddingVertical: space.sm },
+  chip: { backgroundColor: colors.surface2, borderRadius: radius.pill, paddingHorizontal: space.md, paddingVertical: space.sm },
   chipSelected: { borderColor: colors.accent, backgroundColor: colors.selected },
   chipText: { color: colors.muted, fontSize: 13 },
   chipTextSelected: { color: colors.accent, fontWeight: '600' },

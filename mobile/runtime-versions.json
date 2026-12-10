@@ -4,6 +4,7 @@
     { "appVersion": "0.2.0", "expoSdkMajor": 56 },
     { "appVersion": "0.3.0", "expoSdkMajor": 56 },
     { "appVersion": "0.3.1", "expoSdkMajor": 56 },
-    { "appVersion": "0.4.0", "expoSdkMajor": 58, "nativeSignature": "6e2bfb5e2ddc" }
+    { "appVersion": "0.4.0", "expoSdkMajor": 58, "nativeSignature": "6e2bfb5e2ddc" },
+    { "appVersion": "0.5.0", "expoSdkMajor": 58, "nativeSignature": "fd9444bc32d4" }
   ]
 }

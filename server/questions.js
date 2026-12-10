@@ -104,6 +104,14 @@ function agentNameFor(db, agentPath) {
  * Who is asking. job_id wins (verified from agent_jobs); otherwise the caller's own working
  * directory. Returns { agent_path, agent_name, verified, job_id, session_id, task_id }.
  */
+function conversationRow(db, id) {
+  try {
+    return db.prepare('SELECT id, agent_path, session_id FROM conversations WHERE id = ?').get(String(id)) ?? null
+  } catch {
+    return null // no conversations table in this database
+  }
+}
+
 export function resolveQuestionAsker(db, { job_id = null, agent = null, session_id = null, conversation_id = null } = {}) {
   if (job_id) {
     const job = db.prepare('SELECT * FROM agent_jobs WHERE id = ?').get(String(job_id))
@@ -119,6 +127,23 @@ export function resolveQuestionAsker(db, { job_id = null, agent = null, session_
     }
   }
   const raw = typeof agent === 'string' ? agent.trim() : ''
+  if (conversation_id) {
+    // A chat on this server names its own folder, so a conversation id alone is enough, and its
+    // folder wins over the one an agent passes. The id usually arrives in the
+    // X-Qalatra-Conversation-Id header the agent's MCP connection sends.
+    const conv = conversationRow(db, conversation_id)
+    if (conv) {
+      return {
+        agent_path: conv.agent_path,
+        agent_name: agentNameFor(db, conv.agent_path),
+        verified: 0,
+        job_id: null,
+        session_id: session_id || conv.session_id || null,
+        conversation_id: conv.id,
+        task_id: null,
+      }
+    }
+  }
   if (!raw) throw fail(400, 'Pass job_id (QALATRA_JOB_ID) or agent (your absolute working directory) so the answer can find its way back to you')
   if (!path.isAbsolute(raw)) throw fail(400, `agent must be an absolute path (your working directory), got "${raw}"`)
   const agentPath = path.normalize(raw).replace(/\/+$/, '') || '/'

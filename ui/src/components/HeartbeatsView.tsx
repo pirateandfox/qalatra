@@ -591,15 +591,18 @@ export default function HeartbeatsView({ onMutate }: Props) {
 
   return (
     <div className="heartbeats-view">
-      <div className="heartbeats-header">
-        <div className="heartbeats-summary">
+      <div className="screen-head">
+        <h1 className="screen-title">Heartbeats</h1>
+        <span className="screen-sub heartbeats-summary">
           <span className="hb-stat-active">{active.length} active</span>
           {running.length > 0 && <span className="hb-stat-running">{running.length} running</span>}
           {paused.length > 0 && <span className="hb-stat-paused">{paused.length} paused</span>}
+        </span>
+        <div className="screen-head-actions">
+          <button className={creating ? 'btn-soft' : 'btn-primary'} onClick={() => setCreating(c => !c)}>
+            {creating ? 'Cancel' : '+ New heartbeat'}
+          </button>
         </div>
-        <button className="hb-add-btn" onClick={() => setCreating(c => !c)}>
-          {creating ? '✕' : '+ New heartbeat'}
-        </button>
       </div>
 
       {creating && (
@@ -730,7 +733,7 @@ export default function HeartbeatsView({ onMutate }: Props) {
                   )}
 
                   <div className="hb-card-path" title={hb.agent_path}>
-                    <span className="hb-path-label">path</span> {hb.agent_path}
+                    {hb.agent_path}
                   </div>
 
                   <button className="hb-expand-btn" onClick={() => toggleExpand(hb.id)}>

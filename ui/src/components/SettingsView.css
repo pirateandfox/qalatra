@@ -39,3 +39,32 @@
   overflow-y: auto;
   padding: 20px 24px;
 }
+
+/* New look (overrides Settings.css and the panes' inline button styles): pill tabs, sentence-case
+   headings, soft inputs and pill buttons. `!important` only where the panes set inline styles. */
+.sv-tabs {
+  border-bottom: none; padding: 4px; margin: 16px 24px 4px; gap: 2px; width: fit-content; flex-wrap: wrap;
+  border-radius: 14px; background: var(--surface);
+}
+.sv-tab { border-bottom: none; margin: 0; padding: 7px 14px; border-radius: 10px; font-weight: 600; }
+.sv-tab.active { background: var(--text); color: var(--bg); }
+.sv-body .settings-section-header {
+  font-size: 15px; font-weight: 700; text-transform: none; letter-spacing: 0; color: var(--text);
+  border-top: 1px solid color-mix(in srgb, var(--text) 7%, transparent); padding-top: 18px; margin-top: 10px;
+}
+.sv-body .settings-label { font-size: 12.5px; text-transform: none; letter-spacing: 0; color: color-mix(in srgb, var(--text) 80%, transparent); }
+.sv-body .settings-hint { font-size: 12px; line-height: 1.45; }
+.sv-body .settings-input {
+  min-height: 36px; border: none !important; border-radius: 12px !important; padding: 0 12px; background: var(--bg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent);
+}
+.sv-body textarea.settings-input { padding: 8px 12px; }
+.sv-body .settings-input:focus { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent); }
+.sv-body .settings-save { border: none !important; border-radius: 12px !important; min-height: 32px; font-weight: 600; }
+.sv-body .settings-save[style*="background: transparent"],
+.sv-body .settings-save[style*="background: var(--surface"],
+.sv-body .settings-save[style*="background: none"] {
+  background: color-mix(in srgb, var(--text) 8%, transparent) !important;
+  color: color-mix(in srgb, var(--text) 85%, transparent) !important;
+}
+.sv-body .instance-order-button { border: none; border-radius: 10px; background: color-mix(in srgb, var(--text) 6%, transparent); }

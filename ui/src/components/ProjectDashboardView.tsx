@@ -86,12 +86,23 @@ function ProjectList({ onDrillIn, onShowContextAgents }: {
 
   return (
     <div className="project-list">
-      <div className="proj-list-toolbar">
-        {creating ? (
+      <div className="screen-head">
+        <h1 className="screen-title">Projects <span className="count">{summaries.length}</span></h1>
+        {!creating && (
+          <div className="screen-head-actions">
+            <button className="btn-soft" onClick={handleRescan} disabled={scanning} title="Scan for agent folders again">
+              {scanning ? 'Scanning…' : '↻ Rescan agents'}
+            </button>
+            <button className="btn-primary" onClick={() => setCreating(true)}>+ New project</button>
+          </div>
+        )}
+      </div>
+      {creating && <div className="proj-list-toolbar">
+        {(
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flex: 1 }}>
             <input
               ref={newInputRef}
-              className="detail-inline-input"
+              className="soft-input"
               style={{ flex: 1 }}
               value={newName}
               onChange={e => setNewName(e.target.value)}
@@ -101,18 +112,11 @@ function ProjectList({ onDrillIn, onShowContextAgents }: {
                 if (e.key === 'Escape') { setCreating(false); setNewName('') }
               }}
             />
-            <button className="proj-back-btn" onClick={handleCreate}>Add</button>
-            <button className="proj-back-btn" onClick={() => { setCreating(false); setNewName('') }}>✕</button>
+            <button className="btn-primary" onClick={handleCreate}>Add</button>
+            <button className="btn-soft" onClick={() => { setCreating(false); setNewName('') }}>Cancel</button>
           </div>
-        ) : (
-          <>
-            <button className="proj-back-btn" onClick={() => setCreating(true)}>+ New Project</button>
-            <button className="proj-back-btn" onClick={handleRescan} disabled={scanning} style={{ marginLeft: 'auto' }}>
-              {scanning ? 'Scanning…' : '↻ Agents'}
-            </button>
-          </>
         )}
-      </div>
+      </div>}
 
       {!summaries.length && agents.length === 0 && !creating && <div className="empty-state">No projects yet.</div>}
 
@@ -123,12 +127,13 @@ function ProjectList({ onDrillIn, onShowContextAgents }: {
         const label = displayContextLabel(ctx, getLabel)
         return (
           <div key={ctx} className="project-list-group">
-            <div className="project-list-ctx" style={{ color }}>
+            <div className="project-list-ctx">
+              <span className="ctx-dot" style={{ background: color }} />
               {label}
             </div>
             {unregisteredAgents.length > 0 && (
               <button className="project-list-row project-list-agent-row" onClick={() => onShowContextAgents(ctx)}>
-                <span className="project-list-name" style={{ borderLeft: `3px solid ${color}` }}>
+                <span className="project-list-name">
                   Unregistered agents
                   <span className="proj-unregistered-hint">No project assigned</span>
                 </span>
@@ -142,7 +147,7 @@ function ProjectList({ onDrillIn, onShowContextAgents }: {
             )}
             {projects.map(p => (
               <button key={p.name} className="project-list-row" onClick={() => onDrillIn(p.name)}>
-                <span className="project-list-name" style={{ borderLeft: `3px solid ${color}` }}>
+                <span className="project-list-name">
                   {p.name}
                   {p.isRepo && <span className="proj-repo-badge">&lt;/&gt;</span>}
                 </span>

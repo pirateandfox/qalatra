@@ -1,8 +1,10 @@
 .habit-row {
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--border);
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
   transition: background 0.1s;
 }
+.habit-row:hover { background: var(--surface); }
 .habit-row.done { opacity: 0.7; }
 .habit-row.skipped { opacity: 0.45; }
 
@@ -37,13 +39,14 @@
   border-radius: 50%;
   display: inline-block;
 }
-.streak-dot.dot-done    { background: var(--accent, #22c55e); }
+.streak-dot.dot-done    { background: #22c55e; }
 .streak-dot.dot-skipped { background: var(--muted); opacity: 0.4; }
-.streak-dot.dot-empty   { background: transparent; border: 1px solid var(--border); }
+.streak-dot.dot-empty   { background: color-mix(in srgb, var(--text) 12%, transparent); }
 .streak-dot.not-due     { visibility: hidden; }
 
 .habit-title {
   font-size: 14px;
+  font-weight: 600;
   color: var(--text);
 }
 .habit-row.done .habit-title    { text-decoration: line-through; color: var(--muted); }
@@ -73,11 +76,11 @@
 }
 
 .habit-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: transparent;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  border: none;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--muted);
   cursor: pointer;
   font-size: 13px;
@@ -86,10 +89,10 @@
   justify-content: center;
   transition: all 0.1s;
 }
-.habit-btn:hover { background: var(--surface2); color: var(--text); }
-.habit-done-btn.active  { background: var(--accent, #22c55e); border-color: var(--accent, #22c55e); color: #fff; }
-.habit-skip-btn.active  { background: var(--muted); border-color: var(--muted); color: #fff; }
-.habit-year-btn.active  { color: var(--accent, #22c55e); border-color: var(--accent, #22c55e); }
+.habit-btn:hover { background: color-mix(in srgb, var(--text) 13%, transparent); color: var(--text); }
+.habit-done-btn.active  { background: #22c55e; color: #fff; }
+.habit-skip-btn.active  { background: var(--muted); color: #fff; }
+.habit-year-btn.active  { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .habit-title-link { cursor: pointer; }
 .habit-title-link:hover { text-decoration: underline; text-decoration-color: var(--border); }
 
@@ -102,9 +105,10 @@
 
 .habit-notes-input {
   width: 100%;
-  background: var(--surface2);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  background: var(--bg);
+  border: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
+  border-radius: 12px;
   color: var(--text);
   font-size: 13px;
   padding: 8px 10px;
@@ -228,3 +232,18 @@
   transition: opacity 0.1s;
 }
 .habit-row:hover .habit-edit-btn { opacity: 1; }
+
+/* New look: pill buttons and soft inputs (overrides the older outlined styles above). */
+.habit-notes-save, .habit-notes-cancel, .habit-edit-save, .habit-edit-cancel {
+  height: 32px; padding: 0 14px; border: none; border-radius: 12px; font-size: 12.5px; font-weight: 600;
+}
+.habit-notes-save, .habit-edit-save { background: var(--accent); color: #fff; }
+.habit-notes-cancel, .habit-edit-cancel { background: color-mix(in srgb, var(--text) 8%, transparent); color: color-mix(in srgb, var(--text) 85%, transparent); }
+.habit-notes-cancel:hover, .habit-edit-cancel:hover { background: color-mix(in srgb, var(--text) 14%, transparent); }
+.habit-days-label { border: none; border-radius: 999px; padding: 2px 8px; background: color-mix(in srgb, var(--text) 8%, transparent); }
+.habit-edit-mode { background: var(--surface); }
+.habit-edit-input {
+  height: 38px; padding: 0 12px; border: none; border-radius: 12px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
+}
+.habit-edit-input:focus { border: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent); }

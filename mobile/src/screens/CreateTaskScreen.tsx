@@ -140,15 +140,13 @@ export function CreateTaskScreen({ navigation }: CreateTaskProps) {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   content: { padding: space.lg },
-  label: { color: colors.muted2, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: space.lg, marginBottom: space.sm },
+  label: { color: colors.text, fontSize: 14, fontWeight: '700', marginTop: space.lg, marginBottom: space.sm },
   input: {
-    backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.md,
+    backgroundColor: colors.input, borderRadius: radius.md,
     color: colors.textDim, padding: space.md, fontSize: 16,
   },
   selectButton: {
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderWidth: 1,
+    backgroundColor: colors.input,
     borderRadius: radius.md,
     paddingHorizontal: space.md,
     paddingVertical: space.md,

@@ -65,27 +65,32 @@ export default function HabitsView({ onMutate }: Props) {
 
   return (
     <div className="habits-view">
-      <div className="habits-header">
-        <div className="habits-summary">
-          <span className="habits-done">{done} done</span>
-          {pending > 0 && <span className="habits-pending">{pending} remaining</span>}
+      <div className="screen-head">
+        <h1 className="screen-title">Habits</h1>
+        {habits.length > 0 && (
+          <span className="screen-sub">
+            <span className="habits-done">{done} of {habits.length} done</span>
+            {pending > 0 && <> · {pending} to go</>}
+          </span>
+        )}
+        <div className="screen-head-actions">
+          <button className={creating ? 'btn-soft' : 'btn-primary'} onClick={() => setCreating(c => !c)}>
+            {creating ? 'Cancel' : '+ New habit'}
+          </button>
         </div>
-        <button className="habits-add-btn" onClick={() => setCreating(c => !c)}>
-          {creating ? '✕' : '+ New habit'}
-        </button>
       </div>
 
       {creating && (
         <form className="habit-create-form" onSubmit={createHabit}>
           <input
-            className="habit-create-input"
+            className="soft-input habit-create-input"
             placeholder="Habit name (e.g. Instrument practice)"
             value={newTitle}
             onChange={e => setNewTitle(e.target.value)}
             autoFocus
           />
           <input
-            className="habit-create-input"
+            className="soft-input habit-create-input"
             placeholder="Notes prompt (e.g. What did you practice?)"
             value={newDesc}
             onChange={e => setNewDesc(e.target.value)}
@@ -117,8 +122,7 @@ export default function HabitsView({ onMutate }: Props) {
                 ))}
               </div>
             )}
-            <button type="submit" className="habit-create-submit">Create</button>
-            <button type="button" className="habit-create-cancel" onClick={() => setCreating(false)}>Cancel</button>
+            <button type="submit" className="btn-primary">Create</button>
           </div>
         </form>
       )}

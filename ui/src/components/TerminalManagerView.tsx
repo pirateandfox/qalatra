@@ -184,7 +184,11 @@ export default function TerminalManagerView() {
     <div className="agent-ide terminal-manager">
       <aside className="ide-sidebar terminal-sidebar">
         <div className="ide-section">
-          <div className="ide-section-title">New Session</div>
+          <div className="ide-screen-head">
+            <h1 className="screen-title">Terminals</h1>
+            <LocationBadge />
+          </div>
+          <div className="ide-section-title">New session</div>
           <div className="ide-terminal-form">
             <ComboBox
               options={agentOptions}
@@ -224,9 +228,7 @@ export default function TerminalManagerView() {
         </div>
 
         <div className="ide-section terminal-tabs-section">
-          <div className="ide-section-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            Sessions <LocationBadge />
-          </div>
+          <div className="ide-section-title">Sessions</div>
           <div className="ide-session-list terminal-tabs">
             {sessions.map(session => (
               <button

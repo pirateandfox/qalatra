@@ -317,16 +317,28 @@
 }
 
 .ide-tree-twist {
-  width: 12px;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  flex: 0 0 auto;
+  transition: transform 0.12s ease;
+}
+
+.ide-tree-twist.open { transform: rotate(90deg); }
+
+.ide-tree-icon {
+  width: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--muted);
   flex: 0 0 auto;
 }
 
-.ide-tree-icon {
-  width: 14px;
-  color: var(--muted);
-  flex: 0 0 auto;
-}
+.ide-tree-row-wrap.is-dir .ide-tree-icon { color: color-mix(in srgb, var(--accent) 75%, var(--muted)); }
 
 .ide-tree-name {
   min-width: 0;
@@ -457,4 +469,33 @@
 
 .ide-terminal-xterm .xterm-viewport {
   overflow-y: auto !important;
+}
+
+/* New look, matching Chats (overrides above): soft sidebar, sentence-case labels, pill buttons,
+   soft inputs and rounded rows. Shared by Terminals and Files. */
+.ide-sidebar { background: color-mix(in srgb, var(--surface) 45%, transparent); border-right: 1px solid color-mix(in srgb, var(--text) 7%, transparent); }
+.ide-section { border-bottom: none; padding-top: 16px; }
+.ide-screen-head { display: flex; align-items: center; gap: 10px; margin: 0 2px 14px; }
+.ide-section-title { text-transform: none; letter-spacing: 0; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.ide-input {
+  height: 36px; border: none; border-radius: 12px; background: var(--bg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
+}
+.ide-input:focus { border: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent); }
+.ide-button {
+  height: 32px; padding: 0 14px; border: none; border-radius: 12px; font-weight: 600;
+  background: color-mix(in srgb, var(--text) 8%, transparent); color: color-mix(in srgb, var(--text) 85%, transparent);
+}
+.ide-button:hover:not(:disabled) { border: none; background: color-mix(in srgb, var(--text) 14%, transparent); color: var(--text); }
+.ide-button.primary { background: var(--accent); border: none; color: #fff; }
+.ide-button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 85%, #fff); }
+.ide-session { border: none; border-radius: 14px; }
+.ide-session:hover, .ide-session.selected { background: var(--surface); }
+.ide-session.selected { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+.ide-tree-row-wrap { border-radius: 10px; }
+.ide-tree-row-btn { font-family: inherit; }
+.ide-editor-toolbar, .ide-terminal-toolbar { border-color: color-mix(in srgb, var(--text) 7%, transparent); }
+.ide-sidebar .combobox-trigger {
+  min-height: 36px; border: none; border-radius: 12px; background: var(--bg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
 }
