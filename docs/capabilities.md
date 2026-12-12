@@ -118,6 +118,15 @@ by turn. It uses `conversation_command` when set, else `command` when that has n
 the box's default. A folder whose `command` is a wrapper or dispatch template sets
 `conversation_command`.
 
+Each chat runs Claude or Codex, chosen in New chat and fixed for the chat's life. A Claude chat never
+uses a command that runs Codex (it falls back to the box's default Claude command). A Codex chat uses
+`codex_command` when set, else `conversation_command` or `command` when they already run Codex, else
+the box's `defaultCodexCommand` setting, else `codex --dangerously-bypass-approvals-and-sandbox`.
+Live Codex chats run the TUI (`exec` and `--json` are dropped) with
+`-c check_for_update_on_startup=false`, because the chat cannot answer Codex's update screen.
+A terminal opened from New chat with "Start with: Claude/Codex" runs the same command a Live chat
+in that folder would.
+
 When a desktop app runs the folder as its local copy of a remote server's agent (Settings →
 Instances → Local copies), the folder's commands belong to the server it came from. Such a chat runs,
 in order: `local.command` from this file, the command set for that server under Local copies, then

@@ -6,6 +6,39 @@ The agent operating layer is no longer just a future idea. Personal vs agent-nod
 
 ---
 
+## Answers given elsewhere reach the chat that asked (NEEDS DISCUSSION)
+
+> **Status: needs discussion, not ready to build.** Proposed 2026-12-09. As a stopgap, chats were
+> moved to run on the server, so the gap below doesn't come up day to day. Settle the open questions
+> before writing code.
+
+**The gap.** A chat running on one server (say the laptop's local server, using a local copy of a
+remote agent's folder) asks a question whose record lands on another server (wherever that agent's
+MCP points, e.g. shi). If the answer is given on the phone or another machine, nothing types it back
+into the chat:
+
+- `forwardAnswer` in `packages/shared/src/agentWorkspace.ts` runs only in the client that answered,
+  and only when that client knows the chat's home (`conversationHome(id)`) or can run it locally
+  (`canRunLocally()`). The mobile app has neither.
+- Server-side delivery (`server/conversation-service.js`) only reaches chats on the same server.
+
+**Proposed fix.** A sweep in the desktop app: every so often, for each chat whose home is this
+computer's local server, look on every connected server for its questions that are answered but not
+yet delivered (`delivered_at` unset). For each one, deliver it to the local chat (`deliver-answer`) and
+mark it delivered on the server that holds it (`questions/:id/delivered`), so it is never typed twice.
+
+**Open questions.**
+- Delivery only happens while the laptop app is running. Is that acceptable, or should the home
+  server pull answers itself (server-to-server, like thread peers) so it works with the app closed?
+- Double delivery: two desktop apps, or the app and a server, could race. Should marking delivered be
+  claimed first (compare-and-set) and delivered second?
+- Should a server know where a chat lives (store the home server on the question) instead of
+  every client searching every server?
+- Is running remote agents in local copies the long-term model, or will chats live on the server
+  (the current stopgap) and make this unnecessary?
+
+---
+
 ## Multi-runtime agent support
 
 The agent system is currently hardwired to Claude Code (`claude` CLI). The right abstraction is a **runtime** field on `agent.config` — each agent knows how it executes, and the task just picks an agent.

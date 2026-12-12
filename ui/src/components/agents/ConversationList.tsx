@@ -1,7 +1,7 @@
 import { useState, type CSSProperties } from 'react'
 import {
   clearClosedConversations, createConversation, fetchFolderSessions, pauseConversation, reopenConversation, setConversationHome,
-  type Conversation, type ConversationMode, type DirectoryAgent, type FolderSession, type QalatraInstance,
+  type Conversation, type ConversationMode, type ConversationRuntime, type DirectoryAgent, type FolderSession, type QalatraInstance,
 } from '../../api'
 import { relativeTime, useConversations } from './useAgentWorkspace'
 import LocationBadge from './LocationBadge'
@@ -135,10 +135,18 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
   const opened = (id: string) => { if (on) setConversationHome(id, on); onStarted(id) }
   const [message, setMessage] = useState('')
   const [mode, setMode] = useState<ConversationMode>(() => (localStorage.getItem('qalatra.conversation.mode') === 'live' ? 'live' : 'turns'))
+  const [runtime, setRuntime] = useState<ConversationRuntime>(() => (localStorage.getItem('qalatra.conversation.runtime') === 'codex' ? 'codex' : 'claude'))
+  const cli = runtime === 'codex' ? 'Codex' : 'Claude'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [sessions, setSessions] = useState<FolderSession[] | null>(null)
   const [loadingSessions, setLoadingSessions] = useState(false)
+
+  function pickRuntime(r: ConversationRuntime) {
+    setRuntime(r)
+    setSessions(null)
+    try { localStorage.setItem('qalatra.conversation.runtime', r) } catch { /* non-fatal */ }
+  }
 
   function pickMode(m: ConversationMode) {
     setMode(m)
@@ -149,7 +157,7 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
     setBusy(true); setError(null)
     try {
       const c = await createConversation({
-        agentPath, mode, sessionId: sessionId ?? null,
+        agentPath, mode, runtime, sessionId: sessionId ?? null,
         title: sessionId ? title ?? null : null,
         message: sessionId ? null : (message.trim() || null),
         ...(localCommand !== undefined ? { localCopy: true, localCommand } : {}),
@@ -164,7 +172,7 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
 
   async function loadSessions() {
     setLoadingSessions(true); setError(null)
-    try { setSessions(await fetchFolderSessions(agentPath, on)) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setLoadingSessions(false) }
+    try { setSessions(await fetchFolderSessions(agentPath, on, runtime)) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setLoadingSessions(false) }
   }
 
   return (
@@ -180,14 +188,20 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
         onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void start() }}
       />
       <div className="aw-new-conv-row">
+        <div className="aw-segmented" role="radiogroup" aria-label="Agent">
+          <button type="button" role="radio" aria-checked={runtime === 'claude'} className={runtime === 'claude' ? 'is-on' : ''} onClick={() => pickRuntime('claude')}
+            title="Chat with Claude Code in this folder">Claude</button>
+          <button type="button" role="radio" aria-checked={runtime === 'codex'} className={runtime === 'codex' ? 'is-on' : ''} onClick={() => pickRuntime('codex')}
+            title="Chat with Codex in this folder">Codex</button>
+        </div>
         <div className="aw-segmented" role="radiogroup" aria-label="Mode">
           <button type="button" role="radio" aria-checked={mode === 'turns'} className={mode === 'turns' ? 'is-on' : ''} onClick={() => pickMode('turns')}
             title="Each message runs one turn, then nothing stays running. Good for slow conversations you check now and then.">Turns</button>
           <button type="button" role="radio" aria-checked={mode === 'live'} className={mode === 'live' ? 'is-on' : ''} onClick={() => pickMode('live')}
-            title="Claude keeps running, like a terminal. Messages go straight in, even mid-loop. Pauses itself after a quiet spell.">Live</button>
+            title={`${cli} keeps running, like a terminal. Messages go straight in, even mid-loop.`}>Live</button>
         </div>
         <span className="aw-dim aw-small aw-grow">
-          {mode === 'turns' ? 'One turn per message; nothing left running.' : 'Keeps Claude running like a terminal; pauses itself when quiet.'}
+          {mode === 'turns' ? 'One turn per message; nothing left running.' : `Keeps ${cli} running like a terminal.`}
         </span>
         <button type="button" className="aw-btn ghost" onClick={onCancel}>Cancel</button>
         <button type="button" className="aw-btn primary" disabled={busy} onClick={() => void start()}>{busy ? 'Starting…' : 'Start'}</button>
@@ -199,10 +213,10 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
               {loadingSessions ? 'Looking for sessions…' : 'Or continue a session you started in a terminal…'}
             </button>
           : sessions.length === 0
-            ? <div className="aw-dim aw-small">No Claude sessions found for this folder.</div>
+            ? <div className="aw-dim aw-small">No {cli} sessions found for this folder.</div>
             : (
               <div className="aw-session-list">
-                <div className="aw-dim aw-small">Claude sessions started in {folder ?? agent.relative_path ?? agent.path}:</div>
+                <div className="aw-dim aw-small">{cli} sessions started in {folder ?? agent.relative_path ?? agent.path}:</div>
                 {sessions.map(s => (
                   <div key={s.session_id} className="aw-session-row">
                     <span className="aw-session-title">{s.title || s.session_id}</span>
@@ -212,7 +226,7 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
                       : <button type="button" className="aw-btn soft" disabled={busy} onClick={() => void start(s.session_id, s.title)}>Continue here</button>}
                   </div>
                 ))}
-                <div className="aw-dim aw-small">Close that terminal first: two Claude processes on one session will talk over each other.</div>
+                <div className="aw-dim aw-small">Close that terminal first: two {cli} processes on one session will talk over each other.</div>
               </div>
             )}
       </div>

@@ -4,10 +4,11 @@ import type { RelatedTask, Task, Subtask } from '../types/task'
 import RecurrencePicker from './RecurrencePicker'
 import PlatformIcon from './PlatformIcon'
 import CompletionControls from './CompletionControls'
-import { api, updateTask, fetchTask, fetchSubtasks, fetchAttachments, fetchAgents, deleteAttachment, uploadAttachment, openAttachmentFile, subscribeServerEvents, queueAgentJob, fetchAgentJobs, fetchNotes, addNote, fetchProjects, createProjectExplicit, markReviewed, type Agent, type AgentJob, type Note, type Project } from '../api'
+import { api, updateTask, fetchTask, fetchSubtasks, fetchAttachments, fetchAgents, deleteAttachment, uploadAttachment, openAttachmentFile, subscribeServerEvents, queueAgentJob, fetchAgentJobs, fetchNotes, addNote, fetchProjects, createProjectExplicit, markReviewed, textFileExists, type Agent, type AgentJob, type Note, type Project } from '../api'
 import type { Attachment } from '../types/task'
 import { PRIORITY_COLORS } from '../lib/constants'
 import { useContexts } from '../lib/ContextsProvider'
+import { openInEditor } from './agents/openChatPath'
 import './DetailPanel.css'
 
 const TIME_ESTIMATE_PRESETS = [15, 30, 60, 90, 120, 240]
@@ -350,8 +351,21 @@ export default function DetailPanel({ taskId, onClose, onMutate, onDelete, onSel
     setAttachments(a => a.filter(x => x.id !== id))
   }
 
-  async function handleOpenAttachment(id: string) {
-    await openAttachmentFile(id)
+  async function handleOpenAttachment(a: Attachment) {
+    const { id, filename } = a
+    try {
+      // A Markdown file the server still has opens in Qalatra's editor, read and saved on the
+      // server, so nothing is copied to this computer. Anything else (or one only in the bucket)
+      // opens with this computer's default app.
+      const path = a.local_path
+      if (path && /\.(md|markdown)$/i.test(path) && await textFileExists(path).catch(() => false)) {
+        openInEditor({ path })
+        return
+      }
+      await openAttachmentFile(id, filename)
+    } catch (e) {
+      window.alert(`Couldn't open ${filename}: ${e instanceof Error ? e.message : String(e)}`)
+    }
   }
 
   function formatSize(bytes: number) {
@@ -530,7 +544,7 @@ export default function DetailPanel({ taskId, onClose, onMutate, onDelete, onSel
                   })}
                   {attachments.map(a => (
                     <span key={a.id} className="detail-chip detail-chip--file">
-                      <button type="button" onClick={() => handleOpenAttachment(a.id)} title={a.filename}>
+                      <button type="button" onClick={() => handleOpenAttachment(a)} title={a.filename}>
                         <ClipGlyph />{a.filename}
                         {a.size_bytes != null && <span className="detail-chip-meta">{formatSize(a.size_bytes)}</span>}
                         {!a.url && !a.bucket && <span className="detail-chip-meta" title="Local only — not uploaded to cloud">local</span>}

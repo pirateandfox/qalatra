@@ -4,7 +4,7 @@ import {
   onInstanceConfigChange, setConversationHome, type Conversation, type DirectoryAgent, type QalatraInstance, type TerminalSession,
 } from '../../api'
 import ConversationView from './ConversationView'
-import { ChatRow, NewChatPicker, TERMINAL_PREFIX, TerminalRow, fallbackAgent, sortChats } from './ChatsView'
+import { ChatRow, NewChatPicker, TERMINAL_PREFIX, TerminalRow, fallbackAgent, sortChats, type TerminalStart } from './ChatsView'
 import TerminalSessionPane from './TerminalSessionPane'
 import { useLiveReload } from './useAgentWorkspace'
 import { listServers } from './servers'
@@ -186,10 +186,10 @@ export default function AllChatsView({ onOpenOnServer }: {
   const newServer = startServers.find(s => s.id === newOn) ?? startServers[0] ?? null
   const newCopies = useLocalCopies(newServer ? directories.get(newServer.id) ?? null : null, newServer)
 
-  async function openTerminal(cwd: string, title: string, agentPath: string | null, on?: QalatraInstance) {
+  async function openTerminal(cwd: string, title: string, agentPath: string | null, on?: QalatraInstance, start?: TerminalStart) {
     const target = on ?? newServer
     if (!target) throw new Error('No server to open it on.')
-    const session = await createTerminalSession({ cwd, title, agentPath }, target)
+    const session = await createTerminalSession({ cwd, title, agentPath, ...(start && start !== 'shell' ? { start } : {}) }, target)
     if (on && newServer) rememberLaptopItem(laptopTerminalKey(session.id), newServer.id)
     const key = `${TERMINAL_PREFIX}${target.id}:${session.id}`
     setSources(prev => {

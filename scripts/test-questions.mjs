@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import Database from 'better-sqlite3'
 import {
   ensureQuestionSchema, resolveQuestionAsker, askQuestion, listQuestions, getQuestion,
-  countOpenQuestions, answerQuestion, withdrawQuestion, getAnswers,
+  countOpenQuestions, answerQuestion, withdrawQuestion, getAnswers, taskToWake,
 } from '../server/questions.js'
 import { answerDeliveryMessage } from '../server/conversations.js'
 import { callerFromHeaders, withCaller } from '../mcp/caller.js'
@@ -282,6 +282,53 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   const other = resolveQuestionAsker(db, withCaller({ agent: '/w/wisp', conversation_id: 'conv-a' }, { conversation_id: 'conv-b' }))
   assert.equal(getAnswers(db, { asker: other }).answers.length, 0)
   assert.equal(getAnswers(db, { asker: resolveQuestionAsker(db, withCaller({}, { conversation_id: 'conv-a' })) }).answers.length, 1)
+}
+
+// ── Waking a task when its question is answered ──────────────────────────────
+{
+  const db = new Database(':memory:')
+  db.exec(`
+    CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT, status TEXT, agent_path TEXT, orchestrator TEXT);
+    CREATE TABLE agents (path TEXT PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE agent_jobs (id TEXT PRIMARY KEY, agent_path TEXT NOT NULL, status TEXT NOT NULL, task_id TEXT, session_id TEXT);
+  `)
+  ensureQuestionSchema(db)
+  db.prepare(`INSERT INTO tasks VALUES ('t1', 'Draft follow-up', 'active', '/w/shi', NULL)`).run()
+  db.prepare(`INSERT INTO agent_jobs VALUES ('job1', '/w/shi', 'running', 't1', 'sess-1')`).run()
+  const asker = resolveQuestionAsker(db, { job_id: 'job1' })
+  const ask = (extra = {}) => askQuestion(db, { asker, title: 'Send it?', answer_type: 'single_choice', options: ['Yes', 'No'], ...extra })
+
+  // Asked and answered while the run is still going: the run reads it with get_answers.
+  const q1 = ask()
+  answerQuestion(db, q1.id, { choices: ['Yes'] })
+  assert.match(taskToWake(db, q1.id).reason, /queued or running/)
+
+  // The run ended before the answer: wake the task with the answered question.
+  db.prepare(`UPDATE agent_jobs SET status = 'done'`).run()
+  const wake = taskToWake(db, q1.id)
+  assert.equal(wake.task_id, 't1')
+  assert.deepEqual(wake.question.answer.labels, ['Yes'])
+  assert.match(answerDeliveryMessage(wake.question), /Send it\?.*Yes/)
+
+  // Already delivered, still open, non-blocking: nothing to wake.
+  db.prepare(`UPDATE questions SET delivered_at = 'x' WHERE id = ?`).run(q1.id)
+  assert.ok(taskToWake(db, q1.id).reason)
+  assert.ok(taskToWake(db, ask().id).reason)
+  const q3 = ask({ blocking: false }); answerQuestion(db, q3.id, { choices: ['No'] })
+  assert.ok(taskToWake(db, q3.id).reason)
+
+  // Asked by a person or a session without a job: no task run to resume.
+  const human = askQuestion(db, { asker: resolveQuestionAsker(db, { agent: '/w/shi', session_id: 's9' }), title: 'Pick', answer_type: 'free_text', task_id: 't1' })
+  answerQuestion(db, human.id, { text: 'ok' })
+  assert.ok(taskToWake(db, human.id).reason)
+
+  // Finished, agentless and orchestrated tasks are left alone.
+  for (const [col, val, re] of [['status', 'done', /not active/], ['agent_path', null, /not active/], ['orchestrator', 'flightdesk', /run by flightdesk/]]) {
+    db.prepare(`UPDATE tasks SET status = 'active', agent_path = '/w/shi', orchestrator = NULL`).run()
+    db.prepare(`UPDATE tasks SET ${col} = ?`).run(val)
+    const q = ask(); answerQuestion(db, q.id, { choices: ['Yes'] })
+    assert.match(taskToWake(db, q.id).reason, re)
+  }
 }
 
 console.log('test-questions: all passed')

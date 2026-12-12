@@ -50,3 +50,11 @@ export async function openChatPath(path: string, chatServer?: QalatraInstance): 
   if (!api?.openPath) return 'Files can only be opened from the desktop app.'
   return `${path} is on ${server?.name ?? 'another server'}, not this computer.`
 }
+
+/**
+ * A file path clicked in a question's explanation. The question may be on any server, so the path is
+ * tried on the server the app is on; when it can't be opened there the reason is shown.
+ */
+export function openQuestionPath(path: string) {
+  void openChatPath(path).then(problem => { if (problem) window.alert(problem) })
+}

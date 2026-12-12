@@ -391,6 +391,27 @@ export function answerQuestion(db, id, { choices = [], text = null, answered_by 
 }
 
 /**
+ * Whether answering this question should wake its task. An agent working a task can ask a blocking
+ * question and end its run before anyone answers; a chat gets the answer typed back in, and a task
+ * gets it as a follow-up job that resumes the asking agent's session. Only for an answered,
+ * undelivered, blocking question an agent job asked about its task, while the task is active, has
+ * an agent, isn't run by an outside orchestrator (FlightDesk owns its stages), and has no job queued
+ * or running (a run still waiting reads the answer with get_answers).
+ * Returns { task_id, question } to wake, or { reason } not to.
+ */
+export function taskToWake(db, questionId) {
+  const q = getQuestion(db, questionId)
+  if (q.status !== 'answered' || !q.blocking || !q.task_id || !q.job_id || q.delivered_at) return { reason: 'not a task question waiting for its answer' }
+  const task = db.prepare('SELECT id, status, agent_path, orchestrator FROM tasks WHERE id = ?').get(q.task_id)
+  if (!task || task.status !== 'active' || !task.agent_path) return { reason: 'the task is not active with an agent' }
+  if (task.orchestrator) return { reason: `the task is run by ${task.orchestrator}` }
+  if (db.prepare(`SELECT 1 FROM agent_jobs WHERE task_id = ? AND status IN ('queued','running') LIMIT 1`).get(task.id)) {
+    return { reason: 'the task has a job queued or running' }
+  }
+  return { task_id: task.id, question: q }
+}
+
+/**
  * Answers a message approval. send: the draft goes out as written. send_edited: `text` is the
  * person's version and goes out exactly. revise: `text` says what to change. dont_send: nothing.
  * `message_text` on the answer is the exact text to send, so the agent never re-derives it.

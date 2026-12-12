@@ -35,6 +35,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   readClipboard: () => ipcRenderer.invoke('clipboard:read'),
   // Open a file path from a chat with this computer's default app (see shell:open-path).
   openPath: (p) => ipcRenderer.invoke('shell:open-path', p),
+  // Save an attachment's bytes to a temp file and open it with the default app (shell:open-bytes).
+  openBytes: (name, bytes) => ipcRenderer.invoke('shell:open-bytes', name, bytes),
   // Resolve a dragged-in File to its absolute path (File.path was removed in
   // modern Electron; webUtils is the sandbox-safe replacement). Used for
   // non-image files dropped onto the terminal on a same-machine backend.

@@ -65,6 +65,7 @@ export default function AgentsView({ onSelectTask, onOpenQuestions, focus = null
   }, [focus, onFocusHandled])
   const [tab, setTab] = useState<string | null>(() => localStorage.getItem(TAB_KEY))
   const [showHidden, setShowHidden] = useState(false)
+  const [query, setQuery] = useState('')
   const [managing, setManaging] = useState(false)
   const [adding, setAdding] = useState(false)
   const [rescanning, setRescanning] = useState(false)
@@ -87,8 +88,11 @@ export default function AgentsView({ onSelectTask, onOpenQuestions, focus = null
     .filter(a => !activeProject || projectOf(a) === activeProject), [directory, showHidden, activeProject])
   const codingIds = useMemo(() => new Set(categories.filter(c => isRepoCategory(c, visible)).map(c => c.id)), [categories, visible])
   const inTab = (a: DirectoryAgent, t: string) => (t === ALL ? !codingIds.has(a.category_id ?? '') : a.category_id === t)
-  const shown = sortAgents(visible.filter(a => inTab(a, activeTab)), sort)
-  const repoView = activeTab !== ALL && codingIds.has(activeTab)
+  // A search looks across every category, so a match is never hidden behind another tab.
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const searching = terms.length > 0
+  const shown = sortAgents(searching ? visible.filter(a => matchesSearch(a, terms)) : visible.filter(a => inTab(a, activeTab)), sort)
+  const repoView = !searching && activeTab !== ALL && codingIds.has(activeTab)
 
   const totals = useMemo(() => {
     const all = directory?.agents.filter(a => !a.hidden) ?? []
@@ -173,6 +177,15 @@ export default function AgentsView({ onSelectTask, onOpenQuestions, focus = null
       </div>
 
       <div className="aw-toolbar">
+        <input
+          type="search"
+          className="aw-input aw-search"
+          placeholder="Search agents"
+          aria-label="Search agents"
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Escape') setQuery('') }}
+        />
         <label className="aw-select-label">
           <span>Sort</span>
           <select className="aw-select" value={sort} onChange={e => { const v = e.target.value as SortMode; setSort(v); store(SORT_KEY, v) }}>
@@ -206,7 +219,12 @@ export default function AgentsView({ onSelectTask, onOpenQuestions, focus = null
       {directory && directory.agents.length === 0 && (
         <div className="aw-empty">No agents found. Set the Agents scan root in Settings → General to the folder that holds your agents, then rescan.</div>
       )}
-      {activeTab === ALL && codingIds.size > 0 && (
+      {searching && directory && (
+        <div className="aw-dim aw-small">
+          {shown.length === 0 ? `No agents match “${query.trim()}”.` : `${shown.length} ${shown.length === 1 ? 'agent matches' : 'agents match'} across all categories.`}
+        </div>
+      )}
+      {!searching && activeTab === ALL && codingIds.size > 0 && (
         <div className="aw-dim aw-small">Coding agents aren’t listed here; they’re grouped by repo in their own tab.</div>
       )}
 
@@ -217,13 +235,20 @@ export default function AgentsView({ onSelectTask, onOpenQuestions, focus = null
             {shown.map(a => layout === 'list'
               ? <AgentRow key={a.path} agent={a} onOpen={() => setOpenPath(a.path)} onStar={() => void toggleFavorite(a)} />
               : <AgentTile key={a.path} agent={a} onOpen={() => setOpenPath(a.path)} onStar={() => void toggleFavorite(a)} />)}
-            {shown.length === 0 && directory.agents.length > 0 && (
+            {!searching && shown.length === 0 && directory.agents.length > 0 && (
               <div className="aw-empty">{activeProject ? `No agents for ${activeProject} in this category.` : 'No agents in this category yet. Open an agent to move it here.'}</div>
             )}
           </div>
         ))}
     </div>
   )
+}
+
+/** Every term must appear in the agent's name, description, project, context or folder. */
+function matchesSearch(a: DirectoryAgent, terms: string[]): boolean {
+  const text = [a.name, a.scanned_name, a.blurb, a.project, a.context, a.relative_path ?? a.path]
+    .filter(Boolean).join(' ').toLowerCase()
+  return terms.every(t => text.includes(t))
 }
 
 // A category shows as repo cards when it holds coding agents — the seeded Coding category, or any

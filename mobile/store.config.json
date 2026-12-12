@@ -1,7 +1,7 @@
 {
   "configVersion": 0,
   "apple": {
-    "version": "0.3.1",
+    "version": "0.5.0",
     "copyright": "2026 Pirate & Fox",
     "categories": [
       "PRODUCTIVITY",
@@ -32,7 +32,8 @@
         "marketingUrl": "https://qalatra.com",
         "supportUrl": "https://qalatra.com/support",
         "privacyPolicyUrl": "https://qalatra.com/privacy",
-        "description": "Qalatra is a personal task system and agent workspace that runs on a server you control: your own computer, a machine you host, or a dedicated Qalatra Cloud server. The mobile app puts that workspace in your pocket.\n\nPLAN YOUR DAY\n• A Priority view of what matters today, in the order you set\n• Capture tasks in seconds with due dates, recurrence, priority, energy, context and project\n• Complete, snooze or skip with a tap; recurring tasks roll forward on their own\n• Search across your whole workspace\n\nKEEP THE CONTEXT\n• A daily note for each day, plus a backlog and reading list for everything that isn't today\n• Habit tracking alongside your tasks\n• Descriptions, notes, links and photo attachments on every task\n• Browse your server's files and read or edit Markdown\n\nWORK WITH YOUR AGENTS\n• Assign tasks to the AI agents on your server and see their job status\n• Open terminal sessions on your server, built for touch\n• Pick up the output your agents leave behind\n\nYOUR DATA, YOUR SERVER\nYour tasks live on your Qalatra server. The app talks to it directly using an access token you create, and you can connect several servers and switch between them. With Qalatra Cloud, the server is a dedicated machine run for you, not a shared database.\n\nREQUIREMENTS\nQalatra mobile requires a Qalatra account with hosted-app access and a Qalatra server to connect to. The Qalatra desktop app and self-hosted server are free and open source."
+        "description": "Qalatra is a personal task system and agent workspace that runs on a server you control: your own computer, a machine you host, or a dedicated Qalatra Cloud server. The mobile app puts that workspace in your pocket.\n\nPLAN YOUR DAY\n• A Priority view of what matters today, in the order you set\n• Capture tasks in seconds with due dates, recurrence, priority, energy, context and project\n• Complete, snooze or skip with a tap; recurring tasks roll forward on their own\n• Search across your whole workspace\n\nKEEP THE CONTEXT\n• A daily note for each day, plus a backlog and reading list for everything that isn't today\n• Habit tracking alongside your tasks\n• Descriptions, notes, links and photo attachments on every task\n• Browse your server's files and read or edit Markdown\n\nWORK WITH YOUR AGENTS\n• Chat with the AI agents on your server, and answer their questions from your phone\n• Assign tasks to the AI agents on your server and see their job status\n• Open terminal sessions on your server, built for touch\n• Pick up the output your agents leave behind\n\nYOUR DATA, YOUR SERVER\nYour tasks live on your Qalatra server. The app talks to it directly using an access token you create, and you can connect several servers and switch between them. With Qalatra Cloud, the server is a dedicated machine run for you, not a shared database.\n\nREQUIREMENTS\nQalatra mobile requires a Qalatra account with hosted-app access and a Qalatra server to connect to. The Qalatra desktop app and self-hosted server are free and open source.",
+        "releaseNotes": "A fresh new look throughout the app.\n\n• Chats: read and reply to your agent conversations, or start a new one\n• Questions: answer what your agents ask you, including approving messages they've drafted\n• Projects and Reading are now in the app\n• Clearer Today, Habits, Search and task screens"
       }
     },
     "advisory": {

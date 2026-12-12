@@ -15,7 +15,7 @@ Qalatra is Justin's personal task management system: a local SQLite database own
 │   └── http.js             ← Shared HTTP response, CORS, body parsing, and file streaming helpers
 │   └── threads.js          ← Agent-to-agent threads: schema + logic shared by db-worker and MCP; reply turns, peers, mirrors (docs/agent-to-agent-threads.md)
 │   └── thread-peers.js     ← Cross-box thread sync: polls peers, applies mirrors, delivers the outbox (pull only)
-│   └── questions.js        ← Questions inbox: schema + logic shared by db-worker and MCP (ask_question / get_answers); any agent, structured answers; `message_approval` questions carry a drafted email/Slack reply plus the thread it answers (MessageApprovalCard), the agent sends only the approved `message_text`, and a redraft reopens the same question (`replaces`)
+│   └── questions.js        ← Questions inbox: schema + logic shared by db-worker and MCP (ask_question / get_answers); any agent, structured answers; `message_approval` questions carry a drafted email/Slack reply plus the thread it answers (MessageApprovalCard), the agent sends only the approved `message_text`, and a redraft reopens the same question (`replaces`); answering a blocking question an agent job asked about its task, after that run ended, queues a follow-up job that resumes the agent's session with the answer (`taskToWake`; not for orchestrated, finished or busy tasks)
 │   └── agent-profiles.js   ← Agents tab directory: categories (one primary), per-agent profile (name, blurb, category, favourite, hidden, colour, avatar) + live state
 │   └── add-agent.js        ← "Add agent": writes agent.config in a folder inside the scan root, then the route rescans
 │   └── conversations.js    ← Conversations: long-running chats with one agent, separate from tasks (schema, turns as task-less agent_jobs, close/wrap-up marker)
@@ -561,7 +561,14 @@ it, because a shell-less reply profile cannot read the env var), never by a name
   (`QalatraInstance.localCommand`, e.g. a `CLAUDE_CONFIG_DIR=~/.claude-<profile> claude …` line) so
   that server's agents run under their own Claude account here; it is stored on the conversation
   (`local_copy`, `local_command`), and an `agent.config` `local.command` beats it. Command choice for
-  every chat is `conversationCommand` in `server/conversations.js`; never pick it inline. Tasks/questions may land on either server
+  every chat is `conversationCommand` in `server/conversations.js`; never pick it inline. A chat runs Claude or Codex
+  (`conversations.runtime`, chosen at creation): Codex chats read Codex's session files
+  (`server/codex-transcripts.js`, both record formats), start with a placeholder session id that is
+  replaced by the id Codex reports (a Turns job's `thread.started`, or in Live the newest Codex
+  session for the folder created since the terminal launched, `codexSessionInPane`), resume with
+  `codex resume <id>`, and get the conversation note on their first message in `<qalatra-note>`
+  tags (Codex has no `--append-system-prompt`). AskUserQuestion answering and account profiles are
+  Claude-only. Tasks/questions may land on either server
   (wherever the agent's MCP points), so `create_task` keeps a well-formed unknown conversation id,
   the conversation tasks/questions routes answer for unknown ids, and the app forwards answers
   (`deliver-answer`, then `questions/:id/delivered`). Covered by `npm run test:conversations`.

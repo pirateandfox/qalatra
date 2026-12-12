@@ -123,12 +123,18 @@ export function restartLocalServerService(): Promise<{ ok: boolean; status?: Loc
 }
 
 /**
- * Open an attachment's bytes in a new browser window (desktop UX). Uses the
- * portable fetchAttachmentBlob primitive from the shared client; the window.open
- * presentation is what makes this desktop-only.
+ * Open an attachment. In the desktop app the bytes are saved to a temp file and opened with this
+ * computer's default app: a blob: URL handed to window.open goes to shell.openExternal, which
+ * can't open it, so nothing happened. A browser build opens the blob in a new tab.
  */
-export async function openAttachmentFile(id: string): Promise<void> {
+export async function openAttachmentFile(id: string, filename?: string): Promise<void> {
   const blob = await fetchAttachmentBlob(id)
+  const bridge = (window as unknown as { electronAPI?: { openBytes?: (name: string, bytes: Uint8Array) => Promise<{ ok: boolean; error?: string }> } }).electronAPI
+  if (bridge?.openBytes) {
+    const r = await bridge.openBytes(filename || 'attachment', new Uint8Array(await blob.arrayBuffer()))
+    if (!r.ok) throw new Error(r.error || 'Could not open the attachment')
+    return
+  }
   const blobUrl = URL.createObjectURL(blob)
   window.open(blobUrl, '_blank', 'noopener,noreferrer')
   window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000)

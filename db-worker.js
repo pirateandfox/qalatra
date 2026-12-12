@@ -19,6 +19,7 @@ import * as questions from './server/questions.js'
 import * as agentProfiles from './server/agent-profiles.js'
 import * as conversations from './server/conversations.js'
 import { transcriptExists } from './server/transcripts.js'
+import { codexTranscriptExists } from './server/codex-transcripts.js'
 import { autoAttachMentionedFiles } from './server/mentioned-files.js'
 import { composeAgentPrompt } from './server/agent-prompt.js'
 import { loadMeeting, meetingRecord, meetingPrompt } from './server/meeting-record.js'
@@ -1337,7 +1338,7 @@ function getQueuedJobs(limit, { which = 'tasks' } = {}) {
   }))
   return jobs.map(job => {
     if (job.conversation_id) {
-      const turn = conversations.conversationTurnSession(db, job, { transcriptExists: (sid, cwd) => transcriptExists(sid, { cwd }) })
+      const turn = conversations.conversationTurnSession(db, job, { transcriptExists: (sid, cwd, runtime) => (runtime === 'codex' ? codexTranscriptExists(sid) : transcriptExists(sid, { cwd })) })
       return { ...job, prevSessionId: turn?.prevSessionId ?? null, newSessionId: turn?.newSessionId ?? null }
     }
     const task = job.task_id ? db.prepare('SELECT agent_resume FROM tasks WHERE id = ?').get(job.task_id) : null
@@ -1839,6 +1840,15 @@ function listAgentJobsForConversationDb(id) {
   return db.prepare(`SELECT id, status, user_message, conversation_kind, result, created_at, started_at, completed_at
                        FROM agent_jobs WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 20`).all(String(id))
 }
+// A blocking question an agent asked while working a task, answered after its run ended: the
+// answer becomes a follow-up job that resumes the agent's session (rules in questions.taskToWake).
+function wakeTaskForAnswerDb(questionId) {
+  const wake = questions.taskToWake(db, questionId)
+  if (!wake.task_id) return { woke: false, reason: wake.reason }
+  const job = createAgentJob(wake.task_id, conversations.answerDeliveryMessage(wake.question))
+  markQuestionDeliveredDb(questionId)
+  return { woke: true, job_id: job.id }
+}
 function markQuestionDeliveredDb(questionId) {
   db.prepare(`UPDATE questions SET delivered_at = COALESCE(delivered_at, ?), updated_at = ? WHERE id = ?`)
     .run(new Date().toISOString(), new Date().toISOString(), questionId)
@@ -1942,7 +1952,7 @@ const METHODS = {
   setAgentJobRunCwd, listActiveTaskRefs, lastJobActivityUnder, worktreeTasksFinished, listWorktreeAgents,
   listHeartbeats, createHeartbeat, updateHeartbeat, deleteHeartbeat, toggleHeartbeat,
   getDueHeartbeats, fireHeartbeat, listHeartbeatJobs,
-  listQuestionsDb, getQuestionDb, countOpenQuestionsDb, answerQuestionDb, withdrawQuestionDb,
+  listQuestionsDb, getQuestionDb, countOpenQuestionsDb, answerQuestionDb, withdrawQuestionDb, wakeTaskForAnswerDb,
   getAgentDirectoryDb, updateAgentProfileDb, createAgentCategoryDb, updateAgentCategoryDb, deleteAgentCategoryDb,
   listConversationsDb, getConversationDb, createConversationDb, updateConversationDb, queueConversationTurnDb,
   noteLiveMessageDb, pauseConversationDb, closeConversationDb, reopenConversationDb, clearClosedConversationsDb,

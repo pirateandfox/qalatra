@@ -15,7 +15,11 @@
 
 import crypto from 'crypto'
 
+import { inferRuntime } from './agent-runtimes.js'
+
 export const CONVERSATION_MODES = ['turns', 'live']
+/** Which CLI a chat runs. Chosen when the chat starts and never changes (its session belongs to it). */
+export const CONVERSATION_RUNTIMES = ['claude', 'codex']
 export const READY_TO_CLOSE = '[[ready-to-close]]'
 export const DEFAULT_WRAP_UP = 'Is anything left hanging we haven\'t discussed? If not, commit all your work and make sure everything is synced.'
 const TITLE_MAX = 120
@@ -23,6 +27,8 @@ const MESSAGE_MAX = 100_000
 const SESSION_RE = /^[a-zA-Z0-9-]{8,80}$/
 const LOCAL_COMMAND_MAX = 2000
 export const DEFAULT_AGENT_COMMAND = 'claude --dangerously-skip-permissions'
+// Codex's equivalent of Claude's bypass flag: the chat cannot show Codex's approval prompts.
+export const DEFAULT_CODEX_COMMAND = 'codex --dangerously-bypass-approvals-and-sandbox'
 
 function fail(status, message) {
   const err = new Error(message)
@@ -69,6 +75,9 @@ export function ensureConversationSchema(db) {
   // crashed, or Claude was quit in it). The chat shows "Terminal ended" until it is resumed, paused
   // or closed, so it doesn't look like a deliberate pause. The session is kept either way.
   tryAlter(db, 'ALTER TABLE conversations ADD COLUMN live_ended_at TEXT')
+  // 'claude' or 'codex'. A Codex chat's session_id is a placeholder until Codex reports the id it
+  // picked (Codex can't be handed one), then it is the Codex session id.
+  tryAlter(db, "ALTER TABLE conversations ADD COLUMN runtime TEXT NOT NULL DEFAULT 'claude'")
   tryAlter(db, 'ALTER TABLE agent_jobs ADD COLUMN conversation_id TEXT')
   tryAlter(db, "ALTER TABLE agent_jobs ADD COLUMN conversation_kind TEXT")
   // The conversation a task was created in (MCP create_task conversation_id). Not a foreign key:
@@ -154,20 +163,40 @@ function cleanLocalCommand(value) {
  * then a plain `command`, then the box's default.
  */
 export function conversationCommand(cfg, conv, settings = {}, hasPlaceholder = () => false) {
+  if (conv?.runtime === 'codex') return codexConversationCommand(cfg, settings, hasPlaceholder)
+  // A Claude chat in a folder whose own commands run Codex uses the default Claude command.
+  const isCodex = c => inferRuntime(c, { onWarn: () => {} }) === 'codex'
   if (conv?.local_copy) {
     const own = cfg?.local?.command
     if ((typeof own === 'string' && own.trim()) || (Array.isArray(own) && own.length)) return { command: own, source: 'agent.config local.command' }
     if (conv.local_command) return { command: conv.local_command, source: 'the local command for this server' }
   }
-  if (cfg?.conversation_command) return { command: cfg.conversation_command, source: 'conversation_command' }
-  if (cfg?.command && !hasPlaceholder(cfg.command)) return { command: cfg.command, source: 'command', declaredRuntime: cfg.runtime }
-  return { command: settings.defaultAgentCommand || DEFAULT_AGENT_COMMAND, source: 'the default agent command' }
+  if (cfg?.conversation_command && !isCodex(cfg.conversation_command)) return { command: cfg.conversation_command, source: 'conversation_command' }
+  if (cfg?.command && !hasPlaceholder(cfg.command) && !isCodex(cfg.command) && cfg.runtime !== 'codex') return { command: cfg.command, source: 'command', declaredRuntime: cfg.runtime }
+  const fallback = settings.defaultAgentCommand && !isCodex(settings.defaultAgentCommand) ? settings.defaultAgentCommand : DEFAULT_AGENT_COMMAND
+  return { command: fallback, source: 'the default agent command' }
 }
 
-export function createConversation(db, { agent_path, title = null, mode = 'turns', session_id = null, linked_task_id = null, local_copy = false, local_command = null } = {}) {
+/**
+ * A Codex chat's command: agent.config `codex_command`, else the folder's own conversation_command
+ * or command when it already runs Codex, else the box's `defaultCodexCommand`, else Codex with
+ * approvals bypassed. Local copies' commands name a Claude account and don't apply.
+ */
+export function codexConversationCommand(cfg, settings = {}, hasPlaceholder = () => false) {
+  const isCodex = c => inferRuntime(c, { onWarn: () => {} }) === 'codex'
+  const own = cfg?.codex_command
+  if ((typeof own === 'string' && own.trim()) || (Array.isArray(own) && own.length)) return { command: own, source: 'codex_command', declaredRuntime: 'codex' }
+  if (cfg?.conversation_command && isCodex(cfg.conversation_command)) return { command: cfg.conversation_command, source: 'conversation_command', declaredRuntime: 'codex' }
+  if (cfg?.command && !hasPlaceholder(cfg.command) && isCodex(cfg.command)) return { command: cfg.command, source: 'command', declaredRuntime: 'codex' }
+  return { command: settings.defaultCodexCommand || DEFAULT_CODEX_COMMAND, source: settings.defaultCodexCommand ? 'the default Codex command' : 'the built-in Codex command', declaredRuntime: 'codex' }
+}
+
+export function createConversation(db, { agent_path, title = null, mode = 'turns', session_id = null, linked_task_id = null, local_copy = false, local_command = null, runtime = 'claude' } = {}) {
   const agentPath = typeof agent_path === 'string' ? agent_path.trim() : ''
   if (!agentPath) throw fail(400, 'agent_path required')
   if (!CONVERSATION_MODES.includes(mode)) throw fail(400, `mode must be one of ${CONVERSATION_MODES.join(', ')}`)
+  const rt = runtime ?? 'claude'
+  if (!CONVERSATION_RUNTIMES.includes(rt)) throw fail(400, `runtime must be one of ${CONVERSATION_RUNTIMES.join(', ')}`)
   if (session_id != null && !SESSION_RE.test(String(session_id))) throw fail(400, 'session_id is not a Claude session id')
   if (session_id) {
     const taken = db.prepare(`SELECT id FROM conversations WHERE session_id = ? AND status = 'open'`).get(String(session_id))
@@ -179,9 +208,9 @@ export function createConversation(db, { agent_path, title = null, mode = 'turns
   const id = crypto.randomUUID()
   const at = nowIso()
   const t = cleanTitle(title)
-  db.prepare(`INSERT INTO conversations (id, agent_path, title, title_chosen, session_id, session_started, mode, linked_task_id, local_copy, local_command, created_at, last_activity_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(id, agentPath, t, t ? 1 : 0, session_id ? String(session_id) : crypto.randomUUID(), session_id ? 1 : 0, mode, linked_task_id ?? null, localCopy ? 1 : 0, localCommand, at, at)
+  db.prepare(`INSERT INTO conversations (id, agent_path, title, title_chosen, session_id, session_started, mode, linked_task_id, local_copy, local_command, runtime, created_at, last_activity_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, agentPath, t, t ? 1 : 0, session_id ? String(session_id) : crypto.randomUUID(), session_id ? 1 : 0, mode, linked_task_id ?? null, localCopy ? 1 : 0, localCommand, rt, at, at)
   return getConversation(db, id)
 }
 
@@ -307,13 +336,13 @@ export function clearClosedConversations(db, { agent_path }) {
  */
 export function conversationTurnSession(db, job, { transcriptExists = () => false } = {}) {
   if (!job?.conversation_id) return null
-  const conv = db.prepare('SELECT session_id, session_started, agent_path FROM conversations WHERE id = ?').get(job.conversation_id)
+  const conv = db.prepare('SELECT session_id, session_started, agent_path, runtime FROM conversations WHERE id = ?').get(job.conversation_id)
   if (!conv) return { prevSessionId: null, newSessionId: null }
   const prior = db.prepare(`SELECT 1 FROM agent_jobs WHERE conversation_id = ? AND id != ? AND session_id IS NOT NULL LIMIT 1`).get(job.conversation_id, job.id)
   // Not `session_started` alone: a Live terminal sets it on launch, and if Claude never started there
   // (or exited before the first message) no session exists, so --resume would fail with "No
   // conversation found". A turn that ran (codex keeps no Claude transcript) or a transcript counts.
-  const started = prior || transcriptExists(conv.session_id, conv.agent_path)
+  const started = prior || transcriptExists(conv.session_id, conv.agent_path, conv.runtime ?? 'claude')
   return started ? { prevSessionId: conv.session_id, newSessionId: null } : { prevSessionId: null, newSessionId: conv.session_id }
 }
 

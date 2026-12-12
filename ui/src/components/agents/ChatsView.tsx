@@ -153,8 +153,8 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
     ?? (selected?.startsWith(TERMINAL_PREFIX) ? plainTerminals.find(t => t.id === selected.slice(TERMINAL_PREFIX.length)) ?? null : null)
   const terminalOn = selectedLaptopTerminal ? copies?.instance ?? localHere ?? undefined : undefined
 
-  async function openTerminal(cwd: string, title: string, agentPath: string | null, on?: QalatraInstance) {
-    const session = await createTerminalSession({ cwd, title, agentPath }, on)
+  async function openTerminal(cwd: string, title: string, agentPath: string | null, on?: QalatraInstance, start?: TerminalStart) {
+    const session = await createTerminalSession({ cwd, title, agentPath, ...(start && start !== 'shell' ? { start } : {}) }, on)
     if (on) {
       rememberLaptopItem(laptopTerminalKey(session.id))
       setLaptopTerminals(list => [session, ...list.filter(t => t.id !== session.id)])
@@ -332,6 +332,7 @@ export function ChatRow({ c, agent, laptop = false, server, on, onPick }: {
         </span>
         <span className="aw-chat-item-sub">
           <span className="aw-dim aw-small aw-chat-item-agent">{agent.name}</span>
+          {c.runtime === 'codex' && <span className="aw-chat-item-server" title="This chat runs Codex">Codex</span>}
           {laptop && <LocationBadge compact laptop />}
           {server && <span className="aw-chat-item-server">{server.id === 'local-server' ? '💻 Laptop' : `☁ ${server.name}`}</span>}
           {c.state !== 'paused' && c.state !== 'closed' && <ConversationBadge c={c} />}
@@ -343,6 +344,9 @@ export function ChatRow({ c, agent, laptop = false, server, on, onPick }: {
 
 /** Right pane when starting a chat: pick an agent, then the usual new-conversation form. */
 const RUN_ON_KEY = 'qalatra.chats.runOn'
+const TERMINAL_START_KEY = 'qalatra.chats.terminalStart'
+/** What a terminal opened from New chat runs. */
+export type TerminalStart = 'shell' | 'claude' | 'codex'
 
 export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onStarted, onOpenTerminal, onAllAgents, children }: {
   agents: DirectoryAgent[] | null
@@ -353,7 +357,7 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
   onCancel?: () => void
   onStarted: (id: string) => void
   /** Offer "Terminal" too: a plain shell in an agent's folder (one click) or any folder; `on` is where (default: the server). */
-  onOpenTerminal?: (cwd: string, title: string, agentPath: string | null, on?: QalatraInstance) => Promise<void>
+  onOpenTerminal?: (cwd: string, title: string, agentPath: string | null, on?: QalatraInstance, start?: TerminalStart) => Promise<void>
   onAllAgents?: () => void
   /** Shown above the agent list (All chats: which server to start on). */
   children?: ReactNode
@@ -363,6 +367,9 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
   // Chat is the default every time; Terminal and another folder are the rarer paths.
   const [kind, setKind] = useState<'chat' | 'terminal'>('chat')
   const [pickingFolder, setPickingFolder] = useState(false)
+  // What a new terminal runs: a plain shell, or Claude/Codex with the folder's own command.
+  const [start, setStartState] = useState<TerminalStart>(() => { const v = stored(TERMINAL_START_KEY); return v === 'claude' || v === 'codex' ? v : 'shell' })
+  const setStart = (v: TerminalStart) => { setStartState(v); store(TERMINAL_START_KEY, v === 'shell' ? null : v) }
   const [opening, setOpening] = useState(false)
   const [openError, setOpenError] = useState<string | null>(null)
   // Another folder can be on the server or on this computer (its own Qalatra Server).
@@ -386,7 +393,7 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
   async function terminalIn(cwd: string, title: string, agentPath: string | null, on?: QalatraInstance) {
     if (!onOpenTerminal || opening) return
     setOpening(true); setOpenError(null)
-    try { await onOpenTerminal(cwd, title, agentPath, on) } catch (e) { setOpenError(e instanceof Error ? e.message : String(e)) } finally { setOpening(false) }
+    try { await onOpenTerminal(cwd, title, agentPath, on, start) } catch (e) { setOpenError(e instanceof Error ? e.message : String(e)) } finally { setOpening(false) }
   }
   const choose = (a: DirectoryAgent) => { setPickedOn(undefined); if (kind === 'terminal') void terminalIn(a.path, a.name, a.path); else setAgent(a) }
   const folderName = (p: string) => p.split('/').filter(Boolean).pop() ?? p
@@ -460,7 +467,20 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
         {onCancel && <button type="button" className="aw-btn ghost" onClick={onCancel}>Cancel</button>}
       </div>
       {children}
-      {kind === 'terminal' && <div className="aw-dim aw-small">A shell in the agent's folder. It keeps running after you leave it.</div>}
+      {kind === 'terminal' && (
+        <div className="aw-run-on">
+          <div className="aw-segmented small" role="radiogroup" aria-label="Start with">
+            {(['shell', 'claude', 'codex'] as const).map(v => (
+              <button key={v} type="button" role="radio" aria-checked={start === v} className={start === v ? 'is-on' : ''} onClick={() => setStart(v)}>
+                {v === 'shell' ? 'Shell' : v === 'claude' ? 'Claude' : 'Codex'}
+              </button>
+            ))}
+          </div>
+          <span className="aw-dim aw-small">
+            {start === 'shell' ? 'A shell in the folder.' : `${start === 'claude' ? 'Claude' : 'Codex'} in the folder, with its usual command.`} It keeps running after you leave it.
+          </span>
+        </div>
+      )}
       {openError && <div className="aw-error" role="alert">{openError}</div>}
       {pickingFolder && (
         <FolderPicker
@@ -479,6 +499,12 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
       <input className="aw-input" type="search" autoFocus placeholder="Find an agent" aria-label="Find an agent"
         value={query} onChange={e => setQuery(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter' && list.length === 1) choose(list[0]) }} />
+      {/* Right under the search, so it's never at the bottom of a long agent list. */}
+      {!pickingFolder && (
+        <button type="button" className="aw-link aw-small aw-self-start" onClick={() => setPickingFolder(true)}>
+          {kind === 'terminal' ? 'Open a terminal in another folder…' : 'Chat in another folder…'}
+        </button>
+      )}
       {!agents && <div className="aw-dim aw-small">Loading agents…</div>}
       {agents && list.length === 0 && (
         <div className="aw-dim aw-small">
@@ -505,11 +531,6 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
           </div>
         </div>
       ))}
-      {!pickingFolder && (
-        <button type="button" className="aw-link aw-small aw-self-start" onClick={() => setPickingFolder(true)}>
-          {kind === 'terminal' ? 'Open a terminal in another folder…' : 'Chat in another folder…'}
-        </button>
-      )}
     </div>
   )
 }

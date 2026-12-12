@@ -15,7 +15,26 @@ import { readTranscript, transcriptExists, listFolderSessions, sessionConfigDir,
 import { stopAgentJob, isArgvCommand, commandHasPlaceholder, wakeAgentJobs } from './workers.js'
 import { inferRuntime } from './agent-runtimes.js'
 import { claudeSessionInPane } from './live-session.js'
+import { readCodexTranscript, codexTranscriptExists, listCodexFolderSessions, codexSessionInPane } from './codex-transcripts.js'
 import { READY_TO_CLOSE, answerDeliveryMessage, conversationSystemNote, conversationCommand, withClosingReminder } from './conversations.js'
+
+const isCodex = conv => conv?.runtime === 'codex'
+/** The CLI's name for messages: "Claude" or "Codex". */
+const agentName = conv => (isCodex(conv) ? 'Codex' : 'Claude')
+
+/** Whether the chat's session exists yet (its CLI has written it). */
+export function sessionExists(conv) {
+  return isCodex(conv) ? codexTranscriptExists(conv.session_id) : transcriptExists(conv.session_id, { cwd: conv.agent_path })
+}
+
+/**
+ * Codex has no --append-system-prompt, so the note Claude gets on every turn rides on a Codex
+ * chat's first message instead, in <qalatra-note> tags the chat hides. The session keeps it.
+ */
+function withCodexNote(conv, text) {
+  if (!isCodex(conv) || sessionExists(conv)) return text
+  return `${text}\n\n<qalatra-note>${conversationSystemNote(conv.id)}</qalatra-note>`
+}
 
 // A transcript whose turn is still "open" but untouched this long is a Claude that died mid-turn.
 const STALE_TURN_MS = 15 * 60 * 1000
@@ -51,6 +70,15 @@ export function liveCommandFor(agentPath, settings = {}, conv = null) {
   const { command: chosen, source, declaredRuntime } = conversationCommand(cfg, conv, settings, commandHasPlaceholder)
   if (commandHasPlaceholder(chosen)) throw fail(400, `${source} must be a plain CLI command (no {placeholders}) to chat`)
   const runtime = declaredRuntime || inferRuntime(chosen, { onWarn: () => {} })
+  if (isCodex(conv)) {
+    if (runtime !== 'codex') throw fail(400, `${source} doesn't run Codex`)
+    const base = isArgvCommand(chosen) ? chosen.map(shellQuote).join(' ') : String(chosen).trim()
+    // The TUI, not `codex exec`: drop exec and its JSON output flag.
+    const tui = base.replace(/(^|\s)exec(?=\s|$)/, '$1').replace(/\s--json(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim()
+    // Codex's "update available" screen waits for a key the chat can't send, so the first message
+    // never arrived. Skipped for this process only; a command that sets it itself is left alone.
+    return /check_for_update_on_startup/.test(tui) ? tui : `${tui} -c check_for_update_on_startup=false`
+  }
   if (runtime !== 'claude') throw fail(400, `Live mode runs Claude Code; this agent's conversation command (${source}) runs ${runtime}. Use Turns mode, or set conversation_command in agent.config.`)
   const base = isArgvCommand(chosen) ? chosen.map(shellQuote).join(' ') : String(chosen).trim()
   // Prompt-mode flags make no sense in a TUI.
@@ -133,11 +161,23 @@ export function createConversationService(ctx) {
   // What the chat sent into a Live terminal and when, until the transcript shows Claude got it.
   // In memory only: after a server restart the transcript is the record again.
   const liveSent = new Map() // conversation id -> { text, kind, at }
+  // When the chat last started its CLI in the Live terminal; a Codex session created since then in
+  // the folder is the one running there (codexSessionInPane). In memory: after a restart the
+  // chat's last activity stands in.
+  const liveLaunched = new Map() // conversation id -> ms
 
-  /** The Claude process in the conversation's Live terminal: { sessionId, status } or null. */
+  /**
+   * The Claude or Codex process in the conversation's Live terminal: { sessionId, status } or null.
+   * Codex's sessionId is null until its first turn has written the session file.
+   */
   function liveClaude(conv) {
     if (!terminalManager?.panePids) return null
-    try { return claudeSessionInPane(terminalManager.panePids(conv.live_terminal_id)) } catch { return null }
+    try {
+      const pids = terminalManager.panePids(conv.live_terminal_id)
+      if (!isCodex(conv)) return claudeSessionInPane(pids)
+      const since = liveLaunched.get(conv.id) ?? (Date.parse(conv.last_activity_at) || Date.now())
+      return codexSessionInPane(pids, { cwd: conv.agent_path, since, current: conv.session_id })
+    } catch { return null }
   }
 
   /**
@@ -148,7 +188,7 @@ export function createConversationService(ctx) {
   async function followLiveSession(conv) {
     if (!liveRunning(conv)) return { conv, claude: null }
     const claude = liveClaude(conv)
-    if (claude && claude.sessionId !== conv.session_id) {
+    if (claude?.sessionId && claude.sessionId !== conv.session_id) {
       try {
         conv = await dbCall('updateConversationDb', conv.id, { session_id: claude.sessionId, session_started: true })
         changed(conv.id)
@@ -158,6 +198,7 @@ export function createConversationService(ctx) {
   }
 
   function transcriptFor(conv, opts = {}) {
+    if (isCodex(conv)) return readCodexTranscript(conv.session_id, opts)
     return readTranscript(conv.session_id, { cwd: conv.agent_path, ...opts })
   }
 
@@ -269,6 +310,13 @@ export function createConversationService(ctx) {
    */
   function liveCommandLine(conv, { message = null } = {}) {
     const base = liveCommandFor(conv.agent_path, loadSettings(), conv)
+    if (isCodex(conv)) {
+      // Codex picks its own session id; a new chat starts fresh and the id is read from the
+      // terminal once Codex writes it (followLiveSession). Options go before `resume`.
+      const env = `QALATRA_CONVERSATION_ID=${shellQuote(conv.id)}`
+      const resume = sessionExists(conv) ? ` resume ${shellQuote(conv.session_id)}` : ''
+      return `${env} ${base}${resume}${message ? ` ${shellQuote(message)}` : ''}`
+    }
     const started = transcriptExists(conv.session_id, { cwd: conv.agent_path })
     const sessionFlag = started ? `--resume ${shellQuote(conv.session_id)}` : `--session-id ${shellQuote(conv.session_id)}`
     const found = started ? sessionConfigDir(conv.session_id, { cwd: conv.agent_path, currentDir: '/nonexistent' }) : null
@@ -287,6 +335,7 @@ export function createConversationService(ctx) {
     const tmux = terminalManager.status()
     if (!tmux.ok) throw fail(400, `Live mode needs tmux on this server: ${tmux.error}`)
     const command = liveCommandLine(conv, { message })
+    liveLaunched.set(conv.id, Date.now())
     const session = terminalManager.createSession({
       cwd: conv.agent_path,
       title: `💬 ${conv.title || 'Conversation'}`,
@@ -302,11 +351,11 @@ export function createConversationService(ctx) {
     let conv = await dbCall('getConversationDb', id)
     assertFolder(conv.agent_path)
     // While closing, every message reminds the agent how to say it's done (hidden in the chat).
-    const outgoing = conv.closing && kind !== 'wrap_up' ? withClosingReminder(body) : body
+    const outgoing = withCodexNote(conv, conv.closing && kind !== 'wrap_up' ? withClosingReminder(body) : body)
     if (liveRunning(conv)) {
       // Claude exited back to the shell: typing the message there runs it as a shell command.
       if (terminalManager.panePids && !liveClaude(conv)) {
-        throw fail(409, 'Claude isn\'t running in this chat\'s terminal. Resume a session first.')
+        throw fail(409, `${agentName(conv)} isn't running in this chat's terminal. Resume a session first.`)
       }
       terminalManager.sendText(conv.live_terminal_id, outgoing)
       liveSent.set(conv.id, { text: body, kind, at: Date.now() })
@@ -349,7 +398,7 @@ export function createConversationService(ctx) {
    */
   async function close(id, { force = false } = {}) {
     const conv = await dbCall('getConversationDb', id)
-    if (force || !conv.session_started && !transcriptExists(conv.session_id, { cwd: conv.agent_path })) {
+    if (force || !conv.session_started && !sessionExists(conv)) {
       await pause(conv.id)
       await dbCall('closeConversationDb', conv.id)
       changed(conv.id)
@@ -427,11 +476,13 @@ export function createConversationService(ctx) {
    */
   // The chat polls every few seconds while Claude is gone; the folder scan reads file tails.
   const resumeCache = new Map() // folder -> { at, list }
-  function resumeChoices(folder) {
-    const hit = resumeCache.get(folder)
+  function resumeChoices(conv) {
+    const folder = conv.agent_path
+    const key = `${conv.runtime ?? 'claude'}:${folder}`
+    const hit = resumeCache.get(key)
     if (hit && Date.now() - hit.at < 10_000) return hit.list
-    const list = listFolderSessions(folder, { limit: 5, preview: true })
-    resumeCache.set(folder, { at: Date.now(), list })
+    const list = isCodex(conv) ? listCodexFolderSessions(folder, { limit: 5, preview: true }) : listFolderSessions(folder, { limit: 5, preview: true })
+    resumeCache.set(key, { at: Date.now(), list })
     return list
   }
 
@@ -458,7 +509,7 @@ export function createConversationService(ctx) {
       : null
     if (!stuck) return { pending, screen: null, question: null }
     const text = terminalManager?.captureScreen?.(conv.live_terminal_id) ?? ''
-    const resume = stuck === 'no_claude' ? resumeChoices(conv.agent_path) : null
+    const resume = stuck === 'no_claude' ? resumeChoices(conv) : null
     return { pending, screen: text ? { reason: stuck, text } : null, question: null, resume }
   }
 
@@ -509,12 +560,13 @@ export function createConversationService(ctx) {
   async function resumeLive(id, { session_id: sessionId } = {}) {
     let conv = await dbCall('getConversationDb', id)
     assertFolder(conv.agent_path)
-    const known = listFolderSessions(conv.agent_path, { limit: 50 }).find(s => s.session_id === sessionId)
+    const known = (isCodex(conv) ? listCodexFolderSessions(conv.agent_path, { limit: 50 }) : listFolderSessions(conv.agent_path, { limit: 50 })).find(s => s.session_id === sessionId)
     if (!known) throw fail(404, 'That session was not found for this folder.')
-    if (liveRunning(conv) && liveClaude(conv)) throw fail(409, 'Claude is already running in this chat\'s terminal.')
+    if (liveRunning(conv) && liveClaude(conv)) throw fail(409, `${agentName(conv)} is already running in this chat's terminal.`)
     if (conv.running_turns > 0) throw fail(409, 'A turn is running on this chat. Pause it first.')
     conv = await dbCall('updateConversationDb', conv.id, { session_id: sessionId, session_started: true, live_ended_at: null })
     if (liveRunning(conv)) {
+      liveLaunched.set(conv.id, Date.now())
       terminalManager.sendText(conv.live_terminal_id, liveCommandLine(conv))
     } else {
       const terminalId = startLive(conv)
@@ -525,10 +577,11 @@ export function createConversationService(ctx) {
     return enrich(conv)
   }
 
-  async function sessionsForFolder(agentPath) {
+  async function sessionsForFolder(agentPath, runtime = 'claude') {
     if (!agentPath) throw fail(400, 'agent_path required')
     const attached = new Map((await dbCall('listConversationsDb', { agent_path: agentPath, status: 'all', limit: 1000 })).map(c => [c.session_id, c.id]))
-    return listFolderSessions(agentPath, { limit: 20 }).map(s => ({ ...s, conversation_id: attached.get(s.session_id) ?? null }))
+    const found = runtime === 'codex' ? listCodexFolderSessions(agentPath, { limit: 20 }) : listFolderSessions(agentPath, { limit: 20 })
+    return found.map(s => ({ ...s, conversation_id: attached.get(s.session_id) ?? null }))
   }
 
   /** An answered question goes straight into the conversation that asked it, if it's still open. */

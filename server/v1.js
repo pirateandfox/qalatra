@@ -2,7 +2,7 @@ import { getS3Client } from '../s3.js'
 import { backupStatus, listBackups, restoreBackup, runBackup } from './backups.js'
 import { syncPendingAttachments } from './attachments.js'
 import { exportKey, generateKey, importKey, keyStatus } from './keys.js'
-import { runAgentScan, scanConfiguredAgents, agentWorkerStatus } from './workers.js'
+import { runAgentScan, scanConfiguredAgents, agentWorkerStatus, wakeAgentJobs } from './workers.js'
 import { validateSettings } from './settings.js'
 import { serverTimeZone } from './cron.js'
 import { heartbeatUpcomingRuns, resolveHeartbeatSchedule } from './task-logic.js'
@@ -518,6 +518,19 @@ export async function handleV1(req, url, ctx, { parseBody }) {
       } catch (err) {
         console.error(`[questions] could not deliver answer ${id} into its conversation: ${err.message}`)
       }
+      // Asked by an agent working a task, which may have ended its run: the answer wakes the task.
+      if (!answered.delivered_at) {
+        try {
+          const woke = await ctx.dbCall('wakeTaskForAnswerDb', id)
+          if (woke?.woke) {
+            answered = await ctx.dbCall('getQuestionDb', id)
+            void wakeAgentJobs()
+            ctx.notify?.({ type: 'task:changed', taskId: answered.task_id })
+          }
+        } catch (err) {
+          console.error(`[questions] could not wake the task for answer ${id}: ${err.message}`)
+        }
+      }
       ctx.notify?.({ type: 'question:changed', questionId: id })
       return data('question', answered)
     }
@@ -602,7 +615,7 @@ export async function handleV1(req, url, ctx, { parseBody }) {
       return data('cleared', cleared)
     }
     if (id === 'sessions' && !action && method === 'GET') {
-      return data('sessions', await svc.sessionsForFolder(url.searchParams.get('agent_path')))
+      return data('sessions', await svc.sessionsForFolder(url.searchParams.get('agent_path'), url.searchParams.get('runtime') || 'claude'))
     }
     if (id && !action && method === 'GET') return data('conversation', await svc.get(id, { withTranscript: true }))
     if (id && !action && method === 'PATCH') return data('conversation', await svc.update(id, await parseBody(req)))

@@ -19,7 +19,8 @@ function pathClick(onOpenPath?: OpenPath) {
 // Agent replies are markdown. Raw HTML in the source is sanitised away; links open outside the app.
 const ChatMarkdown = memo(function ChatMarkdown({ text, onOpenPath }: { text: string; onOpenPath?: OpenPath }) {
   const { html, links } = useMemo(() => {
-    const raw = marked.parse(text, { async: false, gfm: true, breaks: true }) as string
+    // Text converted from an HTML email keeps its layout tables as lines of bare pipes; drop them.
+    const raw = marked.parse(text.replace(/^[ \t]*\|(?:[ \t]*\|)*[ \t]*$/gm, ''), { async: false, gfm: true, breaks: true }) as string
     const clean = DOMPurify.sanitize(raw, { USE_PROFILES: { html: true } })
     return linkifyChatHtml(clean)
   }, [text])

@@ -77,6 +77,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
   const terminalPane = useRef<HTMLDivElement>(null)
 
   const conv = chat?.conversation ?? null
+  const cli = conv?.runtime === 'codex' ? 'Codex' : 'Claude'
   const active = conv ? conv.state === 'working' || conv.state === 'live' || conv.closing : false
   // Turns run headless, one process per message, so there is no terminal to show. The tab is for
   // Live, or for a terminal still running after the chat was switched back to Turns.
@@ -248,6 +249,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
             <div className="aw-conv-head-meta">
               <ConversationBadge c={conv} />
               <LocationBadge on={home} />
+              {conv.runtime === 'codex' && <span className="aw-chip" title="This chat runs Codex">Codex</span>}
               <div className="aw-segmented small" role="radiogroup" aria-label="Mode">
                 <button type="button" role="radio" aria-checked={conv.mode === 'turns'} className={conv.mode === 'turns' ? 'is-on' : ''}
                   disabled={busy === 'mode'} onClick={() => conv.mode !== 'turns' && void act('mode', () => updateConversation(conv.id, { mode: 'turns' }))}>Turns</button>
@@ -270,7 +272,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
                 <button type="button" role="tab" aria-selected={view === 'chat'} className={view === 'chat' ? 'is-on' : ''} onClick={() => setView('chat')}>Chat</button>
                 <button type="button" role="tab" aria-selected={view === 'terminal'} className={view === 'terminal' ? 'is-on' : ''}
                   disabled={busy === 'terminal' || closed} onClick={() => void showTerminal()}
-                  title="The raw Claude terminal on this same session">Terminal</button>
+                  title={`The raw ${cli} terminal on this same session`}>Terminal</button>
               </div>
             )}
             {(conv.state === 'working' || conv.state === 'live' || conv.closing) && (
@@ -326,7 +328,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
                 <ServerTerminal session={terminal} instance={home} className="ide-terminal-xterm" />
               </Suspense>
             )
-            : <div className="aw-empty">{busy === 'terminal' ? 'Starting Claude…' : 'No terminal.'}</div>}
+            : <div className="aw-empty">{busy === 'terminal' ? `Starting ${cli}…` : 'No terminal.'}</div>}
           <div className="aw-dim aw-small aw-conv-terminal-note">
             Same session as the chat. While this terminal runs, messages from the chat are typed into it. Pause stops it.
           </div>
@@ -361,10 +363,10 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
             {chat.live_screen && (
               <div className="aw-problem aw-live-screen" role="status">
                 <strong>
-                  {chat.live_screen.reason === 'prompt' ? 'Claude is waiting for you in the terminal.'
-                    : chat.live_screen.reason === 'no_claude' ? 'Claude isn’t running in this conversation’s terminal.'
-                    : chat.live_screen.reason === 'not_started' ? 'Claude’s terminal is waiting for you.'
-                    : 'Claude hasn’t picked up your message.'}
+                  {chat.live_screen.reason === 'prompt' ? `${cli} is waiting for you in the terminal.`
+                    : chat.live_screen.reason === 'no_claude' ? `${cli} isn’t running in this conversation’s terminal.`
+                    : chat.live_screen.reason === 'not_started' ? `${cli}’s terminal is waiting for you.`
+                    : `${cli} hasn’t picked up your message.`}
                 </strong>
                 <span className="aw-dim aw-small">
                   {chat.live_screen.reason === 'no_claude'
@@ -431,7 +433,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
                 <strong>The terminal ended.</strong>
                 <span className="aw-dim aw-small">
                   It stopped without being paused or closed{endedAgo(conv.live_ended_at)}: it may have
-                  exited, crashed, or Claude was quit in it. The session is kept. Resume picks it up where it left off, and so does
+                  exited, crashed, or {cli} was quit in it. The session is kept. Resume picks it up where it left off, and so does
                   sending a message.
                 </span>
                 <button type="button" className="aw-btn soft aw-self-start" disabled={busy === 'terminal'} onClick={() => void showTerminal()}>Resume</button>
@@ -446,7 +448,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
           <ChatComposer
             conversationId={conv.id}
             agentName={agent.name}
-            hint={composerHint(conv.state, conv.mode, conv.live_running)}
+            hint={composerHint(conv.state, conv.mode, conv.live_running, cli)}
             onSend={text => act('send', () => sendConversationMessage(conv.id, text)).then(() => { stickToBottom.current = true })}
             busy={busy === 'send'}
           />
@@ -462,11 +464,11 @@ function endedAgo(iso: string | null | undefined): string {
   return when ? ` (${when === 'now' ? 'just now' : `${when} ago`})` : ''
 }
 
-function composerHint(state: string, mode: string, live: boolean): string {
+function composerHint(state: string, mode: string, live: boolean, cli: string): string {
   if (state === 'closed') return 'Sending reopens this conversation.'
   if (live) return 'Goes straight into the running session, even mid-turn.'
   if (state === 'working') return 'Waits until the current turn finishes, then runs.'
-  return mode === 'live' ? 'Starts Claude on this session with your message.' : 'Runs one turn with your message, then stops.'
+  return mode === 'live' ? `Starts ${cli} on this session with your message.` : 'Runs one turn with your message, then stops.'
 }
 
 function UserText({ text, onOpenPath }: { text: string; onOpenPath: OpenPath }) {
@@ -521,7 +523,7 @@ const ChatRow = ({ item, agentName, onOpenPath }: { item: ChatItem; agentName: s
     )
   }
   if (item.kind === 'compact') {
-    return <div className="aw-compact"><span>Claude compacted the conversation here; older context is summarised.</span></div>
+    return <div className="aw-compact"><span>The conversation was compacted here; older context is summarised.</span></div>
   }
   if (item.kind === 'tools') return <ToolRun calls={item.calls} />
   return null

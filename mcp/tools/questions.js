@@ -61,7 +61,7 @@ export const toolDefs = [
       properties: {
         ...IDENTITY,
         title: { type: 'string', description: 'One line: the question itself.' },
-        context: { type: 'string', description: 'What is being decided, what you already know, and what it unblocks. Markdown allowed.' },
+        context: { type: 'string', description: 'What is being decided, what you already know, and what it unblocks, in your own words: a few short paragraphs or bullets of Markdown, read on a phone as often as a desktop. Summarize what an email, notification or document says and link to it; never paste its body (an email converted to text brings layout debris and tracking links). For a reply that needs approving, use answer_type "message_approval", where the message thread has its own place.' },
         answer_type: { type: 'string', enum: ['single_choice', 'multi_choice', 'free_text', 'message_approval'], description: 'Default free_text (message_approval when `message` is given). message_approval has fixed answers; options and recommendation are ignored.' },
         message: {
           type: 'object',

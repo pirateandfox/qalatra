@@ -2,6 +2,8 @@ import { useState, type CSSProperties } from 'react'
 import { answerQuestion, withdrawQuestion, type Question } from '../../api'
 import AgentAvatar from './AgentAvatar'
 import MessageApprovalCard from './MessageApprovalCard'
+import ChatMarkdown from './ChatMarkdown'
+import { openQuestionPath } from './openChatPath'
 import { minutesSince, relativeTime } from './useAgentWorkspace'
 
 interface Props {
@@ -91,7 +93,7 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
         <>
           {q.context && (
             <div className="aw-question-context-wrap">
-              <p className={`aw-question-context${longContext && !contextOpen ? ' is-clamped' : ''}`}>{q.context}</p>
+              <div className={`aw-question-context is-md${longContext && !contextOpen ? ' is-clamped' : ''}`}><ChatMarkdown text={q.context} onOpenPath={openQuestionPath} /></div>
               {longContext && compact && (
                 <button type="button" className="aw-link aw-small aw-self-start" onClick={() => setContextOpen(v => !v)}>
                   {contextOpen ? 'Show less' : 'Show more'}

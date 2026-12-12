@@ -1,5 +1,81 @@
 # Qalatra — Evolution Notes
 
+## Question explanations render Markdown (2026-12-11)
+
+Agents write a question's explanation (`context`) in Markdown, and the Questions screens showed it
+raw (`**bold**`, backticks). QuestionCard and MessageApprovalCard now render it with ChatMarkdown,
+the chat's sanitized renderer, so bold, lists, code and links show properly and file paths are
+clickable (opened on the server the app is on; the reason is shown when that fails). A folded
+explanation keeps about four lines and fades out. The mobile app still shows it as plain text. Agents had also been pasting whole emails into `context`: an HTML email
+converted to text keeps its layout tables as lines of bare `|` plus tracking links. The renderer now
+drops pipe-only lines, and `ask_question`'s `context` description tells agents to summarize and link
+instead of pasting a body, and to use `message_approval` for a reply that needs approving.
+
+## Answering a task's question wakes the task (2026-12-11)
+
+An agent working a task could ask for approval (or any blocking question) and end its run before
+anyone answered, and the answer sat unread until something else ran the task. Chats already had the
+answer typed back in. Now answering a blocking question an agent job asked about its task queues a
+follow-up job on that task with the answer as its message, in the words a chat gets
+(`answerDeliveryMessage`), and it resumes the asking agent's session. The question is marked
+delivered. Left alone: a task with a job queued or running (that run reads it with get_answers),
+a task that is not active or has no agent, a FlightDesk-run task (the orchestrator owns its
+stages), non-blocking questions, and questions not asked from a job. Rules in
+`questions.taskToWake`, covered in `scripts/test-questions.mjs`; checked end to end on a test
+server.
+
+## Task attachments open again in the desktop app (2026-12-11)
+
+Clicking an attachment did nothing. The app opened its bytes as a `blob:` URL with `window.open`;
+Electron's window-open handler passes every URL to `shell.openExternal`, and macOS can't open a
+`blob:` URL. The desktop app now saves the bytes to a fresh temp folder and opens them with the
+default app (`shell:open-bytes` in `electron-main.js`, `openBytes` in the preload); runnable types
+are revealed in Finder instead, as for `shell:open-path`. A failure now shows a message. Browser
+builds still open the blob in a new tab.
+
+A Markdown attachment whose file is still on the server (`local_path`, checked with
+`/api/files/exists`) opens in Qalatra's Markdown editor instead, read and saved on the server, so
+nothing is copied to this computer. Others, and Markdown that only exists in the bucket, take the
+temp-file route.
+
+## Chats can run Codex; terminals can start Claude or Codex (2026-12-10)
+
+New chat has a Claude/Codex choice next to Turns/Live, remembered per device. The choice is stored
+on the conversation (`runtime`, default `claude`) and never changes.
+
+- **Reading:** `server/codex-transcripts.js` turns Codex's session files
+  (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl`) into the same chat items as Claude's
+  transcripts. It reads both record formats seen in the wild: `item_completed` items (codex-cli
+  0.16x) and the older `user_message`/`agent_message`/`*_end` events. Injected context is not shown.
+- **Session ids:** Codex can't be handed a session id, so a Codex chat starts with a placeholder.
+  Turns learn the real id from `thread.started`; Live finds the newest Codex session for the folder
+  created since the chat launched its terminal. Codex writes the file only when its first turn
+  starts and doesn't keep it open, so asking the process (lsof) was unreliable.
+- **Live:** the Codex TUI in tmux, resumed with `codex resume <id>`, with the update screen turned
+  off. Messages are pasted in as for Claude. Busy/idle comes from the session file.
+- **Conversation note:** Codex has no `--append-system-prompt`, so the note rides on the first
+  message in `<qalatra-note>` tags, hidden in the chat. Questions and tasks still link to the chat
+  through the MCP caller headers.
+- **Command choice:** a Claude chat no longer picks up a folder command that runs Codex; it uses the
+  default Claude command instead.
+- **Not for Codex:** answering prompts from the chat (Codex runs with approvals bypassed) and
+  Claude account profiles.
+- **Terminals:** opening a terminal from New chat offers Shell / Claude / Codex. The server picks the
+  command (`start` on `POST /api/terminal/sessions`, through `liveCommandFor`). The "open a terminal /
+  chat in another folder" link moved directly under the search box, so it isn't buried under a long
+  agent list. Codex chats are labelled in the chat list and header.
+
+Verified on a test server with real Codex 0.165: a Turns chat (two turns, resumed), a Live chat
+(first message, a follow-up with a tool call, pause then a resuming message) and a Codex terminal.
+Covered by `scripts/test-codex-chat.mjs` (in `npm run test:conversations`).
+
+## Search on the All agents page (2026-12-10)
+
+The Agents directory (`ui/src/components/agents/AgentsView.tsx`) has a search box in its toolbar.
+Every word typed must appear in the agent's name, description, project, context or folder
+(`matchesSearch`). While searching, results come from every category, not just the open tab, and are
+shown as cards or rows (never the repo grid), with a count of matches. Escape clears it.
+
 ## The Desktop status check no longer locks TigerVNC (2026-12-10)
 
 `server/desktop.js` checked for a desktop by connecting to the VNC port and hanging up after the

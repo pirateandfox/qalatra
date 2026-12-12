@@ -4,7 +4,7 @@
 import type {
   AgentCategory, AgentDirectory, AgentProfilePatch, DirectoryAgent,
   Question, QuestionCounts, QuestionStatus,
-  Conversation, ConversationChat, ConversationMode, ConversationTask, FolderSession, LiveQuestionAnswer, QalatraInstance,
+  Conversation, ConversationChat, ConversationMode, ConversationRuntime, ConversationTask, FolderSession, LiveQuestionAnswer, QalatraInstance,
 } from './types'
 import {
   canRunLocally, conversationHome, conversationPeer, currentServerInstance, enc, httpJson, jsonRequest,
@@ -141,10 +141,13 @@ export async function createConversation(input: {
   sessionId?: string | null; linkedTaskId?: string | null
   /** A chat in this computer's copy of a remote server's agent, and that server's local command. */
   localCopy?: boolean; localCommand?: string | null
+  /** Claude (default) or Codex; fixed for the chat's life. */
+  runtime?: ConversationRuntime
 }, on?: QalatraInstance): Promise<Conversation> {
   const data = await v1On(on, '/conversations', jsonRequest('POST', {
     agent_path: input.agentPath, mode: input.mode ?? 'turns', title: input.title ?? null, message: input.message ?? null,
     session_id: input.sessionId ?? null, linked_task_id: input.linkedTaskId ?? null,
+    ...(input.runtime && input.runtime !== 'claude' ? { runtime: input.runtime } : {}),
     ...(input.localCopy ? { local_copy: true, local_command: input.localCommand?.trim() || null } : {}),
   }))
   return data.conversation
@@ -298,8 +301,8 @@ export async function answerConversationPrompt(id: string, toolUseId: string, an
 }
 
 /** Claude sessions started in a folder (terminal sessions you can continue as conversations). */
-export async function fetchFolderSessions(agentPath: string, on?: QalatraInstance): Promise<FolderSession[]> {
-  const data = await v1On(on, `/conversations/sessions?agent_path=${encodeURIComponent(agentPath)}`, { method: 'GET' })
+export async function fetchFolderSessions(agentPath: string, on?: QalatraInstance, runtime: ConversationRuntime = 'claude'): Promise<FolderSession[]> {
+  const data = await v1On(on, `/conversations/sessions?agent_path=${encodeURIComponent(agentPath)}${runtime === 'codex' ? '&runtime=codex' : ''}`, { method: 'GET' })
   return data.sessions ?? []
 }
 

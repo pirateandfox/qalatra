@@ -131,6 +131,8 @@ export type ConversationMode = 'turns' | 'live'
  */
 export type ConversationState = 'paused' | 'live' | 'ended' | 'working' | 'needs_you' | 'closed'
 
+export type ConversationRuntime = 'claude' | 'codex'
+
 export interface Conversation {
   id: string
   agent_path: string
@@ -139,6 +141,8 @@ export interface Conversation {
   session_id: string
   session_started: boolean
   mode: ConversationMode
+  /** Which CLI the chat runs; older servers don't send it (Claude). */
+  runtime?: ConversationRuntime
   status: 'open' | 'closed'
   closing: boolean
   live_terminal_id: string | null

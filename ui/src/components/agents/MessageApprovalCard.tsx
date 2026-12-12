@@ -2,6 +2,8 @@ import { useState, type CSSProperties } from 'react'
 import { answerQuestion, type ApprovalMessage, type Question } from '../../api'
 import AgentAvatar from './AgentAvatar'
 import { minutesSince, relativeTime } from './useAgentWorkspace'
+import ChatMarkdown from './ChatMarkdown'
+import { openQuestionPath } from './openChatPath'
 
 interface Props {
   question: Question
@@ -144,7 +146,7 @@ export default function MessageApprovalCard({ question: q, agentName, initials, 
             {!full && <button type="button" className="aw-link-btn" onClick={() => setFull(true)}>Show the whole thing</button>}
           </section>
 
-          {full && q.context && <p className="aw-question-context">{q.context}</p>}
+          {full && q.context && <div className="aw-question-context is-md"><ChatMarkdown text={q.context} onOpenPath={openQuestionPath} /></div>}
           {mode === 'changes' && (
             <textarea
               className="aw-input"

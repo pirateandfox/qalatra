@@ -724,6 +724,24 @@ function setupTerminalIpc(win) {
     const error = await shell.openPath(full)
     return error ? { ok: false, error } : { ok: true }
   })
+
+  // Open a task attachment's bytes with this computer's default app. The renderer used to hand a
+  // blob: URL to window.open, which the window-open handler passes to shell.openExternal, and macOS
+  // can't open a blob: URL, so clicking an attachment did nothing. The bytes go to a fresh folder
+  // under the temp dir (kept: the opening app may read the file after we return).
+  ipcMain.handle('shell:open-bytes', async (_, rawName, bytes) => {
+    const name = path.basename(String(rawName ?? '')).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 200) || 'attachment'
+    if (!(bytes instanceof Uint8Array) && !(bytes instanceof ArrayBuffer)) return { ok: false, error: 'No file contents' }
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qalatra-attachment-'))
+    const full = path.join(dir, name)
+    fs.writeFileSync(full, Buffer.from(bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes))
+    if (RUNNABLE_EXT.test(full)) {
+      shell.showItemInFolder(full)
+      return { ok: true, revealed: true }
+    }
+    const error = await shell.openPath(full)
+    return error ? { ok: false, error } : { ok: true }
+  })
 }
 
 function setupUpdaterIpc() {
