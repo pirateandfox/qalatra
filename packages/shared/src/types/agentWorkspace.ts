@@ -131,7 +131,7 @@ export type ConversationMode = 'turns' | 'live'
  */
 export type ConversationState = 'paused' | 'live' | 'ended' | 'working' | 'needs_you' | 'closed'
 
-export type ConversationRuntime = 'claude' | 'codex'
+export type ConversationRuntime = 'claude' | 'codex' | 'opencode'
 
 export interface Conversation {
   id: string
@@ -143,6 +143,8 @@ export interface Conversation {
   mode: ConversationMode
   /** Which CLI the chat runs; older servers don't send it (Claude). */
   runtime?: ConversationRuntime
+  /** The model an OpenCode chat runs (provider/model); null leaves it to OpenCode's default. */
+  model?: string | null
   status: 'open' | 'closed'
   closing: boolean
   live_terminal_id: string | null

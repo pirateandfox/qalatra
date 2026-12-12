@@ -20,6 +20,7 @@ import * as agentProfiles from './server/agent-profiles.js'
 import * as conversations from './server/conversations.js'
 import { transcriptExists } from './server/transcripts.js'
 import { codexTranscriptExists } from './server/codex-transcripts.js'
+import { opencodeSessionExists } from './server/opencode-transcripts.js'
 import { autoAttachMentionedFiles } from './server/mentioned-files.js'
 import { composeAgentPrompt } from './server/agent-prompt.js'
 import { loadMeeting, meetingRecord, meetingPrompt } from './server/meeting-record.js'
@@ -1338,7 +1339,7 @@ function getQueuedJobs(limit, { which = 'tasks' } = {}) {
   }))
   return jobs.map(job => {
     if (job.conversation_id) {
-      const turn = conversations.conversationTurnSession(db, job, { transcriptExists: (sid, cwd, runtime) => (runtime === 'codex' ? codexTranscriptExists(sid) : transcriptExists(sid, { cwd })) })
+      const turn = conversations.conversationTurnSession(db, job, { transcriptExists: (sid, cwd, runtime) => (runtime === 'opencode' ? opencodeSessionExists(sid) : runtime === 'codex' ? codexTranscriptExists(sid) : transcriptExists(sid, { cwd })) })
       return { ...job, prevSessionId: turn?.prevSessionId ?? null, newSessionId: turn?.newSessionId ?? null }
     }
     const task = job.task_id ? db.prepare('SELECT agent_resume FROM tasks WHERE id = ?').get(job.task_id) : null

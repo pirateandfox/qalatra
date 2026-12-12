@@ -124,6 +124,13 @@ uses a command that runs Codex (it falls back to the box's default Claude comman
 the box's `defaultCodexCommand` setting, else `codex --dangerously-bypass-approvals-and-sandbox`.
 Live Codex chats run the TUI (`exec` and `--json` are dropped) with
 `-c check_for_update_on_startup=false`, because the chat cannot answer Codex's update screen.
+An OpenCode chat (Turns mode only) uses `opencode_command` when set, else the box's
+`defaultOpencodeCommand` setting, else `opencode run --auto`, and adds the chat's model as
+`--model provider/model` unless the command names one. Which agents New chat and new terminals offer
+comes from the server: installed and signed in, OpenCode with the models `opencode models` lists.
+Server settings override that: `hiddenAgents`, `alwaysOfferAgents`, `opencodeModels`, and
+`terminalCommands` (`Name = command` per line) for any other CLI, which is terminal-only.
+
 A terminal opened from New chat with "Start with: Claude/Codex" runs the same command a Live chat
 in that folder would.
 

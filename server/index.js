@@ -15,7 +15,7 @@ import { fileExists, findInheritedStyle, listDirectory, listWorkspaceRoots, read
 import { applyCors, parseBody, parseRawBody, sendBinary, sendJson, streamFile } from './http.js'
 import { handleThreadPeer, handleV1 } from './v1.js'
 import { startBackgroundWorkers, killRunningAgentProcesses, leaveAgentRunsForRestart } from './workers.js'
-import { createConversationService, liveCommandFor } from './conversation-service.js'
+import { createConversationService, terminalStartCommand } from './conversation-service.js'
 import { startIntegrations } from './integrations/index.js'
 import { createTerminalManager } from './terminal-sessions.js'
 import { createBoxWebProxy } from './box-web.js'
@@ -474,10 +474,10 @@ async function main() {
 
       if (url.pathname === '/api/terminal/sessions' && req.method === 'POST') {
         const body = await parseBody(req)
-        // "Start with Claude/Codex": the same command a Live chat in that folder would run.
-        if (body.start === 'claude' || body.start === 'codex') {
+        // "Start with": Claude/Codex as a Live chat there would run them, OpenCode, or a settings command.
+        if (typeof body.start === 'string' && body.start && body.start !== 'shell') {
           try {
-            body.command = liveCommandFor(body.agentPath || body.cwd, loadSettings(), { runtime: body.start })
+            body.command = terminalStartCommand(body.start, body.agentPath || body.cwd, loadSettings())
           } catch (err) {
             sendJson(res, err.status || 400, { ok: false, error: err.message })
             return

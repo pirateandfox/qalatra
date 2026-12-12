@@ -244,12 +244,13 @@ with `"runtime"` in `agent.config`:
 |---|---|---|---|
 | `claude` | `claude <flags> -p <prompt> --output-format stream-json --verbose` | `--resume <session_id>` | Every event carries `session_id`. |
 | `codex` | `codex exec <flags> --json <prompt>` | `codex exec resume <id> <prompt>` | `--json` is JSONL; session id arrives in the first `thread.started` event. |
+| `opencode` | `opencode run <flags> --format json -- <prompt>` | `--session <id>` | JSONL; every event carries `sessionID`. |
 | `raw` | the command untouched | none | Explicit opt-in to template-mode semantics in a non-placeholder command. |
 
 An explicit `runtime` always wins. Omitting it **infers the runtime from the command's binary** —
 the first argv element, or the first word of a shell string after any leading `NAME=value`
 assignments, as a basename (`inferRuntime` in `server/agent-runtimes.js`): `codex` → `codex`,
-`claude` → `claude`, anything else → `claude` (the previous behaviour) plus a `console.warn` naming
+`opencode` → `opencode`, `claude` → `claude`, anything else → `claude` (the previous behaviour) plus a `console.warn` naming
 the command and pointing at `"runtime": "raw"`/`"codex"`. Unknown binaries stay on claude because
 prompt mode spawns the binary directly with Claude's flags, and a wrapper script (or `node
 wrapper.js`) that forwards to claude depends on them; raw would silently drop the prompt and
@@ -568,7 +569,12 @@ it, because a shell-less reply profile cannot read the env var), never by a name
   session for the folder created since the terminal launched, `codexSessionInPane`), resume with
   `codex resume <id>`, and get the conversation note on their first message in `<qalatra-note>`
   tags (Codex has no `--append-system-prompt`). AskUserQuestion answering and account profiles are
-  Claude-only. Tasks/questions may land on either server
+  Claude-only. OpenCode is a third chat runtime, Turns only (`conversations.model` holds its
+  provider/model; turns run `opencode run --format json`, the chat is read with `opencode export`,
+  `server/opencode-transcripts.js`). Which agents a server offers (installed, signed in, OpenCode's
+  models, plus the settings that override detection and add terminal-only commands) is decided only
+  in `server/cli-runtimes.js` and served at `GET /conversations/runtimes`; the app never assumes
+  Claude or Codex is there. Tasks/questions may land on either server
   (wherever the agent's MCP points), so `create_task` keeps a well-formed unknown conversation id,
   the conversation tasks/questions routes answer for unknown ids, and the app forwards answers
   (`deliver-answer`, then `questions/:id/delivered`). Covered by `npm run test:conversations`.

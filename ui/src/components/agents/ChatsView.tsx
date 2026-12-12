@@ -14,6 +14,7 @@ import { ConversationBadge, NewConversation } from './ConversationList'
 import LocationBadge from './LocationBadge'
 import { activeBackendKey } from '../../lib/nav'
 import { relativeTime, useAgentDirectory, useLiveReload } from './useAgentWorkspace'
+import { runtimeLabel, useServerAgents } from './useServerRuntimes'
 import { useLocalCopiesState, type LocalCopies } from './useLocalCopies'
 import './AgentWorkspace.css'
 
@@ -332,7 +333,7 @@ export function ChatRow({ c, agent, laptop = false, server, on, onPick }: {
         </span>
         <span className="aw-chat-item-sub">
           <span className="aw-dim aw-small aw-chat-item-agent">{agent.name}</span>
-          {c.runtime === 'codex' && <span className="aw-chat-item-server" title="This chat runs Codex">Codex</span>}
+          {c.runtime && c.runtime !== 'claude' && <span className="aw-chat-item-server" title={`This chat runs ${runtimeLabel(c.runtime)}`}>{runtimeLabel(c.runtime)}</span>}
           {laptop && <LocationBadge compact laptop />}
           {server && <span className="aw-chat-item-server">{server.id === 'local-server' ? '💻 Laptop' : `☁ ${server.name}`}</span>}
           {c.state !== 'paused' && c.state !== 'closed' && <ConversationBadge c={c} />}
@@ -346,7 +347,8 @@ export function ChatRow({ c, agent, laptop = false, server, on, onPick }: {
 const RUN_ON_KEY = 'qalatra.chats.runOn'
 const TERMINAL_START_KEY = 'qalatra.chats.terminalStart'
 /** What a terminal opened from New chat runs. */
-export type TerminalStart = 'shell' | 'claude' | 'codex'
+/** 'shell', or the id of an agent the server offers ('claude', 'codex', 'opencode', 'custom:<n>'). */
+export type TerminalStart = string
 
 export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onStarted, onOpenTerminal, onAllAgents, children }: {
   agents: DirectoryAgent[] | null
@@ -368,7 +370,12 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
   const [kind, setKind] = useState<'chat' | 'terminal'>('chat')
   const [pickingFolder, setPickingFolder] = useState(false)
   // What a new terminal runs: a plain shell, or Claude/Codex with the folder's own command.
-  const [start, setStartState] = useState<TerminalStart>(() => { const v = stored(TERMINAL_START_KEY); return v === 'claude' || v === 'codex' ? v : 'shell' })
+  const [wantedStart, setStartState] = useState<TerminalStart>(() => stored(TERMINAL_START_KEY) || 'shell')
+  // Agents are offered only where the server's machine can run them; one that isn't signed in
+  // shows greyed out with the reason. Commands added in the server's settings are listed too.
+  const startAgents = (useServerAgents(server) ?? []).filter(a => a.terminal)
+  const start: TerminalStart = startAgents.some(a => a.id === wantedStart && a.available) ? wantedStart : 'shell'
+  const startName = startAgents.find(a => a.id === start)?.name ?? 'Shell'
   const setStart = (v: TerminalStart) => { setStartState(v); store(TERMINAL_START_KEY, v === 'shell' ? null : v) }
   const [opening, setOpening] = useState(false)
   const [openError, setOpenError] = useState<string | null>(null)
@@ -469,15 +476,17 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
       {children}
       {kind === 'terminal' && (
         <div className="aw-run-on">
-          <div className="aw-segmented small" role="radiogroup" aria-label="Start with">
-            {(['shell', 'claude', 'codex'] as const).map(v => (
-              <button key={v} type="button" role="radio" aria-checked={start === v} className={start === v ? 'is-on' : ''} onClick={() => setStart(v)}>
-                {v === 'shell' ? 'Shell' : v === 'claude' ? 'Claude' : 'Codex'}
-              </button>
-            ))}
-          </div>
+          {startAgents.length > 0 && (
+            <div className="aw-segmented small" role="radiogroup" aria-label="Start with">
+              <button type="button" role="radio" aria-checked={start === 'shell'} className={start === 'shell' ? 'is-on' : ''} onClick={() => setStart('shell')}>Shell</button>
+              {startAgents.map(a => (
+                <button key={a.id} type="button" role="radio" aria-checked={start === a.id} disabled={!a.available}
+                  className={start === a.id ? 'is-on' : ''} title={a.available ? undefined : a.reason ?? undefined} onClick={() => setStart(a.id)}>{a.name}</button>
+              ))}
+            </div>
+          )}
           <span className="aw-dim aw-small">
-            {start === 'shell' ? 'A shell in the folder.' : `${start === 'claude' ? 'Claude' : 'Codex'} in the folder, with its usual command.`} It keeps running after you leave it.
+            {start === 'shell' ? 'A shell in the folder.' : `${startName} in the folder, with its usual command.`} It keeps running after you leave it.
           </span>
         </div>
       )}

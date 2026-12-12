@@ -259,6 +259,47 @@ const codex = {
   },
 }
 
+// ── OpenCode ──────────────────────────────────────────────────────────────────
+
+const opencode = {
+  label: 'OpenCode',
+
+  buildArgs({ baseArgs, prompt, resumeMessage, resumeId }) {
+    // `opencode run` is the non-interactive entry point; drop a `run` the config already supplied.
+    const args = baseArgs[0] === 'run' ? baseArgs.slice(1) : baseArgs
+    const format = args.includes('--format') ? [] : ['--format', 'json']
+    // `--` ends the options, so a message that starts with a dash is still the message.
+    return ['run', ...args, ...format, ...(resumeId ? ['--session', resumeId] : []), '--', resumeId ? resumeMessage : prompt]
+  },
+
+  // `--format json` is one event per line; every event carries the session id.
+  createConsumer() {
+    let sessionId = null
+    let lastMessage = null
+    let texts = []
+    let error = null
+    let mcpToolCalls = 0
+
+    return createNdjsonConsumer({
+      onEvent(event) {
+        if (!sessionId && event.sessionID) sessionId = String(event.sessionID)
+        const part = event.part ?? {}
+        if (event.type === 'text' && part.text) {
+          // The reply is the text of the last assistant message; earlier ones narrate tool steps.
+          if (part.messageID !== lastMessage) { lastMessage = part.messageID; texts = [] }
+          texts.push(String(part.text))
+        }
+        if (event.type === 'tool_use' && isQalatraToolName(part.tool)) mcpToolCalls++
+        if (event.type === 'error') error = String(event.error?.data?.message ?? event.error?.name ?? 'OpenCode reported an error')
+      },
+      finalize({ tail, eventCount }) {
+        const said = texts.length ? texts.join('\n\n') : (error ? `OpenCode error: ${error}` : '')
+        return { result: said || (eventCount ? '' : tail.trim()), sessionId, usage: null, mcpToolCalls }
+      },
+    })
+  },
+}
+
 // ── Raw ───────────────────────────────────────────────────────────────────────
 
 const raw = {
@@ -271,7 +312,7 @@ const raw = {
   },
 }
 
-const RUNTIMES = { claude, codex, raw }
+const RUNTIMES = { claude, codex, opencode, raw }
 
 export function isKnownRuntime(name) {
   return typeof name === 'string' && Object.hasOwn(RUNTIMES, name)
@@ -282,7 +323,7 @@ export function runtimeNames() {
 }
 
 /** Runtimes that can be inferred from a command's binary name. `raw` is only ever set explicitly. */
-const INFERABLE_BINARIES = { claude: 'claude', codex: 'codex' }
+const INFERABLE_BINARIES = { claude: 'claude', codex: 'codex', opencode: 'opencode' }
 
 /**
  * The executable a command will run: the first argv element, or the first word of a shell string

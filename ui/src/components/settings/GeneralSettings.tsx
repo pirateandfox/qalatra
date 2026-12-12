@@ -221,6 +221,22 @@ export function GeneralSettings({ settings, setSetting, saved, onSave }: General
           </span>
         )}
       </div>
+      <div className="settings-row">
+        <label className="settings-label">Agents offered on this server</label>
+        <span className="settings-hint">
+          New chats and terminals offer Claude, Codex and OpenCode when this server has them installed and signed in.
+          These settings correct that for this server.
+        </span>
+        <input className="settings-input" type="text" spellCheck={false} placeholder="Never offer, e.g. codex, opencode"
+          aria-label="Agents never to offer" value={settings.hiddenAgents ?? ''} onChange={e => setSetting('hiddenAgents', e.target.value)} />
+        <input className="settings-input" type="text" spellCheck={false} placeholder="Always offer, even if the sign-in check fails, e.g. claude"
+          aria-label="Agents always to offer" value={settings.alwaysOfferAgents ?? ''} onChange={e => setSetting('alwaysOfferAgents', e.target.value)} />
+        <input className="settings-input" type="text" spellCheck={false} placeholder="OpenCode models to offer (blank: every model it can launch), e.g. google/gemini-2.5-pro, ollama/qwen3"
+          aria-label="OpenCode models to offer" value={settings.opencodeModels ?? ''} onChange={e => setSetting('opencodeModels', e.target.value)} />
+        <textarea className="settings-input" rows={3} spellCheck={false} placeholder={'Other terminal agents, one per line: Name = command\ne.g. Gemini = gemini --yolo'}
+          aria-label="Other terminal agents" value={settings.terminalCommands ?? ''} onChange={e => setSetting('terminalCommands', e.target.value)} />
+        <span className="settings-hint">Other terminal agents can be started in a new terminal. They don't get a chat view.</span>
+      </div>
 
       <div className="settings-row">
         <label className="settings-label">This server runs on</label>

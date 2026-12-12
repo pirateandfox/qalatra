@@ -3,6 +3,7 @@ import {
   clearClosedConversations, createConversation, fetchFolderSessions, pauseConversation, reopenConversation, setConversationHome,
   type Conversation, type ConversationMode, type ConversationRuntime, type DirectoryAgent, type FolderSession, type QalatraInstance,
 } from '../../api'
+import { runtimeLabel, useServerAgents } from './useServerRuntimes'
 import { relativeTime, useConversations } from './useAgentWorkspace'
 import LocationBadge from './LocationBadge'
 
@@ -134,9 +135,23 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
   const agentPath = folder ?? agent.path
   const opened = (id: string) => { if (on) setConversationHome(id, on); onStarted(id) }
   const [message, setMessage] = useState('')
-  const [mode, setMode] = useState<ConversationMode>(() => (localStorage.getItem('qalatra.conversation.mode') === 'live' ? 'live' : 'turns'))
-  const [runtime, setRuntime] = useState<ConversationRuntime>(() => (localStorage.getItem('qalatra.conversation.runtime') === 'codex' ? 'codex' : 'claude'))
-  const cli = runtime === 'codex' ? 'Codex' : 'Claude'
+  const [wanted, setRuntime] = useState<ConversationRuntime>(() => {
+    const v = localStorage.getItem('qalatra.conversation.runtime')
+    return v === 'codex' || v === 'opencode' ? v : 'claude'
+  })
+  // Only what this server's machine can run. One that is installed but not signed in shows greyed
+  // out with the reason; a remembered pick falls back to the first one that works here.
+  const offered = (useServerAgents(on) ?? []).filter(a => a.chat)
+  const usable = offered.filter(a => a.available)
+  const runtime: ConversationRuntime = ((usable.find(a => a.id === wanted) ?? usable[0])?.id as ConversationRuntime | undefined) ?? 'claude'
+  const cli = runtimeLabel(runtime)
+  const models = offered.find(a => a.id === 'opencode')?.models ?? []
+  const [wantedModel, setModel] = useState<string>(() => localStorage.getItem('qalatra.conversation.opencodeModel') ?? '')
+  const model = runtime === 'opencode' ? (models.includes(wantedModel) ? wantedModel : models[0] ?? null) : null
+  // OpenCode chats run one turn per message; there is no Live terminal chat for it yet.
+  const liveOffered = offered.find(a => a.id === runtime)?.live !== false
+  const [wantedMode, setMode] = useState<ConversationMode>(() => (localStorage.getItem('qalatra.conversation.mode') === 'live' ? 'live' : 'turns'))
+  const mode: ConversationMode = liveOffered ? wantedMode : 'turns'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [sessions, setSessions] = useState<FolderSession[] | null>(null)
@@ -157,7 +172,7 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
     setBusy(true); setError(null)
     try {
       const c = await createConversation({
-        agentPath, mode, runtime, sessionId: sessionId ?? null,
+        agentPath, mode, runtime, model, sessionId: sessionId ?? null,
         title: sessionId ? title ?? null : null,
         message: sessionId ? null : (message.trim() || null),
         ...(localCommand !== undefined ? { localCopy: true, localCommand } : {}),
@@ -188,18 +203,29 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
         onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void start() }}
       />
       <div className="aw-new-conv-row">
-        <div className="aw-segmented" role="radiogroup" aria-label="Agent">
-          <button type="button" role="radio" aria-checked={runtime === 'claude'} className={runtime === 'claude' ? 'is-on' : ''} onClick={() => pickRuntime('claude')}
-            title="Chat with Claude Code in this folder">Claude</button>
-          <button type="button" role="radio" aria-checked={runtime === 'codex'} className={runtime === 'codex' ? 'is-on' : ''} onClick={() => pickRuntime('codex')}
-            title="Chat with Codex in this folder">Codex</button>
-        </div>
-        <div className="aw-segmented" role="radiogroup" aria-label="Mode">
-          <button type="button" role="radio" aria-checked={mode === 'turns'} className={mode === 'turns' ? 'is-on' : ''} onClick={() => pickMode('turns')}
-            title="Each message runs one turn, then nothing stays running. Good for slow conversations you check now and then.">Turns</button>
-          <button type="button" role="radio" aria-checked={mode === 'live'} className={mode === 'live' ? 'is-on' : ''} onClick={() => pickMode('live')}
-            title={`${cli} keeps running, like a terminal. Messages go straight in, even mid-loop.`}>Live</button>
-        </div>
+        {offered.length > 1 && (
+          <div className="aw-segmented" role="radiogroup" aria-label="Agent">
+            {offered.map(a => (
+              <button key={a.id} type="button" role="radio" aria-checked={runtime === a.id} disabled={!a.available}
+                className={runtime === a.id ? 'is-on' : ''} onClick={() => pickRuntime(a.id as ConversationRuntime)}
+                title={a.available ? `Chat with ${a.name} in this folder` : a.reason ?? `${a.name} can't run on this server`}>{a.name}</button>
+            ))}
+          </div>
+        )}
+        {runtime === 'opencode' && models.length > 0 && (
+          <select className="aw-input aw-model-select" aria-label="Model" value={model ?? ''}
+            onChange={e => { setModel(e.target.value); try { localStorage.setItem('qalatra.conversation.opencodeModel', e.target.value) } catch { /* non-fatal */ } }}>
+            {models.map(m => <option key={m} value={m}>{m}</option>)}
+          </select>
+        )}
+        {liveOffered && (
+          <div className="aw-segmented" role="radiogroup" aria-label="Mode">
+            <button type="button" role="radio" aria-checked={mode === 'turns'} className={mode === 'turns' ? 'is-on' : ''} onClick={() => pickMode('turns')}
+              title="Each message runs one turn, then nothing stays running. Good for slow conversations you check now and then.">Turns</button>
+            <button type="button" role="radio" aria-checked={mode === 'live'} className={mode === 'live' ? 'is-on' : ''} onClick={() => pickMode('live')}
+              title={`${cli} keeps running, like a terminal. Messages go straight in, even mid-loop.`}>Live</button>
+          </div>
+        )}
         <span className="aw-dim aw-small aw-grow">
           {mode === 'turns' ? 'One turn per message; nothing left running.' : `Keeps ${cli} running like a terminal.`}
         </span>
@@ -207,7 +233,7 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
         <button type="button" className="aw-btn primary" disabled={busy} onClick={() => void start()}>{busy ? 'Starting…' : 'Start'}</button>
       </div>
       {error && <div className="aw-error" role="alert">{error}</div>}
-      <div className="aw-new-conv-continue">
+      {runtime !== 'opencode' && <div className="aw-new-conv-continue">
         {sessions === null
           ? <button type="button" className="aw-link aw-small" disabled={loadingSessions} onClick={() => void loadSessions()}>
               {loadingSessions ? 'Looking for sessions…' : 'Or continue a session you started in a terminal…'}
@@ -229,7 +255,7 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
                 <div className="aw-dim aw-small">Close that terminal first: two {cli} processes on one session will talk over each other.</div>
               </div>
             )}
-      </div>
+      </div>}
     </div>
   )
 }

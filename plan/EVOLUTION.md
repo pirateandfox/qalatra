@@ -1,5 +1,37 @@
 # Qalatra — Evolution Notes
 
+## Chat drafts are kept (2026-12-12)
+
+Text typed into a chat's message box was lost on leaving the chat. ChatComposer now keeps the
+unsent text per conversation in localStorage (`qalatra.chat.draft.<id>`), cleared when the message
+is sent, so it survives switching chats, screens and app restarts. Attached files are not kept.
+
+## Each server says which agents it can run; OpenCode chats (2026-12-12)
+
+- **Why:** the Claude/Codex choice showed everywhere, including on servers where Codex is installed
+  but not signed in, and there was no way to use any other agent CLI.
+- **What a server reports** (`GET /api/v1/conversations/runtimes` → `agents`, `server/cli-runtimes.js`):
+  Claude, Codex and OpenCode with `available` and a `reason`. Installed is checked in a login shell;
+  Codex must also pass `codex login status`. Claude is never held back by its sign-in check, because
+  folders run it under other accounts. OpenCode comes with the models `opencode models` lists and is
+  left out entirely where it isn't installed. Cached 60 s; `?fresh=1` rechecks.
+- **Settings win over detection** (Settings → General → "Agents offered on this server"):
+  `hiddenAgents`, `alwaysOfferAgents`, `opencodeModels` (narrows the model list), and
+  `terminalCommands` (`Name = command` per line) for any other CLI. Those are terminal-only: they can
+  be started in a new terminal and get no chat view.
+- **OpenCode chats:** a third chat runtime (`conversations.runtime = 'opencode'`, `conversations.model`).
+  Turns mode only. Each turn is `opencode run --auto --model <m> --format json [--session <id>] -- <message>`
+  (adapter in `server/agent-runtimes.js`); the chat is read with `opencode export <id>`
+  (`server/opencode-transcripts.js`), re-run only when OpenCode's database changed. Command:
+  `agent.config` `opencode_command` → `defaultOpencodeCommand` → the built-in.
+- **App:** New chat lists the server's agents, greys out one that can't run with the reason as its
+  tooltip, and shows a model picker for OpenCode. The terminal "start with" row uses the same list.
+- **Checked:** a real two-turn OpenCode chat on a test server (session resumed, tool call shown);
+  `scripts/test-opencode-chat.mjs` in `npm run test:conversations`. Not checked live: the greyed-out
+  "not signed in" state (unit-tested only), and OpenCode on Windows.
+- **Gap:** no Live (terminal) OpenCode chat, no resume of a session started by hand, and questions
+  asked from an OpenCode chat are not tied to it unless the agent passes `conversation_id`.
+
 ## Question explanations render Markdown (2026-12-11)
 
 Agents write a question's explanation (`context`) in Markdown, and the Questions screens showed it

@@ -14,6 +14,7 @@ import ChatQuestions from './ChatQuestions'
 import { listServers } from './servers'
 import ChatComposer from './ChatComposer'
 import LocationBadge from './LocationBadge'
+import { runtimeLabel } from './useServerRuntimes'
 import { splitAttachments } from './chatAttachments'
 import { relativeTime } from './useAgentWorkspace'
 import FindBar from '../FindBar'
@@ -77,7 +78,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
   const terminalPane = useRef<HTMLDivElement>(null)
 
   const conv = chat?.conversation ?? null
-  const cli = conv?.runtime === 'codex' ? 'Codex' : 'Claude'
+  const cli = runtimeLabel(conv?.runtime)
   const active = conv ? conv.state === 'working' || conv.state === 'live' || conv.closing : false
   // Turns run headless, one process per message, so there is no terminal to show. The tab is for
   // Live, or for a terminal still running after the chat was switched back to Turns.
@@ -249,13 +250,14 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
             <div className="aw-conv-head-meta">
               <ConversationBadge c={conv} />
               <LocationBadge on={home} />
-              {conv.runtime === 'codex' && <span className="aw-chip" title="This chat runs Codex">Codex</span>}
-              <div className="aw-segmented small" role="radiogroup" aria-label="Mode">
+              {conv.runtime && conv.runtime !== 'claude' && <span className="aw-chip" title={`This chat runs ${cli}${conv.model ? ` (${conv.model})` : ''}`}>{cli}{conv.model ? ` · ${conv.model.split('/').pop()}` : ''}</span>}
+              {/* OpenCode chats run one turn per message; there is no Live terminal for them. */}
+              {conv.runtime !== 'opencode' && <div className="aw-segmented small" role="radiogroup" aria-label="Mode">
                 <button type="button" role="radio" aria-checked={conv.mode === 'turns'} className={conv.mode === 'turns' ? 'is-on' : ''}
                   disabled={busy === 'mode'} onClick={() => conv.mode !== 'turns' && void act('mode', () => updateConversation(conv.id, { mode: 'turns' }))}>Turns</button>
                 <button type="button" role="radio" aria-checked={conv.mode === 'live'} className={conv.mode === 'live' ? 'is-on' : ''}
                   disabled={busy === 'mode'} onClick={() => conv.mode !== 'live' && void act('mode', () => updateConversation(conv.id, { mode: 'live' }))}>Live</button>
-              </div>
+              </div>}
               <button type="button" className={`aw-chip aw-chip-btn${showTasks ? ' is-on' : ''}`} aria-expanded={showTasks}
                 title="Tasks the agent created in this conversation" onClick={() => setShowTasks(s => !s)}>
                 ☑ {conv.task_count ? `${conv.open_task_count} open · ${conv.task_count} tasks` : 'Tasks'}

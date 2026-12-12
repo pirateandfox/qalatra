@@ -1,6 +1,7 @@
 import { getS3Client } from '../s3.js'
 import { backupStatus, listBackups, restoreBackup, runBackup } from './backups.js'
 import { syncPendingAttachments } from './attachments.js'
+import { availableAgents } from './cli-runtimes.js'
 import { exportKey, generateKey, importKey, keyStatus } from './keys.js'
 import { runAgentScan, scanConfiguredAgents, agentWorkerStatus, wakeAgentJobs } from './workers.js'
 import { validateSettings } from './settings.js'
@@ -614,6 +615,8 @@ export async function handleV1(req, url, ctx, { parseBody }) {
       ctx.notify?.({ type: 'conversation:changed' })
       return data('cleared', cleared)
     }
+    // Which agents this machine can run (installed, signed in, OpenCode's models), plus settings' choices.
+    if (id === 'runtimes' && !action && method === 'GET') return data('agents', await availableAgents(ctx.loadSettings(), { fresh: url.searchParams.get('fresh') === '1' }))
     if (id === 'sessions' && !action && method === 'GET') {
       return data('sessions', await svc.sessionsForFolder(url.searchParams.get('agent_path'), url.searchParams.get('runtime') || 'claude'))
     }

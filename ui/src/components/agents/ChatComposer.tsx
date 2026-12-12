@@ -7,6 +7,17 @@ import { formatSize, withAttachments } from './chatAttachments'
 
 interface Pending { key: string; name: string; size: number; file?: ConversationFile; error?: string }
 
+const DRAFT_PREFIX = 'qalatra.chat.draft.'
+function readDraft(id: string): string {
+  try { return localStorage.getItem(DRAFT_PREFIX + id) ?? '' } catch { return '' }
+}
+function writeDraft(id: string, value: string) {
+  try {
+    if (value) localStorage.setItem(DRAFT_PREFIX + id, value)
+    else localStorage.removeItem(DRAFT_PREFIX + id)
+  } catch { /* storage full or unavailable: the draft just isn't kept */ }
+}
+
 export default function ChatComposer({ conversationId, agentName, hint, onSend, busy }: {
   conversationId: string
   agentName: string
@@ -14,7 +25,11 @@ export default function ChatComposer({ conversationId, agentName, hint, onSend, 
   onSend: (text: string) => Promise<void>
   busy: boolean
 }) {
-  const [text, setText] = useState('')
+  // What's typed is kept per chat (and across restarts) until it is sent, so leaving a chat to
+  // check something never loses a half-written message.
+  const [draft, setDraft] = useState(() => ({ id: conversationId, text: readDraft(conversationId) }))
+  const text = draft.id === conversationId ? draft.text : readDraft(conversationId)
+  const setText = (value: string) => { writeDraft(conversationId, value); setDraft({ id: conversationId, text: value }) }
   const [files, setFiles] = useState<Pending[]>([])
   const [dragging, setDragging] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)

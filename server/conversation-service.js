@@ -15,15 +15,19 @@ import { readTranscript, transcriptExists, listFolderSessions, sessionConfigDir,
 import { stopAgentJob, isArgvCommand, commandHasPlaceholder, wakeAgentJobs } from './workers.js'
 import { inferRuntime } from './agent-runtimes.js'
 import { claudeSessionInPane } from './live-session.js'
+import { readOpencodeTranscript, opencodeSessionExists } from './opencode-transcripts.js'
+import { cliPath, terminalCommandFor } from './cli-runtimes.js'
 import { readCodexTranscript, codexTranscriptExists, listCodexFolderSessions, codexSessionInPane } from './codex-transcripts.js'
 import { READY_TO_CLOSE, answerDeliveryMessage, conversationSystemNote, conversationCommand, withClosingReminder } from './conversations.js'
 
 const isCodex = conv => conv?.runtime === 'codex'
-/** The CLI's name for messages: "Claude" or "Codex". */
-const agentName = conv => (isCodex(conv) ? 'Codex' : 'Claude')
+const isOpencode = conv => conv?.runtime === 'opencode'
+/** The CLI's name for messages: "Claude", "Codex" or "OpenCode". */
+const agentName = conv => (isCodex(conv) ? 'Codex' : isOpencode(conv) ? 'OpenCode' : 'Claude')
 
 /** Whether the chat's session exists yet (its CLI has written it). */
 export function sessionExists(conv) {
+  if (isOpencode(conv)) return opencodeSessionExists(conv.session_id)
   return isCodex(conv) ? codexTranscriptExists(conv.session_id) : transcriptExists(conv.session_id, { cwd: conv.agent_path })
 }
 
@@ -32,7 +36,7 @@ export function sessionExists(conv) {
  * chat's first message instead, in <qalatra-note> tags the chat hides. The session keeps it.
  */
 function withCodexNote(conv, text) {
-  if (!isCodex(conv) || sessionExists(conv)) return text
+  if ((!isCodex(conv) && !isOpencode(conv)) || sessionExists(conv)) return text
   return `${text}\n\n<qalatra-note>${conversationSystemNote(conv.id)}</qalatra-note>`
 }
 
@@ -70,6 +74,7 @@ export function liveCommandFor(agentPath, settings = {}, conv = null) {
   const { command: chosen, source, declaredRuntime } = conversationCommand(cfg, conv, settings, commandHasPlaceholder)
   if (commandHasPlaceholder(chosen)) throw fail(400, `${source} must be a plain CLI command (no {placeholders}) to chat`)
   const runtime = declaredRuntime || inferRuntime(chosen, { onWarn: () => {} })
+  if (isOpencode(conv)) throw fail(400, 'OpenCode chats run in Turns mode: each message runs one turn.')
   if (isCodex(conv)) {
     if (runtime !== 'codex') throw fail(400, `${source} doesn't run Codex`)
     const base = isArgvCommand(chosen) ? chosen.map(shellQuote).join(' ') : String(chosen).trim()
@@ -84,6 +89,18 @@ export function liveCommandFor(agentPath, settings = {}, conv = null) {
   // Prompt-mode flags make no sense in a TUI.
   const tui = base.replace(/\s(-p|--print)(?=\s|$)/g, ' ').replace(/\s--output-format\s+\S+/g, ' ').trim()
   return withBypassPromptSkipped(tui)
+}
+
+/**
+ * What a new terminal's "start with" runs: Claude or Codex as a Live chat in that folder would,
+ * OpenCode's own terminal app, or a command a person added in settings (`custom:<n>`).
+ */
+export function terminalStartCommand(start, agentPath, settings = {}) {
+  if (start === 'claude' || start === 'codex') return liveCommandFor(agentPath, settings, { runtime: start })
+  if (start === 'opencode') return shellQuote(cliPath('opencode'))
+  const custom = terminalCommandFor(settings, start)
+  if (custom) return custom
+  throw fail(400, `"${start}" is not something this server can start a terminal with`)
 }
 
 // The command already asks for bypass mode, but the TUI still stops on a one-time "are you sure"
@@ -199,6 +216,7 @@ export function createConversationService(ctx) {
 
   function transcriptFor(conv, opts = {}) {
     if (isCodex(conv)) return readCodexTranscript(conv.session_id, opts)
+    if (isOpencode(conv)) return readOpencodeTranscript(conv.session_id, opts)
     return readTranscript(conv.session_id, { cwd: conv.agent_path, ...opts })
   }
 
@@ -481,7 +499,7 @@ export function createConversationService(ctx) {
     const key = `${conv.runtime ?? 'claude'}:${folder}`
     const hit = resumeCache.get(key)
     if (hit && Date.now() - hit.at < 10_000) return hit.list
-    const list = isCodex(conv) ? listCodexFolderSessions(folder, { limit: 5, preview: true }) : listFolderSessions(folder, { limit: 5, preview: true })
+    const list = isOpencode(conv) ? [] : isCodex(conv) ? listCodexFolderSessions(folder, { limit: 5, preview: true }) : listFolderSessions(folder, { limit: 5, preview: true })
     resumeCache.set(key, { at: Date.now(), list })
     return list
   }
@@ -580,7 +598,7 @@ export function createConversationService(ctx) {
   async function sessionsForFolder(agentPath, runtime = 'claude') {
     if (!agentPath) throw fail(400, 'agent_path required')
     const attached = new Map((await dbCall('listConversationsDb', { agent_path: agentPath, status: 'all', limit: 1000 })).map(c => [c.session_id, c.id]))
-    const found = runtime === 'codex' ? listCodexFolderSessions(agentPath, { limit: 20 }) : listFolderSessions(agentPath, { limit: 20 })
+    const found = runtime === 'opencode' ? [] : runtime === 'codex' ? listCodexFolderSessions(agentPath, { limit: 20 }) : listFolderSessions(agentPath, { limit: 20 })
     return found.map(s => ({ ...s, conversation_id: attached.get(s.session_id) ?? null }))
   }
 

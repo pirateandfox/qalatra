@@ -590,6 +590,9 @@ button.aw-summary-tile { cursor: pointer; }
 .aw-chat-qbar-dot { width: 8px; height: 8px; border-radius: 50%; background: #8b45ff; }
 .aw-question-context-wrap { display: flex; flex-direction: column; gap: 4px; }
 .aw-question-context.is-clamped { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+/* New chat: the OpenCode model picker sits in the row with the agent and mode choices. */
+.aw-model-select { width: auto; max-width: 260px; min-height: 34px; padding: 0 10px; }
+.aw-segmented button:disabled { opacity: 0.45; cursor: not-allowed; }
 /* Agents write their explanations in Markdown (rendered with ChatMarkdown); a folded one keeps about
    four lines and fades out, since line-clamp can't span several paragraphs. */
 .aw-question-context.is-md { white-space: normal; overflow-wrap: anywhere; }

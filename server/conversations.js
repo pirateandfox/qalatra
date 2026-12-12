@@ -19,16 +19,22 @@ import { inferRuntime } from './agent-runtimes.js'
 
 export const CONVERSATION_MODES = ['turns', 'live']
 /** Which CLI a chat runs. Chosen when the chat starts and never changes (its session belongs to it). */
-export const CONVERSATION_RUNTIMES = ['claude', 'codex']
+export const CONVERSATION_RUNTIMES = ['claude', 'codex', 'opencode']
 export const READY_TO_CLOSE = '[[ready-to-close]]'
 export const DEFAULT_WRAP_UP = 'Is anything left hanging we haven\'t discussed? If not, commit all your work and make sure everything is synced.'
 const TITLE_MAX = 120
 const MESSAGE_MAX = 100_000
-const SESSION_RE = /^[a-zA-Z0-9-]{8,80}$/
+// Claude and Codex ids are UUIDs; OpenCode's are `ses_…`.
+const SESSION_RE = /^[a-zA-Z0-9_-]{8,80}$/
 const LOCAL_COMMAND_MAX = 2000
 export const DEFAULT_AGENT_COMMAND = 'claude --dangerously-skip-permissions'
 // Codex's equivalent of Claude's bypass flag: the chat cannot show Codex's approval prompts.
 export const DEFAULT_CODEX_COMMAND = 'codex --dangerously-bypass-approvals-and-sandbox'
+// OpenCode's equivalent: `--auto` approves what its config does not deny.
+export const DEFAULT_OPENCODE_COMMAND = 'opencode run --auto'
+// provider/model as `opencode models` prints it. Shell-safe characters only: it is added to the
+// command unquoted, because a command string is split into arguments without a shell.
+export const MODEL_RE = /^[\w.@:/-]{1,120}$/
 
 function fail(status, message) {
   const err = new Error(message)
@@ -78,6 +84,8 @@ export function ensureConversationSchema(db) {
   // 'claude' or 'codex'. A Codex chat's session_id is a placeholder until Codex reports the id it
   // picked (Codex can't be handed one), then it is the Codex session id.
   tryAlter(db, "ALTER TABLE conversations ADD COLUMN runtime TEXT NOT NULL DEFAULT 'claude'")
+  // The model an OpenCode chat runs (provider/model); NULL leaves it to the CLI's own default.
+  tryAlter(db, 'ALTER TABLE conversations ADD COLUMN model TEXT')
   tryAlter(db, 'ALTER TABLE agent_jobs ADD COLUMN conversation_id TEXT')
   tryAlter(db, "ALTER TABLE agent_jobs ADD COLUMN conversation_kind TEXT")
   // The conversation a task was created in (MCP create_task conversation_id). Not a foreign key:
@@ -164,8 +172,9 @@ function cleanLocalCommand(value) {
  */
 export function conversationCommand(cfg, conv, settings = {}, hasPlaceholder = () => false) {
   if (conv?.runtime === 'codex') return codexConversationCommand(cfg, settings, hasPlaceholder)
-  // A Claude chat in a folder whose own commands run Codex uses the default Claude command.
-  const isCodex = c => inferRuntime(c, { onWarn: () => {} }) === 'codex'
+  if (conv?.runtime === 'opencode') return opencodeConversationCommand(cfg, conv, settings)
+  // A Claude chat in a folder whose own commands run another CLI uses the default Claude command.
+  const isCodex = c => ['codex', 'opencode'].includes(inferRuntime(c, { onWarn: () => {} }))
   if (conv?.local_copy) {
     const own = cfg?.local?.command
     if ((typeof own === 'string' && own.trim()) || (Array.isArray(own) && own.length)) return { command: own, source: 'agent.config local.command' }
@@ -191,13 +200,36 @@ export function codexConversationCommand(cfg, settings = {}, hasPlaceholder = ()
   return { command: settings.defaultCodexCommand || DEFAULT_CODEX_COMMAND, source: settings.defaultCodexCommand ? 'the default Codex command' : 'the built-in Codex command', declaredRuntime: 'codex' }
 }
 
-export function createConversation(db, { agent_path, title = null, mode = 'turns', session_id = null, linked_task_id = null, local_copy = false, local_command = null, runtime = 'claude' } = {}) {
+/**
+ * An OpenCode chat's command: agent.config `opencode_command`, else the box's
+ * `defaultOpencodeCommand`, else `opencode run --auto`; the chat's model is added as `--model`
+ * unless the command names one itself.
+ */
+export function opencodeConversationCommand(cfg, conv, settings = {}) {
+  const own = cfg?.opencode_command
+  const picked = (typeof own === 'string' && own.trim()) || (Array.isArray(own) && own.length)
+    ? { command: own, source: 'opencode_command' }
+    : { command: settings.defaultOpencodeCommand || DEFAULT_OPENCODE_COMMAND, source: settings.defaultOpencodeCommand ? 'the default OpenCode command' : 'the built-in OpenCode command' }
+  const model = conv?.model && MODEL_RE.test(conv.model) ? conv.model : null
+  let command = picked.command
+  if (model) {
+    const names = Array.isArray(command) ? command.some(a => a === '-m' || a === '--model') : /(^|\s)(-m|--model)(\s|=)/.test(command)
+    if (!names) command = Array.isArray(command) ? [...command, '--model', model] : `${String(command).trim()} --model ${model}`
+  }
+  return { command, source: picked.source, declaredRuntime: 'opencode' }
+}
+
+export function createConversation(db, { agent_path, title = null, mode = 'turns', session_id = null, linked_task_id = null, local_copy = false, local_command = null, runtime = 'claude', model = null } = {}) {
   const agentPath = typeof agent_path === 'string' ? agent_path.trim() : ''
   if (!agentPath) throw fail(400, 'agent_path required')
   if (!CONVERSATION_MODES.includes(mode)) throw fail(400, `mode must be one of ${CONVERSATION_MODES.join(', ')}`)
   const rt = runtime ?? 'claude'
   if (!CONVERSATION_RUNTIMES.includes(rt)) throw fail(400, `runtime must be one of ${CONVERSATION_RUNTIMES.join(', ')}`)
   if (session_id != null && !SESSION_RE.test(String(session_id))) throw fail(400, 'session_id is not a Claude session id')
+  // OpenCode has no terminal chat here yet: its chats run one turn per message.
+  if (rt === 'opencode' && mode === 'live') throw fail(400, 'OpenCode chats run in Turns mode')
+  const chatModel = rt === 'opencode' && model != null && String(model).trim() ? String(model).trim() : null
+  if (chatModel && !MODEL_RE.test(chatModel)) throw fail(400, 'model must look like provider/model')
   if (session_id) {
     const taken = db.prepare(`SELECT id FROM conversations WHERE session_id = ? AND status = 'open'`).get(String(session_id))
     if (taken) return getConversation(db, taken.id)
@@ -208,9 +240,9 @@ export function createConversation(db, { agent_path, title = null, mode = 'turns
   const id = crypto.randomUUID()
   const at = nowIso()
   const t = cleanTitle(title)
-  db.prepare(`INSERT INTO conversations (id, agent_path, title, title_chosen, session_id, session_started, mode, linked_task_id, local_copy, local_command, runtime, created_at, last_activity_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(id, agentPath, t, t ? 1 : 0, session_id ? String(session_id) : crypto.randomUUID(), session_id ? 1 : 0, mode, linked_task_id ?? null, localCopy ? 1 : 0, localCommand, rt, at, at)
+  db.prepare(`INSERT INTO conversations (id, agent_path, title, title_chosen, session_id, session_started, mode, linked_task_id, local_copy, local_command, runtime, model, created_at, last_activity_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, agentPath, t, t ? 1 : 0, session_id ? String(session_id) : crypto.randomUUID(), session_id ? 1 : 0, mode, linked_task_id ?? null, localCopy ? 1 : 0, localCommand, rt, chatModel, at, at)
   return getConversation(db, id)
 }
 
@@ -224,6 +256,7 @@ export function updateConversation(db, id, patch = {}) {
   }
   if (patch.mode !== undefined) {
     if (!CONVERSATION_MODES.includes(patch.mode)) throw fail(400, `mode must be one of ${CONVERSATION_MODES.join(', ')}`)
+    if (patch.mode === 'live' && current.runtime === 'opencode') throw fail(400, 'OpenCode chats run in Turns mode')
     sets.push('mode = ?'); args.push(patch.mode)
   }
   if (patch.linked_task_id !== undefined) {

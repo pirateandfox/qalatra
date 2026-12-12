@@ -141,13 +141,15 @@ export async function createConversation(input: {
   sessionId?: string | null; linkedTaskId?: string | null
   /** A chat in this computer's copy of a remote server's agent, and that server's local command. */
   localCopy?: boolean; localCommand?: string | null
-  /** Claude (default) or Codex; fixed for the chat's life. */
+  /** Claude (default), Codex or OpenCode (with its model); fixed for the chat's life. */
   runtime?: ConversationRuntime
+  model?: string | null
 }, on?: QalatraInstance): Promise<Conversation> {
   const data = await v1On(on, '/conversations', jsonRequest('POST', {
     agent_path: input.agentPath, mode: input.mode ?? 'turns', title: input.title ?? null, message: input.message ?? null,
     session_id: input.sessionId ?? null, linked_task_id: input.linkedTaskId ?? null,
     ...(input.runtime && input.runtime !== 'claude' ? { runtime: input.runtime } : {}),
+    ...(input.runtime === 'opencode' && input.model ? { model: input.model } : {}),
     ...(input.localCopy ? { local_copy: true, local_command: input.localCommand?.trim() || null } : {}),
   }))
   return data.conversation
@@ -304,6 +306,31 @@ export async function answerConversationPrompt(id: string, toolUseId: string, an
 export async function fetchFolderSessions(agentPath: string, on?: QalatraInstance, runtime: ConversationRuntime = 'claude'): Promise<FolderSession[]> {
   const data = await v1On(on, `/conversations/sessions?agent_path=${encodeURIComponent(agentPath)}${runtime === 'codex' ? '&runtime=codex' : ''}`, { method: 'GET' })
   return data.sessions ?? []
+}
+
+/**
+ * An agent a server offers for chats and terminals: Claude, Codex, OpenCode, or a terminal command
+ * added in that server's settings (`custom:<n>`). `available` false comes with a `reason` ("isn't
+ * signed in on this server"). OpenCode lists the models it can launch.
+ */
+export interface ServerAgent {
+  id: string; name: string
+  chat: boolean; live: boolean; terminal: boolean
+  available: boolean; reason: string | null
+  models?: string[]
+}
+// A server from before this existed only ran Claude.
+const CLAUDE_ONLY: ServerAgent[] = [{ id: 'claude', name: 'Claude', chat: true, live: true, terminal: true, available: true, reason: null }]
+const agentsCache = new Map<string, { at: number; value: Promise<ServerAgent[]> }>()
+export function fetchServerAgents(on?: QalatraInstance, opts: { fresh?: boolean } = {}): Promise<ServerAgent[]> {
+  const key = on?.url ?? ''
+  const hit = agentsCache.get(key)
+  if (!opts.fresh && hit && Date.now() - hit.at < 60_000) return hit.value
+  const value = v1On(on, `/conversations/runtimes${opts.fresh ? '?fresh=1' : ''}`, { method: 'GET' })
+    .then(d => (Array.isArray(d.agents) && d.agents.length ? d.agents as ServerAgent[] : CLAUDE_ONLY))
+    .catch(() => CLAUDE_ONLY)
+  agentsCache.set(key, { at: Date.now(), value })
+  return value
 }
 
 /**
