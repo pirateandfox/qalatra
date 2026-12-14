@@ -234,17 +234,91 @@ export function readCodexTranscript(sessionId, { limit = 150, before = null, aft
   }
 }
 
-/** First line of a rollout: its session_meta ({ id, cwd, timestamp }), or null. */
+/** First line of a rollout: its session_meta ({ id, cwd, timestamp, source, … }), or null. */
+const metaCache = new Map() // file -> session_meta payload (written once, never changes)
 function sessionMeta(file) {
+  if (metaCache.has(file)) return metaCache.get(file)
+  const meta = readSessionMeta(file)
+  if (meta) {
+    metaCache.set(file, meta)
+    while (metaCache.size > 2000) metaCache.delete(metaCache.keys().next().value)
+  }
+  return meta
+}
+function readSessionMeta(file) {
   let fd = null
   try {
     fd = fs.openSync(file, 'r')
-    const buf = Buffer.alloc(64 * 1024)
+    const buf = Buffer.alloc(256 * 1024)
     const n = fs.readSync(fd, buf, 0, buf.length, 0)
     const first = buf.subarray(0, n).toString('utf8').split('\n')[0]
     const o = JSON.parse(first)
     return o?.type === 'session_meta' ? o.payload ?? null : null
   } catch { return null } finally { if (fd !== null) try { fs.closeSync(fd) } catch {} }
+}
+
+/**
+ * Whether a rollout is a session someone started (TUI or exec), not one Codex spawned. Subagents
+ * ("spawn an agent to…") write their own rollouts in the same folder: `source` is
+ * `{ subagent: { thread_spawn: { parent_thread_id } } }`, `thread_source` is 'subagent', they carry
+ * `forked_from_id`/`parent_thread_id`, and their `session_id` is the parent's while `id` is their
+ * own. They also inherit the parent's history, Qalatra note included, so the note alone can't tell
+ * them apart. Resuming one opens a side thread, not the conversation.
+ */
+export function isTopLevelCodexSession(meta) {
+  if (!meta) return false
+  if (meta.source && typeof meta.source === 'object') return false
+  if (meta.thread_source && meta.thread_source !== 'user') return false
+  if (meta.forked_from_id || meta.parent_thread_id) return false
+  if (meta.session_id && meta.id && meta.session_id !== meta.id) return false
+  return true
+}
+
+// The note withCodexNote puts on a chat's first message (conversationSystemNote's opening words).
+const NOTE_RE = /<qalatra-note>You are in a Qalatra conversation \(id ([a-zA-Z0-9-]{8,80})\)/
+const NOTE_SCAN_BYTES = 4 * 1024 * 1024
+const noteCache = new Map() // file -> { conversationId } (final) or { size } (looked, not found yet)
+
+/**
+ * The Qalatra conversation a rollout was started for: the id in the <qalatra-note> on its first
+ * message, or null. The note comes after Codex's injected instructions (AGENTS.md and so on), a
+ * few hundred KB in, so the head of the file is read in chunks until it turns up.
+ */
+export function rolloutConversationId(file) {
+  let size
+  try { size = fs.statSync(file).size } catch { return null }
+  const hit = noteCache.get(file)
+  if (hit && ('conversationId' in hit || hit.size === size)) return hit.conversationId ?? null
+  let fd = null
+  let found = null
+  try {
+    fd = fs.openSync(file, 'r')
+    const chunk = Buffer.alloc(256 * 1024)
+    let carry = ''
+    for (let pos = 0; pos < Math.min(size, NOTE_SCAN_BYTES);) {
+      const n = fs.readSync(fd, chunk, 0, chunk.length, pos)
+      if (n <= 0) break
+      pos += n
+      const text = carry + chunk.subarray(0, n).toString('utf8')
+      const m = NOTE_RE.exec(text)
+      if (m) { found = m[1]; break }
+      carry = text.slice(-200)
+    }
+  } catch { return null } finally { if (fd !== null) try { fs.closeSync(fd) } catch {} }
+  // A note found, or a file past the scan window without one, is final. A young file may not have
+  // its first message yet, so it is looked at again once it grows.
+  noteCache.set(file, found || size >= NOTE_SCAN_BYTES ? { conversationId: found } : { size })
+  while (noteCache.size > 500) noteCache.delete(noteCache.keys().next().value)
+  return found
+}
+
+/** What is known about one Codex session: { id, file, cwd, topLevel, conversationId, parentId }, or null. */
+export function codexSessionInfo(sessionId, { homes = null } = {}) {
+  const file = findCodexTranscript(sessionId, { homes })
+  if (!file) return null
+  const meta = sessionMeta(file)
+  const parentId = meta?.source?.subagent?.thread_spawn?.parent_thread_id ?? meta?.parent_thread_id ?? meta?.forked_from_id ?? null
+  return { id: sessionId, file, cwd: meta?.cwd ?? null, topLevel: isTopLevelCodexSession(meta), conversationId: rolloutConversationId(file), parentId }
 }
 
 function sameFolder(a, b) {
@@ -255,13 +329,14 @@ function sameFolder(a, b) {
 
 /**
  * Recent Codex sessions started in a folder, newest first, in listFolderSessions' shape (the
- * "resume a session" choices when Codex exits in a Live terminal). Looks at the last 30 days.
+ * "resume a session" choices when Codex exits in a Live terminal or the terminal ended). Looks at
+ * the last 30 days. Subagent sessions are left out: they are side threads of another session.
  */
 export function listCodexFolderSessions(cwd, { limit = 15, homes = null, preview = false } = {}) {
   const found = []
   for (const file of rolloutFiles({ homes: homes ?? codexHomes(), days: 30 })) {
     const meta = sessionMeta(file)
-    if (!meta || !sameFolder(meta.cwd, cwd)) continue
+    if (!meta || !sameFolder(meta.cwd, cwd) || !isTopLevelCodexSession(meta)) continue
     let st
     try { st = fs.statSync(file) } catch { continue }
     const id = meta.id ?? ROLLOUT_RE.exec(path.basename(file))?.[1]
@@ -279,6 +354,8 @@ export function listCodexFolderSessions(cwd, { limit = 15, homes = null, preview
       config_dir: null,
       account: 'codex',
       title: state?.title ?? null,
+      // The Qalatra conversation whose note this session carries, so a picker can mark the match.
+      note_conversation_id: rolloutConversationId(file),
       ...(preview ? { preview: lastSaid ? { role: lastSaid.kind, text: short(lastSaid.text, 220) } : null } : {}),
     }
   })
@@ -302,44 +379,93 @@ function processNames(pids) {
 }
 
 /**
- * The newest Codex session for a folder whose session file was created at or after `since` (ms),
- * or null. This is how a Live terminal's session is found: Codex picks its own id, writes the file
- * only when its first turn starts, and doesn't keep it open, so the process can't be asked. The
- * newest wins, so starting a new session inside the TUI (/new) is followed too.
+ * The Codex session a Live chat's terminal is running, or null when none can be told yet. Codex
+ * picks its own id and doesn't keep the file open, so the process can't be asked; the folder's
+ * session files are matched to the chat instead. Only top-level sessions count (never a subagent's),
+ * and once the chat holds one that is its own it stays put:
+ *
+ * 1. `current` is a top-level session in this folder carrying this chat's note → it (pinned).
+ * 2. A top-level session in the folder carrying this chat's note, touched since `since` → the most
+ *    recently written one (the chat's first message carries the note; see withCodexNote).
+ * 3. `current` is a top-level session in this folder with no other chat's note (one resumed from
+ *    the picker, or started by typing straight into the TUI) → it.
+ * 4. A top-level session started since `since` with no Qalatra note at all → the newest. This is
+ *    a chat whose terminal was opened before any message, so its first message had no note.
+ *
+ * Sessions carrying another chat's note are never picked. `/new` inside the TUI is therefore not
+ * followed once the chat is pinned; the resume picker covers that.
  */
-export function newestCodexSessionSince(cwd, since, { homes = null } = {}) {
-  let best = null
+export function codexSessionForConversation({ conversationId, cwd, current = null, since = Date.now() }, { homes = null } = {}) {
+  const cur = current ? codexSessionInfo(current, { homes }) : null
+  const curUsable = Boolean(cur && cur.topLevel && sameFolder(cur.cwd, cwd) && (!cur.conversationId || cur.conversationId === conversationId))
+  if (curUsable && cur.conversationId === conversationId) return current
+  let mine = null
+  let fresh = null
   for (const file of rolloutFiles({ homes: homes ?? codexHomes(), days: 2 })) {
     let st
     try { st = fs.statSync(file) } catch { continue }
-    const created = st.birthtimeMs || st.ctimeMs
-    if (created < since - 5_000 && st.mtimeMs < since - 5_000) continue
+    if (st.mtimeMs < since - 5_000) continue
     const meta = sessionMeta(file)
-    if (!meta || !sameFolder(meta.cwd, cwd)) continue
-    const started = Date.parse(meta.timestamp ?? '') || created
-    if (started < since - 5_000) continue
+    if (!meta || !sameFolder(meta.cwd, cwd) || !isTopLevelCodexSession(meta)) continue
     const id = meta.id ?? ROLLOUT_RE.exec(path.basename(file))?.[1]
-    if (id && (!best || started > best.started)) best = { id, file, started }
+    if (!id) continue
+    const owner = rolloutConversationId(file)
+    if (owner === conversationId) {
+      if (!mine || st.mtimeMs > mine.at) mine = { id, file, at: st.mtimeMs }
+    } else if (!owner && !curUsable) {
+      const started = Date.parse(meta.timestamp ?? '') || st.birthtimeMs || st.ctimeMs
+      if (started >= since - 5_000 && (!fresh || started > fresh.at)) fresh = { id, file, at: started }
+    }
+  }
+  const pick = mine ?? (curUsable ? { id: current } : fresh)
+  if (pick?.file) located.set(pick.id, pick.file)
+  return pick?.id ?? null
+}
+
+/**
+ * A chat's own Codex session, found from scratch: the most recently written top-level session in
+ * the folder (last 30 days) carrying this chat's note, or null. Used before resuming when the
+ * stored id is missing or not resumable (a subagent's, from before subagents were told apart).
+ */
+export function findCodexConversationSession(conversationId, cwd, { homes = null } = {}) {
+  let best = null
+  for (const file of rolloutFiles({ homes: homes ?? codexHomes(), days: 30 })) {
+    const meta = sessionMeta(file)
+    if (!meta || !sameFolder(meta.cwd, cwd) || !isTopLevelCodexSession(meta)) continue
+    if (rolloutConversationId(file) !== conversationId) continue
+    let st
+    try { st = fs.statSync(file) } catch { continue }
+    const id = meta.id ?? ROLLOUT_RE.exec(path.basename(file))?.[1]
+    if (id && (!best || st.mtimeMs > best.at)) best = { id, file, at: st.mtimeMs }
   }
   if (best) located.set(best.id, best.file)
   return best?.id ?? null
 }
 
 /**
- * The Codex process under a Live terminal's pane: { pid, sessionId, status }, or null when no
- * Codex is running there (it exited to the shell). sessionId is the newest session for `cwd`
- * started since `since` (the terminal's launch), or `current` when none is newer (a resumed
- * session keeps its file); null before the first turn. Status is 'busy' mid-turn, else 'idle'.
+ * Whether a stored session id is one a chat can resume: a top-level session in the chat's folder
+ * that is not another chat's.
  */
-export function codexSessionInPane(panePids, { cwd = null, since = Date.now(), current = null, children = null } = {}) {
+export function codexSessionResumable(sessionId, { conversationId, cwd, homes = null } = {}) {
+  const info = sessionId ? codexSessionInfo(sessionId, { homes }) : null
+  return Boolean(info && info.topLevel && sameFolder(info.cwd, cwd) && (!info.conversationId || info.conversationId === conversationId))
+}
+
+/**
+ * The Codex process under a Live terminal's pane: { pid, sessionId, status }, or null when no
+ * Codex is running there (it exited to the shell). sessionId is the chat's session as
+ * codexSessionForConversation finds it; null before the first turn. Status is 'busy' mid-turn,
+ * else 'idle'.
+ */
+export function codexSessionInPane(panePids, { conversationId = null, cwd = null, since = Date.now(), current = null, children = null } = {}) {
   if (!panePids?.length) return null
   const pids = descendants(panePids, children ?? processChildren())
   const names = processNames(pids)
   const pid = pids.find(p => /^codex/i.test(names.get(p) ?? ''))
   if (!pid) return null
-  const sessionId = (cwd && newestCodexSessionSince(cwd, since)) || (current && findCodexTranscript(current) ? current : null)
+  const sessionId = cwd ? codexSessionForConversation({ conversationId, cwd, current, since }) : null
   const file = sessionId ? findCodexTranscript(sessionId) : null
   return { pid, sessionId, cwd, status: file && readState(file)?.open ? 'busy' : 'idle' }
 }
 
-export function _resetCodexCache() { cache.clear(); located.clear() }
+export function _resetCodexCache() { cache.clear(); located.clear(); noteCache.clear(); metaCache.clear() }

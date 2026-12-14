@@ -17,7 +17,7 @@ import { inferRuntime } from './agent-runtimes.js'
 import { claudeSessionInPane } from './live-session.js'
 import { readOpencodeTranscript, opencodeSessionExists } from './opencode-transcripts.js'
 import { cliPath, terminalCommandFor } from './cli-runtimes.js'
-import { readCodexTranscript, codexTranscriptExists, listCodexFolderSessions, codexSessionInPane } from './codex-transcripts.js'
+import { readCodexTranscript, codexTranscriptExists, listCodexFolderSessions, codexSessionInPane, codexSessionInfo, codexSessionResumable, findCodexConversationSession } from './codex-transcripts.js'
 import { READY_TO_CLOSE, answerDeliveryMessage, conversationSystemNote, conversationCommand, withClosingReminder } from './conversations.js'
 
 const isCodex = conv => conv?.runtime === 'codex'
@@ -179,8 +179,8 @@ export function createConversationService(ctx) {
   // In memory only: after a server restart the transcript is the record again.
   const liveSent = new Map() // conversation id -> { text, kind, at }
   // When the chat last started its CLI in the Live terminal; a Codex session created since then in
-  // the folder is the one running there (codexSessionInPane). In memory: after a restart the
-  // chat's last activity stands in.
+  // the folder may be the one running there (codexSessionForConversation). Also stored on the row
+  // (live_launched_at) so a server restart doesn't change the answer.
   const liveLaunched = new Map() // conversation id -> ms
 
   /**
@@ -192,8 +192,8 @@ export function createConversationService(ctx) {
     try {
       const pids = terminalManager.panePids(conv.live_terminal_id)
       if (!isCodex(conv)) return claudeSessionInPane(pids)
-      const since = liveLaunched.get(conv.id) ?? (Date.parse(conv.last_activity_at) || Date.now())
-      return codexSessionInPane(pids, { cwd: conv.agent_path, since, current: conv.session_id })
+      const since = liveLaunched.get(conv.id) ?? (Date.parse(conv.live_launched_at ?? '') || Date.parse(conv.last_activity_at) || Date.now())
+      return codexSessionInPane(pids, { conversationId: conv.id, cwd: conv.agent_path, since, current: conv.session_id })
     } catch { return null }
   }
 
@@ -319,6 +319,30 @@ export function createConversationService(ctx) {
   }
 
   /**
+   * Before a Codex chat's terminal starts: make sure the stored session is one it can resume. An id
+   * that is a subagent's (stored before subagents were told apart) or another chat's would open
+   * the wrong thread, so it is replaced by the chat's own session: the one carrying its note, else
+   * the subagent's parent. No stored file at all is a chat that never got going; Codex starts fresh.
+   * A stored session that can't be resumed and has no replacement is refused, so the chat offers
+   * the picker instead of silently starting a blank session.
+   */
+  async function ensureCodexSession(conv) {
+    if (!isCodex(conv)) return conv
+    const opts = { conversationId: conv.id, cwd: conv.agent_path }
+    if (codexSessionResumable(conv.session_id, opts)) return conv
+    const info = codexSessionInfo(conv.session_id)
+    const own = findCodexConversationSession(conv.id, conv.agent_path)
+      ?? (info?.parentId && codexSessionResumable(info.parentId, opts) ? info.parentId : null)
+    if (own) {
+      conv = await dbCall('updateConversationDb', conv.id, { session_id: own, session_started: true })
+      changed(conv.id)
+      return conv
+    }
+    if (info) throw fail(409, 'This chat’s Codex session could not be found. Pick the session to resume from the list.')
+    return conv
+  }
+
+  /**
    * The shell line that runs Claude on the conversation's session. Resumes only a session Claude
    * wrote (see conversationTurnSession); otherwise creates it. The first message rides in as the
    * TUI's initial prompt, so nothing is typed before it is ready. The env lets the agent tag
@@ -348,19 +372,21 @@ export function createConversationService(ctx) {
     return `${env} ${profile ? withoutConfigDir(base) : base} ${note} ${sessionFlag}${message ? ` ${shellQuote(message)}` : ''}`
   }
 
+  /** Start the CLI in a new terminal; returns { terminalId, launchedAt } for the caller to store. */
   function startLive(conv, { message = null } = {}) {
     if (!terminalManager) throw fail(501, 'Live conversations need the terminal manager')
     const tmux = terminalManager.status()
     if (!tmux.ok) throw fail(400, `Live mode needs tmux on this server: ${tmux.error}`)
     const command = liveCommandLine(conv, { message })
-    liveLaunched.set(conv.id, Date.now())
+    const launchedAt = Date.now()
+    liveLaunched.set(conv.id, launchedAt)
     const session = terminalManager.createSession({
       cwd: conv.agent_path,
       title: `💬 ${conv.title || 'Conversation'}`,
       agentPath: conv.agent_path,
       command,
     })
-    return session.id
+    return { terminalId: session.id, launchedAt: new Date(launchedAt).toISOString() }
   }
 
   async function send(id, text, { kind = 'message' } = {}) {
@@ -379,8 +405,12 @@ export function createConversationService(ctx) {
       liveSent.set(conv.id, { text: body, kind, at: Date.now() })
       conv = await dbCall('noteLiveMessageDb', conv.id, { text: body, kind })
     } else if (conv.mode === 'live') {
-      const terminalId = startLive(conv, { message: outgoing })
-      await dbCall('updateConversationDb', conv.id, { live_terminal_id: terminalId })
+      const ready = await ensureCodexSession(conv)
+      // A Codex chat whose session was just recovered already carries its note.
+      const message = ready === conv ? outgoing : withCodexNote(ready, conv.closing && kind !== 'wrap_up' ? withClosingReminder(body) : body)
+      conv = ready
+      const { terminalId, launchedAt } = startLive(conv, { message })
+      await dbCall('updateConversationDb', conv.id, { live_terminal_id: terminalId, live_launched_at: launchedAt })
       liveSent.set(conv.id, { text: body, kind, at: Date.now() })
       conv = await dbCall('noteLiveMessageDb', conv.id, { text: body, kind })
     } else {
@@ -441,8 +471,9 @@ export function createConversationService(ctx) {
     const conv = await dbCall('getConversationDb', id)
     if (liveRunning(conv)) return { terminal_id: conv.live_terminal_id }
     if (conv.running_turns > 0) throw fail(409, 'A turn is running on this session. Pause it first, or wait for it to finish.')
-    const terminalId = startLive(conv)
-    await dbCall('updateConversationDb', conv.id, { live_terminal_id: terminalId, session_started: true })
+    const ready = await ensureCodexSession(conv)
+    const { terminalId, launchedAt } = startLive(ready)
+    await dbCall('updateConversationDb', conv.id, { live_terminal_id: terminalId, live_launched_at: launchedAt, session_started: true })
     changed(conv.id)
     return { terminal_id: terminalId }
   }
@@ -496,16 +527,41 @@ export function createConversationService(ctx) {
   const resumeCache = new Map() // folder -> { at, list }
   function resumeChoices(conv) {
     const folder = conv.agent_path
-    const key = `${conv.runtime ?? 'claude'}:${folder}`
+    const key = `${conv.id}:${conv.session_id}:${folder}`
     const hit = resumeCache.get(key)
     if (hit && Date.now() - hit.at < 10_000) return hit.list
-    const list = isOpencode(conv) ? [] : isCodex(conv) ? listCodexFolderSessions(folder, { limit: 5, preview: true }) : listFolderSessions(folder, { limit: 5, preview: true })
+    const found = isOpencode(conv) ? [] : isCodex(conv) ? listCodexFolderSessions(folder, { limit: 8, preview: true }) : listFolderSessions(folder, { limit: 5, preview: true })
+    const list = markThisChat(conv, found)
     resumeCache.set(key, { at: Date.now(), list })
+    while (resumeCache.size > 50) resumeCache.delete(resumeCache.keys().next().value)
     return list
   }
 
+  /**
+   * Flag the session that is this chat's own (`this_chat`): for Codex the one carrying the chat's
+   * note (or the stored id), for Claude the stored id. Codex's is kept in the list even when the
+   * folder is busy enough to push it past the first few.
+   */
+  function markThisChat(conv, list) {
+    const own = isCodex(conv)
+      ? (codexSessionResumable(conv.session_id, { conversationId: conv.id, cwd: conv.agent_path }) ? conv.session_id : findCodexConversationSession(conv.id, conv.agent_path))
+      : conv.session_id
+    let out = list.map(s => ({ ...s, this_chat: Boolean(own) && s.session_id === own }))
+    if (own && !out.some(s => s.this_chat) && isCodex(conv)) {
+      const extra = listCodexFolderSessions(conv.agent_path, { limit: 50, preview: true }).find(s => s.session_id === own)
+      if (extra) out = [{ ...extra, this_chat: true }, ...out]
+    }
+    return out.slice(0, 5)
+  }
+
   function liveView(conv, t, claude) {
-    if (!liveRunning(conv)) { liveSent.delete(conv.id); return { pending: null, screen: null, question: null, resume: null } }
+    if (!liveRunning(conv)) {
+      liveSent.delete(conv.id)
+      // The terminal went away unpaused (a crash, a kill): offer the folder's sessions, this chat's
+      // marked, in case Resume can't find the right one on its own.
+      const resume = conv.live_ended_at && !isOpencode(conv) ? resumeChoices(conv) : null
+      return { pending: null, screen: null, question: null, resume }
+    }
     const sent = liveSent.get(conv.id) ?? null
     const lastUserAt = Date.parse(t?.last_user_at ?? '') || 0
     const delivered = sent && lastUserAt >= sent.at - 5_000
@@ -584,11 +640,13 @@ export function createConversationService(ctx) {
     if (conv.running_turns > 0) throw fail(409, 'A turn is running on this chat. Pause it first.')
     conv = await dbCall('updateConversationDb', conv.id, { session_id: sessionId, session_started: true, live_ended_at: null })
     if (liveRunning(conv)) {
-      liveLaunched.set(conv.id, Date.now())
+      const launchedAt = Date.now()
+      liveLaunched.set(conv.id, launchedAt)
       terminalManager.sendText(conv.live_terminal_id, liveCommandLine(conv))
+      conv = await dbCall('updateConversationDb', conv.id, { live_launched_at: new Date(launchedAt).toISOString() })
     } else {
-      const terminalId = startLive(conv)
-      conv = await dbCall('updateConversationDb', conv.id, { live_terminal_id: terminalId })
+      const { terminalId, launchedAt } = startLive(conv)
+      conv = await dbCall('updateConversationDb', conv.id, { live_terminal_id: terminalId, live_launched_at: launchedAt })
     }
     liveSent.delete(conv.id)
     changed(conv.id)

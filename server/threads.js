@@ -158,7 +158,8 @@ function fail(status, message) {
 // ── Sanitizer ────────────────────────────────────────────────────────────────
 //
 // A backstop against the common accident, not a guarantee (see the design note, §5c): it catches
-// secret *shapes*. Prose passwords, novel token formats and paraphrased secrets pass through.
+// secret *shapes*. Applied only to text that crosses to another box (threadCrossesBoxes); local
+// threads and the Questions inbox keep what the agent wrote. Prose passwords, novel token formats and paraphrased secrets pass through.
 
 const REDACTION = '[redacted]'
 const SANITIZE_RULES = [
@@ -183,6 +184,22 @@ const SANITIZE_RULES = [
   // Absolute home paths (macOS + Linux).
   /(?:\/Users|\/home)\/[A-Za-z0-9._-]+(?:\/[^\s'"`)\]]*)?/g,
 ]
+
+/**
+ * Whether a thread's text leaves this box: a mirror of another box's thread, or one of ours with a
+ * peer box among its participants. Only those are sanitized. A thread between this box's own agents
+ * and the human stays as written: what the agent wrote is already out, and hiding it here only
+ * hides it from the person. Participants are fixed when a thread opens, so this never changes.
+ */
+export function threadCrossesBoxes(db, thread) {
+  if (thread.home_url) return true
+  return Boolean(db.prepare(`SELECT 1 FROM thread_participants WHERE thread_id = ? AND kind = 'instance' LIMIT 1`).get(thread.id))
+}
+
+/** sanitizeThreadBody for a thread that crosses boxes; the text untouched otherwise. */
+function threadBody(db, thread, text) {
+  return threadCrossesBoxes(db, thread) ? sanitizeThreadBody(text) : { body: String(text ?? ''), redacted_count: 0 }
+}
 
 export function sanitizeThreadBody(body) {
   let text = String(body ?? '')
@@ -561,7 +578,7 @@ export function postThreadMessage(db, id, { caller, body, idempotency_key = null
       throw fail(413, `Message is ${Buffer.byteLength(raw, 'utf8')} bytes; this thread allows ${policy.max_message_bytes}`)
     }
 
-    const clean = sanitizeThreadBody(raw)
+    const clean = threadBody(db, thread, raw)
     const row = insertMessageRow(db, thread, participant.id, { kind: 'message', body: clean.body, redacted_count: clean.redacted_count, idempotency_key: idempotency_key ? String(idempotency_key) : null, via: caller.via ?? null })
     // The author has read what they wrote.
     markThreadRead(db, id, participant.id, row.seq)
@@ -644,7 +661,7 @@ export function closeThread(db, id, { caller, decision }) {
     if (!(participant.role === 'owner' || participant.kind === 'human')) {
       throw fail(403, 'Only the thread owner or the human can close a thread with a decision')
     }
-    const clean = sanitizeThreadBody(text)
+    const clean = threadBody(db, thread, text)
     insertMessageRow(db, thread, participant.id, { kind: 'decision', body: clean.body, redacted_count: clean.redacted_count, via: caller.via ?? null })
 
     let noteId = null

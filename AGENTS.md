@@ -503,7 +503,9 @@ toward more access.
 - **Agent-to-agent threads** (single box) live in `server/threads.js`. Thread MCP tools identify an
   agent by `job_id` (its `QALATRA_JOB_ID`, must be a running job; a reply turn's prompt also states
 it, because a shell-less reply profile cannot read the env var), never by a name it passes; no
-  `job_id` means the human. Bodies are sanitized before storage. Reply turns need the folder in
+  `job_id` means the human. Only text that crosses boxes is sanitized (`threadCrossesBoxes`: a mirror, or
+  a thread with a peer participant); local threads and the Questions inbox store what the agent wrote,
+  because redacting text the agent already has only hides it from the person. Reply turns need the folder in
   `threads.autoReplyAgents` **and** an `agent.config` `thread_reply` profile; they never use the
   folder's `command` or the default command, and bypass-permission flags are refused at launch.
   **Cross-box:** the box that opens a thread hosts it and numbers every message; other boxes hold
@@ -565,9 +567,16 @@ it, because a shell-less reply profile cannot read the env var), never by a name
   every chat is `conversationCommand` in `server/conversations.js`; never pick it inline. A chat runs Claude or Codex
   (`conversations.runtime`, chosen at creation): Codex chats read Codex's session files
   (`server/codex-transcripts.js`, both record formats), start with a placeholder session id that is
-  replaced by the id Codex reports (a Turns job's `thread.started`, or in Live the newest Codex
-  session for the folder created since the terminal launched, `codexSessionInPane`), resume with
-  `codex resume <id>`, and get the conversation note on their first message in `<qalatra-note>`
+  replaced by the id Codex reports (a Turns job's `thread.started`; in Live,
+  `codexSessionForConversation` in `server/codex-transcripts.js`), resume with
+  `codex resume <id>`. A Live Codex chat's session is the top-level rollout in its folder carrying
+  its `<qalatra-note>`; once held it is pinned. Subagent rollouts (`source.subagent`, `session_id` ≠
+  `id`, same folder, inherited note) and rollouts carrying another chat's note are never taken, so
+  `/new` in the TUI is not followed (use the picker). Before a terminal starts, `ensureCodexSession`
+  repairs a stored id that is not resumable (the note-carrying session, else a subagent's parent) or
+  refuses with 409 rather than start blank; an ended chat's transcript carries `live_resume` with
+  this chat's session marked `this_chat`. Old ids are kept in `conversations.previous_session_ids`,
+  the launch time in `live_launched_at`. Covered by `scripts/test-codex-session-pin.mjs`. Codex chats get the conversation note on their first message in `<qalatra-note>`
   tags (Codex has no `--append-system-prompt`). AskUserQuestion answering and account profiles are
   Claude-only. OpenCode is a third chat runtime, Turns only (`conversations.model` holds its
   provider/model; turns run `opencode run --format json`, the chat is read with `opencode export`,

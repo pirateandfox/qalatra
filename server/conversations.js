@@ -86,6 +86,12 @@ export function ensureConversationSchema(db) {
   tryAlter(db, "ALTER TABLE conversations ADD COLUMN runtime TEXT NOT NULL DEFAULT 'claude'")
   // The model an OpenCode chat runs (provider/model); NULL leaves it to the CLI's own default.
   tryAlter(db, 'ALTER TABLE conversations ADD COLUMN model TEXT')
+  // When the CLI was last started in the chat's Live terminal. A Codex session started since then
+  // may be the one running there; kept on the row so a server restart doesn't move that window.
+  tryAlter(db, 'ALTER TABLE conversations ADD COLUMN live_launched_at TEXT')
+  // Every session id the chat held before its current one, oldest first ([{ session_id, at }],
+  // newest 20), so a wrong switch can be undone and traced.
+  tryAlter(db, 'ALTER TABLE conversations ADD COLUMN previous_session_ids TEXT')
   tryAlter(db, 'ALTER TABLE agent_jobs ADD COLUMN conversation_id TEXT')
   tryAlter(db, "ALTER TABLE agent_jobs ADD COLUMN conversation_kind TEXT")
   // The conversation a task was created in (MCP create_task conversation_id). Not a foreign key:
@@ -280,7 +286,13 @@ export function updateConversation(db, id, patch = {}) {
     const owner = db.prepare('SELECT id FROM conversations WHERE session_id = ? AND id != ?').get(sid, current.id)
     if (owner) throw fail(409, 'That session belongs to another conversation')
     sets.push('session_id = ?'); args.push(sid)
+    let history = []
+    try { history = JSON.parse(current.previous_session_ids || '[]') } catch {}
+    if (!Array.isArray(history)) history = []
+    history.push({ session_id: current.session_id, at: nowIso() })
+    sets.push('previous_session_ids = ?'); args.push(JSON.stringify(history.slice(-20)))
   }
+  if (patch.live_launched_at !== undefined) { sets.push('live_launched_at = ?'); args.push(patch.live_launched_at || null) }
   if (patch.session_started !== undefined) { sets.push('session_started = ?'); args.push(patch.session_started ? 1 : 0) }
   if (patch.auto_title !== undefined && !current.title_chosen) {
     const t = cleanTitle(patch.auto_title)

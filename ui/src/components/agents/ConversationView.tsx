@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import {
   closeConversation, conversationHome, conversationPeer, currentServerInstance, fetchConversationChat, fetchConversationQuestions, fetchConversationQuestionsOn, listTerminalSessions, onQuestionsChanged, openConversationTerminal,
   pauseConversation, reopenConversation, resumeConversationSession, sendConversationMessage, subscribeServerEvents, updateConversation,
-  type ChatItem, type ConversationChat, type DirectoryAgent, type QalatraInstance, type Question, type TerminalSession, type ToolCall,
+  type ChatItem, type ConversationChat, type DirectoryAgent, type QalatraInstance, type Question, type ResumeChoice, type TerminalSession, type ToolCall,
 } from '../../api'
 import AgentAvatar from './AgentAvatar'
 import ChatMarkdown, { LinkedText, type OpenPath } from './ChatMarkdown'
@@ -233,6 +233,33 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
   if (!chat || !conv) return <div className="aw-page"><button type="button" className="aw-back aw-conv-back" onClick={onBack}>‹ {back}</button><div className="aw-empty">Loading…</div></div>
 
   const closed = conv.state === 'closed'
+
+  /** The folder's sessions to resume, this chat's own marked and offered first. */
+  function resumeRows(choices: ResumeChoice[]) {
+    const primary = choices.find(c => c.this_chat)?.session_id ?? choices[0]?.session_id
+    return (
+      <>
+        <span className="aw-small">Resume a session in this folder:</span>
+        {choices.map((s, i) => (
+          <div key={s.session_id} className="aw-resume-row">
+            <div className="aw-resume-main">
+              <div className="aw-resume-title">
+                {s.title ?? 'Untitled session'}
+                {s.this_chat ? <span className="aw-resume-tag">This chat</span> : i === 0 && <span className="aw-resume-tag">Latest</span>}
+              </div>
+              <div className="aw-dim aw-small">{s.account} account · {relativeTime(s.last_activity_at)} · {s.session_id.slice(0, 8)}</div>
+              {s.preview && <div className="aw-resume-preview">{s.preview.role === 'user' ? 'You: ' : ''}{s.preview.text}</div>}
+            </div>
+            <button type="button" className={`aw-btn ${s.session_id === primary ? 'primary' : 'soft'}`} disabled={busy !== null}
+              onClick={() => void act('resume', () => resumeConversationSession(conversationId, s.session_id))}>
+              {busy === 'resume' ? 'Resuming…' : 'Resume'}
+            </button>
+          </div>
+        ))}
+      </>
+    )
+  }
+
   return (
     <div className="aw-conv-page" style={{ '--hue': agent.hue } as CSSProperties}>
       <header className="aw-conv-head">
@@ -378,23 +405,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
                 </span>
                 {chat.live_screen.reason === 'no_claude' && chat.live_resume && chat.live_resume.length > 0 ? (
                   <div className="aw-resume-list">
-                    <span className="aw-small">Resume a session in this folder:</span>
-                    {chat.live_resume.map((s, i) => (
-                      <div key={s.session_id} className="aw-resume-row">
-                        <div className="aw-resume-main">
-                          <div className="aw-resume-title">
-                            {s.title ?? 'Untitled session'}
-                            {i === 0 && <span className="aw-resume-tag">Latest</span>}
-                          </div>
-                          <div className="aw-dim aw-small">{s.account} account · {relativeTime(s.last_activity_at)} · {s.session_id.slice(0, 8)}</div>
-                          {s.preview && <div className="aw-resume-preview">{s.preview.role === 'user' ? 'You: ' : ''}{s.preview.text}</div>}
-                        </div>
-                        <button type="button" className={`aw-btn ${i === 0 ? 'primary' : 'soft'}`} disabled={busy !== null}
-                          onClick={() => void act('resume', () => resumeConversationSession(conversationId, s.session_id))}>
-                          {busy === 'resume' ? 'Resuming…' : 'Resume'}
-                        </button>
-                      </div>
-                    ))}
+                    {resumeRows(chat.live_resume)}
                     <details className="aw-resume-screen">
                       <summary className="aw-dim aw-small">What the terminal shows</summary>
                       <pre>{chat.live_screen.text}</pre>
@@ -439,6 +450,12 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
                   sending a message.
                 </span>
                 <button type="button" className="aw-btn soft aw-self-start" disabled={busy === 'terminal'} onClick={() => void showTerminal()}>Resume</button>
+                {chat.live_resume && chat.live_resume.length > 0 && (
+                  <details className="aw-resume-list" open={!chat.live_resume.some(r => r.this_chat)}>
+                    <summary className="aw-dim aw-small">Resume a different session</summary>
+                    {resumeRows(chat.live_resume)}
+                  </details>
+                )}
               </div>
             )}
           </div>

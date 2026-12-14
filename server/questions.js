@@ -17,7 +17,6 @@
 
 import { randomUUID } from 'crypto'
 import path from 'path'
-import { sanitizeThreadBody } from './threads.js'
 
 export const QUESTION_STATUSES = ['open', 'answered', 'withdrawn']
 export const ANSWER_TYPES = ['single_choice', 'multi_choice', 'free_text', 'message_approval']
@@ -164,7 +163,10 @@ function clean(text, max, field) {
   if (text === undefined || text === null) return { body: null, redacted_count: 0 }
   const s = String(text).trim()
   if (s.length > max) throw fail(400, `${field} is ${s.length} characters; the limit is ${max}`)
-  return sanitizeThreadBody(s)
+  // Stored as written. A question goes from an agent on this box to the person, never to another
+  // box: the agent already has whatever it wrote, so redacting here only hid paths and links from
+  // the one reader who needs them. Cross-box thread messages are still sanitized (threads.js).
+  return { body: s, redacted_count: 0 }
 }
 
 function normalizeOptions(options, answerType) {
@@ -184,7 +186,7 @@ function normalizeOptions(options, answerType) {
     if (seen.has(id)) throw fail(400, `Duplicate option id "${id}"`)
     seen.add(id)
     const description = o.description ? String(o.description).trim().slice(0, MAX_OPTION_LABEL) : null
-    return { id, label: sanitizeThreadBody(label).body, ...(description ? { description: sanitizeThreadBody(description).body } : {}) }
+    return { id, label, ...(description ? { description } : {}) }
   })
 }
 
@@ -219,7 +221,7 @@ function field(value, max, name) {
 /**
  * The message a message_approval question is about: { channel, channel_label, send_as, link,
  * thread: [{ from, at, subject, text }] oldest first, draft: { to, cc, subject, body } }.
- * Every text is sanitized like any question text; the draft body is required.
+ * Every text is checked like any question text; the draft body is required.
  */
 export function normalizeMessage(message) {
   if (!message || typeof message !== 'object' || Array.isArray(message)) throw fail(400, 'message_approval questions need a message: { channel, thread, draft: { body } }')

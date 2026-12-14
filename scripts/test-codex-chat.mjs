@@ -15,7 +15,7 @@ import {
   conversationCommand, DEFAULT_AGENT_COMMAND, DEFAULT_CODEX_COMMAND,
 } from '../server/conversations.js'
 import {
-  readCodexTranscript, findCodexTranscript, listCodexFolderSessions, newestCodexSessionSince, summarizeCommand, _resetCodexCache,
+  readCodexTranscript, findCodexTranscript, listCodexFolderSessions, codexSessionForConversation, summarizeCommand, _resetCodexCache,
 } from '../server/codex-transcripts.js'
 import { liveCommandFor } from '../server/conversation-service.js'
 import { commandHasPlaceholder } from '../server/workers.js'
@@ -112,14 +112,15 @@ writeRollout('0199ffff-0000-7000-8000-000000000001', '10', [ev('2026-12-10T15:00
 
   // A session file created after the terminal launched is the one it runs; older ones are not.
   const launched = Date.now()
-  assert.equal(newestCodexSessionSince(folder, launched + 60_000, { homes }), null)
+  const find = (cwd, since) => codexSessionForConversation({ conversationId: 'conv-x', cwd, since }, { homes })
+  assert.equal(find(folder, launched + 60_000), null)
   const fresh = '0199abcd-0000-7000-8000-000000000002'
   const day = String(new Date().getDate()).padStart(2, '0')
   const dir = path.join(home, 'sessions', String(new Date().getFullYear()), String(new Date().getMonth() + 1).padStart(2, '0'), day)
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(path.join(dir, `rollout-x-${fresh}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id: fresh, cwd: folder, timestamp: new Date().toISOString() } }) + '\n')
-  assert.equal(newestCodexSessionSince(folder, launched, { homes }), fresh)
-  assert.equal(newestCodexSessionSince(path.join(tmp, 'other'), launched, { homes }), null, 'another folder’s new session is not ours')
+  assert.equal(find(folder, launched), fresh)
+  assert.equal(find(path.join(tmp, 'other'), launched), null, 'another folder’s new session is not ours')
 }
 
 // ── Rows, command choice, turns ──

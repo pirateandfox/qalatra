@@ -122,8 +122,10 @@ assert.equal(threadSettings({ threads: { enabled: false } }).enabled, false)
   assert.equal(r.next_since_seq, 2)
 
   const m2 = postThreadMessage(db, id, { caller: shi, body: 'In advance — see /home/shi/contracts/moceanic.pdf' })
-  assert.equal(m2.message.redacted_count, 1)
-  assert.ok(!m2.message.body.includes('/home/shi'))
+  // A thread among this box's own agents is stored as written; only cross-box ones are sanitized
+  // (test-thread-peers.mjs).
+  assert.equal(m2.message.redacted_count, 0)
+  assert.ok(m2.message.body.includes('/home/shi/contracts/moceanic.pdf'))
 
   // Briefing sees unread for the human.
   assert.equal(threadBriefing(db).open_with_unread.find(t => t.id === id).unread, 3)

@@ -65,10 +65,14 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   assert.equal(q.recommendation, 'a', 'recommendation by label is stored as the option id')
   assert.equal(q.verified, true)
 
-  // Secrets in text are redacted before storage.
-  const s = askQuestion(db, { asker, title: 'Use this key?', context: 'API_TOKEN=supersecretvalue' })
-  assert.ok(!getQuestion(db, s.id).context.includes('supersecretvalue'))
-  assert.ok(s.redacted_count >= 1)
+  // Text is stored as written: paths, ids and links stay usable (the agent already has them).
+  const specPath = '/Users/justinhandley/IdeaProjects/projects/qalatra/specs/2026-12-14-codex-conversation-resume-after-crash.md'
+  const s = askQuestion(db, { asker, title: 'Read the spec?', context: `Spec: ${specPath}\nSession 01a26f46-9fb8-79b3-8c66-c86318d3fbd6\nAPI_TOKEN=supersecretvalue`, answer_type: 'single_choice', options: [{ label: `Open ${specPath}` }, { label: 'Later' }] })
+  assert.ok(getQuestion(db, s.id).context.includes(specPath), 'an absolute path survives')
+  assert.ok(getQuestion(db, s.id).context.includes('01a26f46-9fb8-79b3-8c66-c86318d3fbd6'))
+  assert.ok(getQuestion(db, s.id).context.includes('supersecretvalue'), 'no redaction in the local inbox')
+  assert.equal(getQuestion(db, s.id).options[0].label, `Open ${specPath}`)
+  assert.equal(s.redacted_count, 0)
 
   // Idempotency: same key, same folder → same question.
   const k1 = askQuestion(db, { asker, title: 'Loop q', idempotency_key: 'iter-7' })

@@ -118,13 +118,19 @@ async function main() {
   fs.writeFileSync(argsLog, '')
 
   const tmuxDir = fs.mkdtempSync('/tmp/qalatra-e2e-tmux-') // short: tmux socket paths are length-limited
+  // tmux obeys $TMUX ahead of TMUX_TMPDIR. Run from inside a tmux pane (a Qalatra terminal), every
+  // tmux call here, `kill-server` included, would hit the user's own tmux server and kill their
+  // terminals. Never pass it on.
+  const baseEnv = { ...process.env }
+  delete baseEnv.TMUX
+  delete baseEnv.TMUX_PANE
   const apiPort = await freePort()
   const mcpPort = await freePort()
   const child = spawn(process.execPath, ['server/index.js'], {
     cwd: ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {
-      ...process.env,
+      ...baseEnv,
       HOME: home,
       // A tmux server of its own: a terminal started on the user's running tmux server gets that
       // server's environment (real HOME, none of the FAKE_* settings), not this test server's.
@@ -356,7 +362,7 @@ async function main() {
       const reserved = gate.session_id
       const term = (await api(`/conversations/${gate.id}`)).conversation.live_terminal_id
       const tmuxName = `qalatra_${term.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 48)}`
-      const tmux = (cmd, args) => spawnSync(cmd, args, { env: { ...process.env, TMUX_TMPDIR: tmuxDir } })
+      const tmux = (cmd, args) => spawnSync(cmd, args, { env: { ...baseEnv, TMUX_TMPDIR: tmuxDir } })
       tmux('tmux', ['send-keys', '-t', tmuxName, 'C-c'])
       await new Promise(r => setTimeout(r, 500))
       tmux('tmux', ['send-keys', '-t', tmuxName, `${NODE} ${tui}`, 'C-m'])
@@ -384,7 +390,7 @@ async function main() {
     child.kill('SIGTERM')
     await new Promise(r => setTimeout(r, 300))
     fs.rmSync(tmp, { recursive: true, force: true })
-    spawnSync('tmux', ['kill-server'], { env: { ...process.env, TMUX_TMPDIR: tmuxDir }, stdio: 'ignore' })
+    spawnSync('tmux', ['kill-server'], { env: { ...baseEnv, TMUX_TMPDIR: tmuxDir }, stdio: 'ignore' })
     fs.rmSync(tmuxDir, { recursive: true, force: true })
   }
 }

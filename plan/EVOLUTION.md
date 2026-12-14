@@ -1,5 +1,33 @@
 # Qalatra — Evolution Notes
 
+## Redaction only where text leaves the box (2026-12-14)
+
+Question cards were run through the cross-box thread sanitizer, which also blanks absolute home
+paths, so a card's spec path showed as `[redacted]` and couldn't be opened. Redacting on this box
+protects nothing: the agent already wrote the text. Now only cross-box threads (a mirror, or a
+thread with a peer box among its participants) are sanitized; local threads and questions are
+stored as written. Covered by test-questions (a spec path, a UUID and a token-shaped line survive)
+and test-threads; test-thread-peers still checks cross-box sanitizing.
+
+## A Live Codex chat keeps its own session after a crash (2026-12-14)
+
+After a Mac crash a long Live Codex chat resumed a small subagent thread instead of the
+conversation. Qalatra can't hand Codex a session id, so it took "the newest Codex session in the
+folder since launch" as the chat's, and Codex subagents (and other Codex chats) write sessions in
+the same folder. Every chat view wrote that guess into `session_id`, so the id drifted to a subagent.
+
+- `codexSessionForConversation` replaces `newestCodexSessionSince`: only top-level sessions count,
+  sessions carrying another chat's `<qalatra-note>` never do, and a session carrying this chat's note
+  is pinned.
+- `ensureCodexSession` checks the stored id before any terminal starts; a subagent's or another
+  chat's id is replaced by the chat's note-carrying session (else the subagent's parent), and if
+  none is found it refuses instead of silently starting blank.
+- The "terminal ended" banner now offers the folder's sessions with this chat's marked; the picker
+  leaves subagents out.
+- New columns: `previous_session_ids` (history of every switch), `live_launched_at` (survives restarts).
+- `scripts/test-conversation-e2e.mjs` no longer passes `$TMUX` on: run from inside a Qalatra
+  terminal, its `tmux kill-server` was killing the user's real tmux server.
+
 ## Chat drafts are kept (2026-12-12)
 
 Text typed into a chat's message box was lost on leaving the chat. ChatComposer now keeps the

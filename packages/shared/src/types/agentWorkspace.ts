@@ -211,7 +211,10 @@ export interface ConversationChat {
   live_screen?: { reason: 'no_claude' | 'not_started' | 'not_received' | 'prompt'; text: string } | null
   /** An AskUserQuestion the Live terminal is waiting on; answer with answerConversationPrompt. */
   live_question?: LiveQuestion | null
-  /** Claude exited in the Live terminal: the folder's recent sessions, any account, newest first. */
+  /**
+   * Claude exited in the Live terminal, or the terminal ended unpaused: the folder's recent
+   * sessions, any account, newest first, with this chat's own session marked `this_chat`.
+   */
   live_resume?: ResumeChoice[] | null
 }
 
@@ -237,6 +240,8 @@ export interface ResumeChoice {
   account: string
   config_dir: string
   preview: { role: 'user' | 'assistant'; text: string } | null
+  /** The session this chat holds (Codex: the one carrying this chat's note). */
+  this_chat?: boolean
 }
 
 export interface FolderSession {
