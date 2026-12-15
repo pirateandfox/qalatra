@@ -44,7 +44,7 @@
     "test:agent-prompt": "node scripts/test-agent-prompt.mjs",
     "test:habit-history": "node scripts/test-habit-history.mjs",
     "test:threads": "node scripts/test-threads.mjs",
-    "test:questions": "node scripts/test-questions.mjs",
+    "test:questions": "node scripts/test-questions.mjs && node scripts/test-question-relay-e2e.mjs",
     "test:desktop": "node scripts/test-desktop-bridge.mjs",
     "test:conversations": "node scripts/test-conversations.mjs && node scripts/test-codex-chat.mjs && node scripts/test-codex-session-pin.mjs && node scripts/test-opencode-chat.mjs && node scripts/test-conversation-close-watch.mjs && node scripts/test-conversation-live-ended.mjs && node scripts/test-conversation-live-question.mjs && node scripts/test-conversation-e2e.mjs && node scripts/test-add-agent.mjs",
     "test:agent-profiles": "node scripts/test-agent-profiles.mjs",

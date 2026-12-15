@@ -472,5 +472,8 @@ export function answerDeliveryMessage(question) {
   const parts = []
   if (a.labels?.length) parts.push(a.labels.join(', '))
   if (a.text) parts.push(a.text)
-  return `Answer to your question “${question.title}” (question ${question.id}): ${parts.join(' — ') || '(no text)'}`
+  const head = `Answer to your question “${question.title}” (question ${question.id}): ${parts.join(' — ') || '(no text)'}`
+  // Relayed by another agent (answer_question): say who, and quote the human's own words.
+  const by = typeof question.answered_by === 'string' && question.answered_by.startsWith('relay:') ? question.answered_by.slice(6) : null
+  return by && a.relayed_from ? `${head}\n\nRelayed by ${by} for the human, who said: “${a.relayed_from}”` : head
 }

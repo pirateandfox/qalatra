@@ -12,7 +12,10 @@ import {
   listQuestions,
   getAnswers,
   withdrawQuestion,
+  relayAnswer,
+  getQuestion,
 } from '../../server/questions.js';
+import { askParent } from '../parent.js';
 
 const IDENTITY = {
   job_id: {
@@ -105,6 +108,27 @@ export const toolDefs = [
         blocking: { type: 'boolean', description: 'Does this stop work you would otherwise do? Default true. Blocking questions sort first.' },
         task_id: { type: 'string', description: 'Optional Qalatra task this question is about.' },
         idempotency_key: { type: 'string', description: 'Optional. Asking again with the same key returns the existing question instead of a duplicate — use it in loops that may retry.' },
+        requires_human: { type: 'boolean', description: 'Default false. Set true when the answer is the human\'s own go-ahead for a privileged action (anything a gate acts on): another agent then cannot answer it with answer_question, only the human can, in the inbox.' },
+      },
+    },
+  },
+  {
+    name: 'answer_question',
+    description: [
+      'Answer another agent\'s open question on the human\'s behalf, when the human has given you the answer in chat.',
+      'Pass the human\'s words verbatim as relayed_from; they are stored and shown on the card, and the asking agent is woken exactly as if the human had answered in the inbox.',
+      'Refused for message approvals and for anything marked as needing the human (requires_human); those the human answers themselves. Also refused for your own questions and for questions that are no longer open.',
+      'Find the question id and its options with list_questions.',
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      required: ['question_id', 'relayed_from'],
+      properties: {
+        ...IDENTITY,
+        question_id: { type: 'string' },
+        choices: { type: 'array', items: { type: 'string' }, description: 'Option ids (labels accepted) for single_choice / multi_choice questions.' },
+        text: { type: 'string', description: 'The free-text answer, or a note that goes with the choice.' },
+        relayed_from: { type: 'string', description: 'The human\'s instruction exactly as they said it to you in chat (e.g. "1: approve, 2: yes, 3: clear the assignee"). Required; never paraphrase.' },
       },
     },
   },
@@ -174,12 +198,36 @@ export const handlers = {
       idempotency_key: args.idempotency_key ?? null,
       message: args.message ?? null,
       replaces: args.replaces ?? null,
+      requires_human: !!args.requires_human,
     });
     return {
       question_id: q.id,
       status: q.status,
       options: q.options,
       next: 'Carry on with unblocked work. Call get_answers at the top of each loop iteration to collect the answer.',
+    };
+  },
+
+  async answer_question(args, { caller } = {}) {
+    const db = openDb();
+    const answered = relayAnswer(db, args.question_id, {
+      relayer: asker(db, args, caller),
+      choices: args.choices ?? [],
+      text: args.text ?? null,
+      relayed_from: args.relayed_from,
+    });
+    // Delivering into a chat and waking a task run in Qalatra Server, as for the owner's own answer.
+    const done = await askParent({ type: 'qalatra:question-answered', id: answered.id });
+    const question = getQuestion(db, answered.id);
+    return {
+      question_id: question.id,
+      status: question.status,
+      answer: question.answer,
+      answered_by: question.answered_by,
+      answered_at: question.answered_at,
+      delivered: !!done?.delivered,
+      woke_task: !!done?.woke_task,
+      ...(done && !done.error ? {} : { note: done?.error ? `Recorded, but the server could not hand it on: ${done.error}. The asker can still read it with get_answers.` : 'Recorded. The server did not confirm delivery; the asker can still read it with get_answers.' }),
     };
   },
 
@@ -211,6 +259,7 @@ export const handlers = {
         id: q.id, agent: q.agent_name, agent_path: q.agent_path, title: q.title, answer_type: q.answer_type,
         options: q.options, recommendation: q.recommendation, blocking: q.blocking, status: q.status,
         answer: q.answer, task_id: q.task_id, created_at: q.created_at, answered_at: q.answered_at,
+        ...(q.requires_human ? { requires_human: true } : {}),
       })),
     };
   },

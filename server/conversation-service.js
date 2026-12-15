@@ -691,7 +691,9 @@ export function createConversationService(ctx) {
       answer: {
         labels: Array.isArray(answer.labels) ? answer.labels.map(String).slice(0, 50) : [],
         text: typeof answer.text === 'string' ? answer.text : null,
+        relayed_from: typeof answer.relayed_from === 'string' ? answer.relayed_from.slice(0, 8000) : null,
       },
+      answered_by: typeof question.answered_by === 'string' ? question.answered_by.slice(0, 100) : null,
     }))
   }
 

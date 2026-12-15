@@ -108,7 +108,10 @@ export interface Question {
   default_if_unanswered: string | null
   blocking: boolean
   status: QuestionStatus
-  answer: { choices: string[]; labels: string[]; text: string | null; message_text?: string | null } | null
+  /** relayed_from: the human's words, verbatim, when an agent relayed the answer (answered_by `relay:<agent>`). */
+  answer: { choices: string[]; labels: string[]; text: string | null; message_text?: string | null; relayed_from?: string | null } | null
+  /** Only the human may answer it: answer_question refuses to relay one. */
+  requires_human?: boolean
   /** message_approval only. */
   message?: ApprovalMessage | null
   /** How many drafts a message_approval has had (1 for the first). */

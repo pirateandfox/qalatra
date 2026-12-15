@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import Database from 'better-sqlite3'
 import {
   ensureQuestionSchema, resolveQuestionAsker, askQuestion, listQuestions, getQuestion,
-  countOpenQuestions, answerQuestion, withdrawQuestion, getAnswers, taskToWake,
+  countOpenQuestions, answerQuestion, withdrawQuestion, getAnswers, taskToWake, relayAnswer,
 } from '../server/questions.js'
 import { answerDeliveryMessage } from '../server/conversations.js'
 import { callerFromHeaders, withCaller } from '../mcp/caller.js'
@@ -333,6 +333,74 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
     const q = ask(); answerQuestion(db, q.id, { choices: ['Yes'] })
     assert.match(taskToWake(db, q.id).reason, re)
   }
+}
+
+// ── Relaying the human's answer (MCP answer_question) ────────────────────────
+{
+  const db = new Database(':memory:')
+  db.exec(`
+    CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT, status TEXT, agent_path TEXT, orchestrator TEXT);
+    CREATE TABLE agents (path TEXT PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE agent_jobs (id TEXT PRIMARY KEY, agent_path TEXT NOT NULL, status TEXT NOT NULL, task_id TEXT, session_id TEXT);
+  `)
+  ensureQuestionSchema(db)
+  db.prepare(`INSERT INTO agents VALUES ('/w/wisp', 'Wisp'), ('/home/me/shi', 'Shi')`).run()
+  db.prepare(`INSERT INTO tasks VALUES ('t1', 'Tidy Asana', 'active', '/w/wisp', NULL)`).run()
+  db.prepare(`INSERT INTO agent_jobs VALUES ('job1', '/w/wisp', 'running', 't1', 'sess-1')`).run()
+  const wisp = resolveQuestionAsker(db, { job_id: 'job1' })
+  const shi = resolveQuestionAsker(db, { agent: '/home/me/shi' })
+  const said = '1: approve … 2: yes … 3: clear the assignee'
+  const choice = () => askQuestion(db, { asker: wisp, title: 'Approve the cleanup?', answer_type: 'single_choice', options: [{ id: 'a', label: 'Approve' }, { id: 'b', label: 'Hold' }], task_id: 't1' })
+
+  // A choice relayed after the asking run ended: answered in the human's name, task woken, asker gets it.
+  const q = choice()
+  db.prepare(`UPDATE agent_jobs SET status = 'done'`).run()
+  const answered = relayAnswer(db, q.id, { relayer: shi, choices: ['a'], text: 'go ahead', relayed_from: `  ${said} ` })
+  assert.equal(answered.status, 'answered')
+  assert.equal(answered.answered_by, 'relay:Shi')
+  assert.deepEqual([answered.answer.choices, answered.answer.labels, answered.answer.text, answered.answer.relayed_from], [['a'], ['Approve'], 'go ahead', said])
+  const wake = taskToWake(db, q.id)
+  assert.equal(wake.task_id, 't1')
+  assert.match(answerDeliveryMessage(wake.question), /Approve — go ahead[\s\S]*Relayed by Shi for the human, who said: “1: approve/)
+  const got = getAnswers(db, { asker: wisp })
+  assert.equal(got.answers.length, 1)
+  assert.equal(got.answers[0].relayed_by, 'Shi')
+  assert.equal(got.answers[0].answer.relayed_from, said)
+  // The owner's own answers carry neither.
+  const own = choice(); answerQuestion(db, own.id, { choices: ['b'] })
+  const ownGot = getAnswers(db, { asker: wisp }).answers.find(a => a.id === own.id)
+  assert.equal(ownGot.relayed_by, undefined); assert.equal(ownGot.answer.relayed_from, undefined)
+  assert.equal(getQuestion(db, own.id).answered_by, 'human')
+
+  // The human's words are required, and the answer itself is still validated.
+  throwsStatus(() => relayAnswer(db, choice().id, { relayer: shi, choices: ['a'], relayed_from: '  ' }), 400, /relayed_from/)
+  throwsStatus(() => relayAnswer(db, choice().id, { relayer: shi, choices: ['z'], relayed_from: said }), 400, /not one of/)
+  throwsStatus(() => relayAnswer(db, choice().id, { relayer: null, choices: ['a'], relayed_from: said }), 400, /Identify/)
+
+  // A message approval is the human's go-ahead to send: never relayed, stays open.
+  const approval = askQuestion(db, { asker: wisp, title: 'Reply to Marco?', message: { channel: 'email', draft: { body: 'Sounds good.' } } })
+  throwsStatus(() => relayAnswer(db, approval.id, { relayer: shi, choices: ['send'], relayed_from: 'send it' }), 403, /Message approvals/)
+  assert.equal(getQuestion(db, approval.id).status, 'open')
+
+  // Marked as needing the human: refused, stays open.
+  const gated = askQuestion(db, { asker: wisp, title: 'Run the deploy?', answer_type: 'single_choice', options: ['Yes', 'No'], requires_human: true })
+  assert.equal(gated.requires_human, true)
+  assert.equal(choice().requires_human, false)
+  throwsStatus(() => relayAnswer(db, gated.id, { relayer: shi, choices: ['Yes'], relayed_from: 'yes' }), 403, /needing the human/)
+  assert.equal(getQuestion(db, gated.id).status, 'open')
+
+  // Your own question: refused, by folder or by job.
+  const mine = choice()
+  throwsStatus(() => relayAnswer(db, mine.id, { relayer: resolveQuestionAsker(db, { agent: '/w/wisp' }), choices: ['a'], relayed_from: said }), 403, /asked this question/)
+  throwsStatus(() => relayAnswer(db, mine.id, { relayer: { ...shi, job_id: 'job1' }, choices: ['a'], relayed_from: said }), 403, /asked this question/)
+  assert.equal(getQuestion(db, mine.id).status, 'open')
+
+  // Already answered (or withdrawn): refused, the answer unchanged.
+  throwsStatus(() => relayAnswer(db, q.id, { relayer: shi, choices: ['b'], relayed_from: 'actually hold' }), 409, /answered/)
+  assert.deepEqual(getQuestion(db, q.id).answer.choices, ['a'])
+  const gone = choice(); withdrawQuestion(db, gone.id, {})
+  throwsStatus(() => relayAnswer(db, gone.id, { relayer: shi, choices: ['a'], relayed_from: said }), 409, /withdrawn/)
+  throwsStatus(() => relayAnswer(db, 'nope', { relayer: shi, choices: ['a'], relayed_from: said }), 404)
 }
 
 console.log('test-questions: all passed')

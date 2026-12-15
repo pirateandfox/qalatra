@@ -13,7 +13,7 @@ import { deleteAttachment, listAttachments, readAttachmentContent, uploadAttachm
 import { applyPendingRestore, runBackup } from './backups.js'
 import { fileExists, findInheritedStyle, listDirectory, listWorkspaceRoots, readTextFile, resolveAllowedPath, writeFolderStyle, writeTextFile, writeUserStyle } from './files.js'
 import { applyCors, parseBody, parseRawBody, sendBinary, sendJson, streamFile } from './http.js'
-import { handleThreadPeer, handleV1 } from './v1.js'
+import { finishAnsweredQuestion, handleThreadPeer, handleV1 } from './v1.js'
 import { startBackgroundWorkers, killRunningAgentProcesses, leaveAgentRunsForRestart } from './workers.js'
 import { createConversationService, terminalStartCommand } from './conversation-service.js'
 import { startIntegrations } from './integrations/index.js'
@@ -113,6 +113,9 @@ function scheduleMcpRestart() {
   }, delay)
 }
 
+// Set once the request context exists: finishes an answer the MCP child recorded (answer_question).
+let onMcpQuestionAnswered = null
+
 function startMcpServer() {
   if (!START_MCP || shuttingDown || mcpProcess || mcpRestartTimer) return
   const entry = path.join(ROOT, 'mcp', 'http-server-entry.cjs')
@@ -143,6 +146,14 @@ function startMcpServer() {
       mcpLastError = null
       mcpConsecutiveStartFailures = 0
       console.log(`[server] MCP child ${child.pid} confirmed listening on ${message.host}:${message.port}`)
+    } else if (message.type === 'qalatra:question-answered') {
+      // MCP answer_question recorded a relayed answer; deliver it or wake its task as the owner's
+      // own answer route does, then tell the tool what happened.
+      const reply = result => { try { if (child.connected) child.send({ type: 'qalatra:question-answered:result', reqId: message.reqId, ...result }) } catch {} }
+      if (!onMcpQuestionAnswered || typeof message.id !== 'string') { reply({ error: 'server not ready' }); return }
+      onMcpQuestionAnswered(message.id)
+        .then(r => reply({ delivered: r.delivered, woke_task: r.woke_task }))
+        .catch(err => reply({ error: err.message }))
     } else if (message.type === 'qalatra:mcp-bind-error') {
       reportedFailure = `${message.code || 'bind error'} on ${message.host}:${message.port}`
       mcpLastError = reportedFailure
@@ -266,6 +277,7 @@ async function main() {
   const terminalManager = createTerminalManager({ dataDir: DATA_DIR, loadSettings })
   ctx.terminalManager = terminalManager
   ctx.conversations = createConversationService(ctx)
+  onMcpQuestionAnswered = id => finishAnsweredQuestion(ctx, id)
   const boxWebProxy = createBoxWebProxy()
   const accessLog = createRemoteAccessLog(DATA_DIR)
   const desktop = createDesktopBridge({ loadSettings, accessLog })

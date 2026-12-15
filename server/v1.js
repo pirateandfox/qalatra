@@ -138,6 +138,43 @@ export async function handleThreadPeer(req, url, ctx, peerName, { parseBody }) {
   return null
 }
 
+
+/**
+ * What follows an answer, however it was given (the owner's tap here, or an agent relaying the
+ * human's words through MCP answer_question, which reaches this over the MCP child's IPC):
+ * asked from a conversation that's still open, the answer goes straight into it; asked by an agent
+ * working a task whose run has ended, the answer wakes the task. Returns the question as it now
+ * stands, and whether it was delivered into a chat or woke a task.
+ */
+export async function finishAnsweredQuestion(ctx, id, answered = null) {
+  let question = answered ?? await ctx.dbCall('getQuestionDb', id)
+  let delivered = false
+  let wokeTask = false
+  try {
+    if (await ctx.conversations?.deliverAnswer(question)) {
+      delivered = true
+      question = await ctx.dbCall('getQuestionDb', id)
+    }
+  } catch (err) {
+    console.error(`[questions] could not deliver answer ${id} into its conversation: ${err.message}`)
+  }
+  if (!question.delivered_at) {
+    try {
+      const woke = await ctx.dbCall('wakeTaskForAnswerDb', id)
+      if (woke?.woke) {
+        wokeTask = true
+        question = await ctx.dbCall('getQuestionDb', id)
+        void wakeAgentJobs()
+        ctx.notify?.({ type: 'task:changed', taskId: question.task_id })
+      }
+    } catch (err) {
+      console.error(`[questions] could not wake the task for answer ${id}: ${err.message}`)
+    }
+  }
+  ctx.notify?.({ type: 'question:changed', questionId: id })
+  return { question, delivered, woke_task: wokeTask }
+}
+
 export async function handleV1(req, url, ctx, { parseBody }) {
   if (!url.pathname.startsWith('/api/v1')) return null
 
@@ -512,28 +549,8 @@ export async function handleV1(req, url, ctx, { parseBody }) {
     if (!action && method === 'GET') return data('question', await ctx.dbCall('getQuestionDb', id))
     if (action === 'answer' && method === 'POST') {
       const body = await parseBody(req)
-      let answered = await ctx.dbCall('answerQuestionDb', id, { choices: body.choices ?? [], text: body.text ?? null })
-      // Asked from a conversation that's still open: the answer goes straight into it.
-      try {
-        if (await ctx.conversations?.deliverAnswer(answered)) answered = await ctx.dbCall('getQuestionDb', id)
-      } catch (err) {
-        console.error(`[questions] could not deliver answer ${id} into its conversation: ${err.message}`)
-      }
-      // Asked by an agent working a task, which may have ended its run: the answer wakes the task.
-      if (!answered.delivered_at) {
-        try {
-          const woke = await ctx.dbCall('wakeTaskForAnswerDb', id)
-          if (woke?.woke) {
-            answered = await ctx.dbCall('getQuestionDb', id)
-            void wakeAgentJobs()
-            ctx.notify?.({ type: 'task:changed', taskId: answered.task_id })
-          }
-        } catch (err) {
-          console.error(`[questions] could not wake the task for answer ${id}: ${err.message}`)
-        }
-      }
-      ctx.notify?.({ type: 'question:changed', questionId: id })
-      return data('question', answered)
+      const answered = await ctx.dbCall('answerQuestionDb', id, { choices: body.choices ?? [], text: body.text ?? null })
+      return data('question', (await finishAnsweredQuestion(ctx, id, answered)).question)
     }
     // The app typed this answer into a chat running on another server (a laptop copy): record it
     // as delivered here, where the question lives.

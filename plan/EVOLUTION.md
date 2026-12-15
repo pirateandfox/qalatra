@@ -1,5 +1,29 @@
 # Qalatra — Evolution Notes
 
+## Agents can relay the human's answer to a question (2026-12-14)
+
+Shi manages the fleet over MCP, and box agents ask the human through `ask_question`. When the human
+answered in chat with Shi ("approve 1, yes on 2"), nothing could record it: the MCP had no answering
+tool and the tunnels only forward `/mcp`, so the human still opened each box's inbox and tapped.
+
+- New MCP tool `answer_question` (`mcp/tools/questions.js`) over `relayAnswer` in
+  `server/questions.js`. It needs the human's words verbatim (`relayed_from`, stored on the answer)
+  and records `answered_by = relay:<agent>`. `get_answers` returns `relayed_by`, and the follow-up
+  message typed into a chat or a woken task quotes the human.
+- The same post-answer path as the owner's tap: `finishAnsweredQuestion` in `server/v1.js` (deliver
+  into the asking chat, else wake the task). The MCP child reaches it over its IPC channel
+  (`mcp/parent.js` → `qalatra:question-answered` in `server/index.js`), and the tool reports
+  `delivered` / `woke_task`.
+- Refused, with nothing changed: message approvals, questions asked with `requires_human: true` (new
+  column and `ask_question` flag, for any card whose answer is the human's go-ahead for a privileged
+  action), questions that are not open, and the relaying agent's own questions.
+- The card reads "Answered by Shi for you" with the human's words quoted under it.
+- Not solved: any agent with full MCP access to a box can relay an answer to any of that box's
+  other questions. The refusals are the safety line, so a card that gates something must set
+  `requires_human`.
+
+Covered by test-questions and the new `scripts/test-question-relay-e2e.mjs` (real server + MCP child).
+
 ## Redaction only where text leaves the box (2026-12-14)
 
 Question cards were run through the cross-box thread sanitizer, which also blanks absolute home

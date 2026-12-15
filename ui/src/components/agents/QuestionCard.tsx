@@ -153,15 +153,27 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
           {q.status === 'withdrawn'
             ? 'Withdrawn'
             : <>✓ {answerSummary(q)} · {q.delivered_at ? 'delivered' : 'waiting for the agent to pick it up'}</>}
+          {q.status === 'answered' && q.answer?.relayed_from && (
+            <blockquote className="aw-relayed-from" aria-label="What you said">“{q.answer.relayed_from}”</blockquote>
+          )}
         </div>
       )}
     </article>
   )
 }
 
+/** The agent that relayed the answer for the owner (answer_question), or null. */
+function relayedBy(q: Question): string | null {
+  const by = q.answered_by
+  return by?.startsWith('relay:') ? by.slice(6) || 'an agent' : null
+}
+
 function answerSummary(q: Question): string {
   const a = q.answer
-  if (!a) return 'Answered'
+  const relay = relayedBy(q)
+  if (!a) return relay ? `Answered by ${relay} for you` : 'Answered'
   const parts = [a.labels?.join(', '), a.text].filter(Boolean)
-  return parts.length ? `You answered “${parts.join(' — ')}”` : 'Answered'
+  const what = parts.length ? ` “${parts.join(' — ')}”` : ''
+  if (relay) return `Answered by ${relay} for you${what}`
+  return parts.length ? `You answered${what}` : 'Answered'
 }

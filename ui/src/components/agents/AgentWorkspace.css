@@ -251,6 +251,7 @@ button.aw-summary-tile { cursor: pointer; }
 .aw-live-question-notes { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
 .aw-question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .aw-answered { padding: 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--aw-ok) 12%, transparent); color: var(--aw-ok); font-size: 14px; font-weight: 600; }
+.aw-relayed-from { margin: 6px 0 0; padding-left: 10px; border-left: 2px solid currentColor; color: var(--text); font-weight: 400; white-space: pre-wrap; overflow-wrap: anywhere; }
 .aw-answered.is-withdrawn { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--muted); }
 
 @media (max-width: 720px) {

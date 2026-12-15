@@ -87,6 +87,8 @@ export function ensureQuestionSchema(db) {
   // message_approval: the message being approved (JSON), and how many drafts it has had.
   try { db.exec('ALTER TABLE questions ADD COLUMN message TEXT') } catch { /* already there */ }
   try { db.exec('ALTER TABLE questions ADD COLUMN revision INTEGER NOT NULL DEFAULT 1') } catch { /* already there */ }
+  // Only the human may answer it: answer_question (an agent relaying the human's words) refuses it.
+  try { db.exec('ALTER TABLE questions ADD COLUMN requires_human INTEGER NOT NULL DEFAULT 0') } catch { /* already there */ }
 }
 
 // ── Identity ─────────────────────────────────────────────────────────────────
@@ -207,6 +209,7 @@ function hydrate(row) {
     message,
     verified: !!row.verified,
     blocking: !!row.blocking,
+    requires_human: !!row.requires_human,
     options: row.options ? JSON.parse(row.options) : [],
     answer: row.answer ? JSON.parse(row.answer) : null,
   }
@@ -264,7 +267,7 @@ function getRow(db, id) {
 
 export function askQuestion(db, { asker, title, context = null, answer_type = 'free_text', options = [],
   recommendation = null, default_if_unanswered = null, blocking = true, task_id = null, idempotency_key = null,
-  message = null, replaces = null }) {
+  message = null, replaces = null, requires_human = false }) {
   if (!asker?.agent_path) throw fail(400, 'asker is required')
   if (message && answer_type === 'free_text') answer_type = 'message_approval'
   if (!ANSWER_TYPES.includes(answer_type)) throw fail(400, `answer_type must be one of ${ANSWER_TYPES.join(', ')}`)
@@ -301,13 +304,13 @@ export function askQuestion(db, { asker, title, context = null, answer_type = 'f
   const ts = now()
   db.prepare(`INSERT INTO questions (id, agent_path, agent_name, verified, job_id, session_id, conversation_id, task_id,
       title, context, answer_type, options, recommendation, default_if_unanswered, blocking, status,
-      idempotency_key, redacted_count, message, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`).run(
+      idempotency_key, redacted_count, message, requires_human, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)`).run(
     id, asker.agent_path, asker.agent_name ?? null, asker.verified ? 1 : 0, asker.job_id ?? null,
     asker.session_id ?? null, asker.conversation_id ?? null, task_id ?? asker.task_id ?? null,
     t.body, c.body, answer_type, opts.length ? JSON.stringify(opts) : null, rec, d.body, blocking ? 1 : 0,
     idempotency_key ? String(idempotency_key) : null, t.redacted_count + c.redacted_count + d.redacted_count + m.redacted_count,
-    m.message ? JSON.stringify(m.message) : null, ts, ts,
+    m.message ? JSON.stringify(m.message) : null, requires_human ? 1 : 0, ts, ts,
   )
   return hydrate(getRow(db, id))
 }
@@ -365,7 +368,7 @@ export function countOpenQuestions(db) {
 }
 
 /** The human answers. choices: option ids (labels accepted); text: free text or a note on a choice. */
-export function answerQuestion(db, id, { choices = [], text = null, answered_by = 'human' } = {}) {
+export function answerQuestion(db, id, { choices = [], text = null, answered_by = 'human', relayed_from = null } = {}) {
   const row = getRow(db, id)
   if (row.status !== 'open') throw fail(409, `Question is ${row.status}; only open questions can be answered`)
   const q = hydrate(row)
@@ -385,11 +388,49 @@ export function answerQuestion(db, id, { choices = [], text = null, answered_by 
     choices: picked,
     labels: picked.map(pid => q.options.find(o => o.id === pid)?.label ?? pid),
     text: note,
+    ...(relayed_from ? { relayed_from } : {}),
   }
   const ts = now()
   db.prepare(`UPDATE questions SET status = 'answered', answer = ?, answered_at = ?, answered_by = ?, updated_at = ? WHERE id = ?`)
     .run(JSON.stringify(answer), ts, String(answered_by || 'human').slice(0, 100), ts, q.id)
   return getQuestion(db, q.id)
+}
+
+/** answered_by prefix for an answer an agent relayed from the human (answer_question). */
+export const RELAY_PREFIX = 'relay:'
+
+/**
+ * An agent answers someone else's open question with words the human gave it in chat. Same
+ * answer as answerQuestion, plus the human's instruction verbatim (`answer.relayed_from`) and
+ * `answered_by = relay:<agent>`, so the card says who relayed it and the asker can tell.
+ *
+ * Refused, with nothing changed: message approvals and requires_human questions (a tap on those is
+ * the human's own go-ahead to send or act, so no agent may give it), questions that are not open,
+ * and questions the relaying agent asked itself.
+ */
+export function relayAnswer(db, id, { relayer, choices = [], text = null, relayed_from } = {}) {
+  if (!relayer?.agent_path) throw fail(400, 'Identify yourself (job_id, conversation_id or agent) to relay an answer')
+  const words = typeof relayed_from === 'string' ? relayed_from.trim() : ''
+  if (!words) throw fail(400, "relayed_from is required: the human's instruction, word for word, as they gave it to you")
+  if (words.length > MAX_ANSWER_TEXT) throw fail(400, `relayed_from is ${words.length} characters; the limit is ${MAX_ANSWER_TEXT}`)
+  return db.transaction(() => {
+    const row = getRow(db, id)
+    if (row.answer_type === 'message_approval') throw fail(403, 'Message approvals are answered by the human only: their Send is the go-ahead to send. Ask them to answer it in the Qalatra inbox.')
+    if (row.requires_human) throw fail(403, 'This question is marked as needing the human; only they can answer it, in the Qalatra inbox.')
+    if (row.status !== 'open') throw fail(409, `Question is ${row.status}; only open questions can be answered`)
+    const sameAgent = row.agent_path === relayer.agent_path
+      || (row.job_id && relayer.job_id && row.job_id === relayer.job_id)
+      || (row.conversation_id && relayer.conversation_id && row.conversation_id === relayer.conversation_id)
+    if (sameAgent) throw fail(403, 'You asked this question; you cannot answer it yourself. The human answers it, or withdraw it with withdraw_question.')
+    const who = String(relayer.agent_name || relayer.agent_path)
+    return answerQuestion(db, row.id, { choices, text, relayed_from: words, answered_by: `${RELAY_PREFIX}${who}`.slice(0, 100) })
+  })()
+}
+
+/** The agent that relayed an answer, or null when the human answered it themselves. */
+export function relayedBy(q) {
+  const by = q?.answered_by
+  return typeof by === 'string' && by.startsWith(RELAY_PREFIX) ? by.slice(RELAY_PREFIX.length) || 'an agent' : null
 }
 
 /**
@@ -507,6 +548,7 @@ export function getAnswers(db, { asker, question_ids = null, include_delivered =
       const q = hydrate(r)
       return {
         id: q.id, title: q.title, task_id: q.task_id, answer_type: q.answer_type, options: q.options, answer: q.answer, answered_at: q.answered_at,
+        ...(relayedBy(q) ? { relayed_by: relayedBy(q) } : {}),
         ...(q.answer_type === 'message_approval' ? { next: approvalInstruction(q) } : {}),
       }
     }),
