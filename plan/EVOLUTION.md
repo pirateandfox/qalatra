@@ -3,6 +3,16 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## Cloud worker pins follow the release command (2026-12-17)
+
+The operator release command now pushes the tag, waits for the complete GitHub release,
+then advances and verifies the cloud app version. The provisioning worker acknowledges
+a pause between jobs so new work waits safely through the restart. Tested fleet playbooks
+have a separate release path using the same command.
+
+The server CI suite now also runs the FlightDesk dispatch tests under system Node after
+the native rebuild. This covers refusal and replay of old session operations on every push.
+
 ## FlightDesk session operations move to the relay (2026-12-16)
 
 Qalatra no longer calls Claude Bridge. A stray `SESSION_OP` gets a recorded failure

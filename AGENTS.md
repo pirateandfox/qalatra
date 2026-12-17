@@ -161,7 +161,8 @@ The MCP tools are the primary interface for Claude to interact with Qalatra duri
 git add package.json && git commit -m "Bump version to 1.0.x"
 git push origin develop
 # 3. Tag and push — this triggers the CI build
-git tag v1.0.x && git push origin v1.0.x
+git tag v1.0.x
+python3 ../qalatra-fleet/scripts/release_pin.py --push v1.0.x
 ```
 
 The tag must match `package.json` version or the release will show the wrong version number.
@@ -174,12 +175,12 @@ Tagging triggers the GitHub Actions workflow (`.github/workflows/release.yml`) w
 
 The in-app auto-updater (`electron-updater`) checks GitHub Releases on launch and prompts to install when a new version is available.
 
-**Every release also moves the cloud fleet's pin.** The qalatra.com `fleet-worker` on Railway installs
-new customer nodes from `QALATRA_REF` and shows `QALATRA_VERSION` in the portal; a stale pin starts
-new nodes on an old release. Once the GitHub release is published, set both on the worker (set only,
-never list its variables) while no fleet job is queued or running, and record them in qalatra.com's
-`docs/operations/fleet-v1-runbook.md`. Full procedure: step 7 of
-`.claude/skills/publish-qalatra/SKILL.md`.
+**Every release also moves the cloud fleet's pin.** Run the command above on the operator
+laptop with the sibling qalatra-fleet checkout and authenticated GitHub and Railway CLIs. It
+pushes the tag, waits for the full GitHub release and an idle worker, then sets and verifies
+`QALATRA_REF` and `QALATRA_VERSION` together. A raw tag push alone skips the pin update.
+For an existing tag, rerun the same command without `--push`. Record the verified pins in
+qalatra.com's `docs/operations/fleet-v1-runbook.md`. See the publish-qalatra skill for details.
 
 ---
 
