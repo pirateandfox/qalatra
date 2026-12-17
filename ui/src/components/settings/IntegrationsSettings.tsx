@@ -82,7 +82,7 @@ export function IntegrationsSettings() {
                       <span>last ok {ago(f.lastOkAt)}</span>
                       <span>open {f.open}</span>
                       <span>queued {f.queuedTotal}</span>
-                      <span>session ops {f.sessionOpsTotal}</span>
+                      <span>session ops refused {f.sessionOpsTotal}</span>
                       <span>outbox sent {f.outbox.sent} · pending {f.outbox.pending} · failed {f.outbox.failed}</span>
                     </div>
                     {f.lastError && <div style={{ color: 'var(--danger, #c0392b)', marginTop: 4, wordBreak: 'break-word' }}>{f.lastError}</div>}

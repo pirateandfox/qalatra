@@ -30,8 +30,7 @@ const dbCall = (method, ...args) => new Promise((resolve, reject) => {
 })
 await new Promise(resolve => worker.once('message', m => m.ready && resolve()))
 
-const { createFlightDeskDispatcher, reportBackoffMs, REPORT_RETRY_MAX_MS, formatAnswersBlock, orderRequests, buildPrompt, sessionOpSpec, flushOutbox, OUTBOX_DIR } = await import('../server/integrations/flightdesk/dispatch.js')
-const { BridgeUnavailableError, turnEndsWithQuestion, createSessionOps } = await import('../server/session-ops.js')
+const { createFlightDeskDispatcher, reportBackoffMs, REPORT_RETRY_MAX_MS, formatAnswersBlock, orderRequests, buildPrompt, flushOutbox, OUTBOX_DIR, SESSION_OP_REFUSAL } = await import('../server/integrations/flightdesk/dispatch.js')
 const { isTransitionRejection, FlightDeskAuthError } = await import('../server/integrations/flightdesk/client.js')
 const { externalEnv, diagnosticsKindFor, flightdeskRcEnv, buildAgentEnv } = await import('../server/workers.js')
 
@@ -197,133 +196,46 @@ try {
   // ── 9. Unsupported kinds are left alone; auth failure marks the folder rejected ──
   fd.add({ id: 'd8', taskId: 'fd-task-3', kind: 'SESSION_OP', prompt: null })
   await dispatcher.pollFolder(agent)
-  check('SESSION_OP with no spec → FAILED with a reason (no bridge configured on this dispatcher)', [fd.requests.get('d8').status, fd.requests.get('d8').extras.diagnostics.text], ['FAILED', 'SESSION_OP without an op spec'])
+  check('SESSION_OP with no spec → FAILED with the relay refusal', [fd.requests.get('d8').status, fd.requests.get('d8').extras.diagnostics.text], ['FAILED', SESSION_OP_REFUSAL])
   const rejecting = createFlightDeskDispatcher({ dbCall, clientFor: () => ({ async listDispatches() { throw new FlightDeskAuthError('nope') } }), log: { error() {} } })
   const st = await rejecting.pollFolder(agent)
   check('401 marks the folder rejected', [Boolean(st.rejectedAt), st.lastError], [true, 'nope'])
 
-  // ── 10. SESSION_OP: executed inline by the server, never as a job ──
-  const bridgeCalls = []
-  let bridgeDown = false, verifyNext = true
-  const fakeBridge = {
-    async inject({ sessionId, prompt }) { bridgeCalls.push(['inject', sessionId, prompt]); if (bridgeDown) throw new BridgeUnavailableError('down'); return { injected: true, verified: verifyNext, turnId: 'turn-1' } },
-    async state({ sessionId }) { bridgeCalls.push(['state', sessionId]); return { state: 'ready', workerStatus: 'idle', prUrl: null, branch: 'feat/x', lastTurnAt: 't9', lastTurnRole: 'assistant', lastTurnEndsWithQuestion: true } },
-    async archive({ sessionId }) { bridgeCalls.push(['archive', sessionId]); return { archived: true } },
-    async createPr({ sessionId }) { bridgeCalls.push(['create_pr', sessionId]); return { clicked: true, prUrl: null } },
-  }
+  // ── 10. SESSION_OP: Claude Bridge is retired; every session op is refused with a reason ──
   const fd2 = fakeFlightDesk()
   // Today's FlightDesk has no REQUESTED → DONE shortcut, so the fake enforces the full ladder: the
   // dispatcher must fall back to walking it when the direct report is rejected.
   const opsLogs = []
-  const opsDispatcher = createFlightDeskDispatcher({ dbCall, clientFor: () => fd2.client, sessionOps: fakeBridge, log: { error: m => opsLogs.push(m) }, hostname: 'testbox' })
+  const opsDispatcher = createFlightDeskDispatcher({ dbCall, clientFor: () => fd2.client, log: { error: m => opsLogs.push(m), warn: m => opsLogs.push(m) }, hostname: 'testbox' })
   const agentB = { path: '/agents/ops', name: 'ops', context: 'internal', project: 'ops' }
   await dbCall('upsertAgents', [agentB])
 
-  // FlightDesk's real shape: spec in `sessionOp`, the rendered template text in the request's own `prompt`.
+  check('refusal names the FlightDesk relay', SESSION_OP_REFUSAL.startsWith('session operations run on the FlightDesk relay'), true)
   fd2.add({ id: 's1', taskId: 'fd-task-9', kind: 'SESSION_OP', prompt: 'CI failed on PR #1: lint', sessionOp: { op: 'inject', sessionId: 'sess-cloud-1', templateId: 'ci_failed', params: { checks: ['lint'] } } })
   await opsDispatcher.pollFolder(agentB)
-  check('verified inject → DONE with result, no job created', [fd2.requests.get('s1').status, fd2.requests.get('s1').extras.verified, await dbCall('getAgentJobByExternalRef', 's1')], ['DONE', true, null])
-  check('inject went to the bridge with the rendered prompt', bridgeCalls[0], ['inject', 'sess-cloud-1', 'CI failed on PR #1: lint'])
+  check('inject SESSION_OP → FAILED with the relay refusal, no job created', [fd2.requests.get('s1').status, fd2.requests.get('s1').extras.diagnostics.kind, fd2.requests.get('s1').extras.diagnostics.text, await dbCall('getAgentJobByExternalRef', 's1')], ['FAILED', 'error', SESSION_OP_REFUSAL, null])
   const ledger = await dbCall('getExternalOp', 's1')
-  check('op recorded in the ledger', [ledger?.op, ledger?.status, ledger?.result?.turnId], ['inject', 'done', 'turn-1'])
+  check('refusal recorded in the ledger', [ledger?.op, ledger?.status], ['inject', 'failed'])
+  check('refusal is logged, not silent', opsLogs.some(m => m.includes('refused SESSION_OP s1')), true)
 
-  // Re-delivery of an executed op answers from the ledger — never a second inject.
   fd2.requests.get('s1').status = 'REQUESTED'
   await opsDispatcher.pollFolder(agentB)
-  check('re-delivered SESSION_OP is answered from the ledger, not re-executed', [bridgeCalls.filter(c => c[0] === 'inject').length, fd2.requests.get('s1').status], [1, 'DONE'])
+  check('re-delivered SESSION_OP is answered from the ledger', fd2.requests.get('s1').status, 'FAILED')
 
-  verifyNext = false
-  fd2.add({ id: 's2', taskId: 'fd-task-9', kind: 'SESSION_OP', prompt: JSON.stringify({ op: 'inject', sessionId: 'sess-cloud-1', templateId: 'rebase', prompt: 'rebase please' }) })
-  await opsDispatcher.pollFolder(agentB)
-  check('unverified inject → FAILED, never retried', [fd2.requests.get('s2').status, fd2.requests.get('s2').extras.diagnostics.text.startsWith('inject unverified')], ['FAILED', true])
-  verifyNext = true
-
-  fd2.add({ id: 's3', taskId: 'fd-task-9', kind: 'SESSION_OP', prompt: JSON.stringify({ op: 'inject', sessionId: 'sess-cloud-1', prompt: 'no template' }) })
-  await opsDispatcher.pollFolder(agentB)
-  check('inject without templateId is refused without touching the bridge', [fd2.requests.get('s3').status, fd2.requests.get('s3').extras.diagnostics.text, bridgeCalls.filter(c => c[0] === 'inject').length], ['FAILED', 'inject requires templateId', 2])
-
-  fd2.add({ id: 's4', taskId: 'fd-task-9', kind: 'SESSION_OP', prompt: null, sessionOp: { op: 'state', sessionId: 'sess-cloud-1' } })
-  await opsDispatcher.pollFolder(agentB)
-  check('state op returns the session read including the last-turn question flag', [fd2.requests.get('s4').status, fd2.requests.get('s4').extras.state, fd2.requests.get('s4').extras.lastTurnEndsWithQuestion], ['DONE', 'ready', true])
-  check('null fields are dropped from reports (FlightDesk rejects null for optional strings)', 'prUrl' in fd2.requests.get('s4').extras, false)
-
-  // Deferral: a running job on the folder holds the op unacked.
+  // Refused even while a job holds the folder: refusing touches no session, so nothing to wait for.
   const busyTask = await dbCall('createTask', { title: 'busy', agent_path: agentB.path, context: 'internal' })
   const busyJob = await dbCall('createAgentJob', busyTask.id, 'work')
   await dbCall('startAgentJob', busyJob.id)
-  fd2.add({ id: 's5', taskId: 'fd-task-9', kind: 'SESSION_OP', prompt: JSON.stringify({ op: 'archive', sessionId: 'sess-cloud-1' }) })
-  await opsDispatcher.pollFolder(agentB)
-  check('SESSION_OP deferred while a job holds the folder', [fd2.requests.get('s5').status, bridgeCalls.some(c => c[0] === 'archive')], ['REQUESTED', false])
-  await dbCall('finishAgentJob', busyJob.id, 'done', 'ok', null)
-  await opsDispatcher.pollFolder(agentB)
-  check('…and executed once the folder is free', [fd2.requests.get('s5').status, bridgeCalls.some(c => c[0] === 'archive')], ['DONE', true])
-
-  // A running job for another task doesn't hold this task's ops; one for the same task still does.
-  const otherTask = await dbCall('createTask', { title: 'codegen for task A', agent_path: agentB.path, context: 'internal' })
-  const otherJob = await dbCall('queueExternalJob', { task_id: otherTask.id, agent_path: agentB.path, prompt: 'run codegen', external_ref: 'job-task-a', external_meta: { task_ref: 'fd-task-A' } })
-  await dbCall('startAgentJob', otherJob.id)
-  const statesBefore = bridgeCalls.filter(c => c[0] === 'state').length
-  fd2.add({ id: 's5b', taskId: 'fd-task-9', kind: 'SESSION_OP', prompt: null, sessionOp: { op: 'state', sessionId: 'sess-cloud-1' } })
-  await opsDispatcher.pollFolder(agentB)
-  check('SESSION_OP for task B runs on the same tick while task A has a running job', [fd2.requests.get('s5b').status, bridgeCalls.filter(c => c[0] === 'state').length - statesBefore], ['DONE', 1])
-  fd2.add({ id: 's5c', taskId: 'fd-task-A', kind: 'SESSION_OP', prompt: null, sessionOp: { op: 'state', sessionId: 'sess-cloud-A' } })
-  await opsDispatcher.pollFolder(agentB)
-  check('SESSION_OP for task A is deferred while task A\'s job runs', fd2.requests.get('s5c').status, 'REQUESTED')
-  fd2.add({ id: 's5d', kind: 'SESSION_OP', prompt: null, sessionOp: { op: 'state', sessionId: 'sess-cloud-1' } })
-  await opsDispatcher.pollFolder(agentB)
-  check('SESSION_OP with no taskId is deferred while any job runs in the folder', fd2.requests.get('s5d').status, 'REQUESTED')
-  await dbCall('finishAgentJob', otherJob.id, 'done', 'ok', null)
-  await opsDispatcher.pollFolder(agentB)
-  check('…and both run once task A\'s job ends', [fd2.requests.get('s5c').status, fd2.requests.get('s5d').status], ['DONE', 'DONE'])
-
-  bridgeDown = true
-  fd2.add({ id: 's6', taskId: 'fd-task-9', kind: 'SESSION_OP', prompt: JSON.stringify({ op: 'inject', sessionId: 'sess-cloud-1', templateId: 'ci_failed', prompt: 'x' }) })
-  await opsDispatcher.pollFolder(agentB)
-  check('bridge unreachable → FAILED/dependency_down', [fd2.requests.get('s6').status, fd2.requests.get('s6').extras.diagnostics.kind], ['FAILED', 'dependency_down'])
-  bridgeDown = false
-  check('no dispatcher errors from the SESSION_OP run', opsLogs, [])
-
-  // Claude Bridge 0.1.19 coded errors, through the real session-ops parser to the outbound report.
-  // The Details quote the page; none of it may reach FlightDesk.
-  {
-    const PAGE = 'SECRET-PAGE-TEXT from a pop-up'
-    let errorText = ''
-    const codedBridge = createSessionOps({ connectImpl: async () => ({ async callTool() { return { isError: true, content: [{ type: 'text', text: errorText }] } } }) })
-    const fd3 = fakeFlightDesk()
-    const codedDispatcher = createFlightDeskDispatcher({ dbCall, clientFor: () => fd3.client, sessionOps: codedBridge, log: { error() {} }, hostname: 'testbox' })
-    const agentC = { path: '/agents/coded', name: 'coded', context: 'internal', project: 'ops' }
-    await dbCall('upsertAgents', [agentC])
-    const details = reason => ({ sessionId: 'sess-c', lookup: { status: reason ? 'found' : 'not_found', apiStatus: reason ? 200 : 404, error: 'api said not found' },
-      page: { reason: reason ?? 'row_not_rendered', dialogs: [{ role: 'dialog', label: 'No sessions', text: PAGE }], bodyText: PAGE, sidebarRows: 0 } })
-    const cases = [
-      ['c1', 'state', `Error: [SESSION_NOT_FOUND] Session not found: sess-c\n\nDetails: ${JSON.stringify(details(null))}`, 'error', /^\[SESSION_NOT_FOUND\] unknown session sess-c: /],
-      ['c2', 'state', `Error: [PAGE_UNREADABLE] Session sess-c exists, but the page shows "${PAGE}". The session is NOT missing.\n\nDetails: ${JSON.stringify({ ...details('dialog_open'), recovery: { action: 'dismiss_dialog', reason: 'dialog_open', outcome: 'still_failing' } })}`, 'dependency_down', /^\[PAGE_UNREADABLE\] Session sess-c exists/],
-      ['c3', 'state', `Error: [NOT_AUTHENTICATED] Not signed in to claude.ai in the bridge browser.\n\nDetails: ${JSON.stringify(details('sidebar_empty'))}`, 'dependency_down', /^\[NOT_AUTHENTICATED\] /],
-      ['c4', 'create_pr', 'Error: Create PR button not found', 'error', /^Create PR button not found$/],
-      ['c5', 'state', `Error: [TIMEOUT] Timed out waiting for Chrome response (get_state)`, 'error', /^\[TIMEOUT\] Timed out/],
-    ]
-    for (const [id, op, text, kind, pattern] of cases) {
-      errorText = text
-      fd3.add({ id, taskId: 'fd-task-c', kind: 'SESSION_OP', prompt: null, sessionOp: { op, sessionId: 'sess-c' } })
-      await codedDispatcher.pollFolder(agentC)
-      const r = fd3.requests.get(id)
-      const outbound = JSON.stringify(fd3.calls.filter(c => c[0] === 'update' && c[1]?.id === id))
-      check(`bridge error ${id} (${text.slice(0, 40)}…) → FAILED/${kind}`, [r.status, r.extras.diagnostics.kind, pattern.test(r.extras.diagnostics.text)], ['FAILED', kind, true])
-      check(`bridge error ${id}: no page text, no raw Details in the outbound payload`, [outbound.includes('SECRET-PAGE-TEXT'), outbound.includes('No sessions'), outbound.includes('api said')], [false, false, false])
-    }
-    errorText = 'Error: [SESSION_ARCHIVED] Session sess-c is archived — it has no sidebar row to act on'
-    fd3.add({ id: 'c6', taskId: 'fd-task-c', kind: 'SESSION_OP', prompt: null, sessionOp: { op: 'archive', sessionId: 'sess-c' } })
-    await codedDispatcher.pollFolder(agentC)
-    check('archive of an already-archived session → DONE', [fd3.requests.get('c6').status, fd3.requests.get('c6').extras.alreadyArchived], ['DONE', true])
+  for (const [id, sessionOp, prompt] of [
+    ['s2', { op: 'state', sessionId: 'sess-cloud-1' }, null],
+    ['s3', null, JSON.stringify({ op: 'archive', sessionId: 'sess-cloud-1' })],
+    ['s4', { op: 'create_pr', sessionId: 'sess-cloud-1' }, null],
+  ]) {
+    fd2.add({ id, taskId: 'fd-task-9', kind: 'SESSION_OP', prompt, ...(sessionOp ? { sessionOp } : {}) })
   }
-  check('sessionOpSpec accepts a nested sessionOp object', sessionOpSpec({ sessionOp: { op: 'state', sessionId: 'a' } }).op, 'state')
-  check('turnEndsWithQuestion heuristic', [
-    turnEndsWithQuestion('Done.\n\nShould I also update the docs?'),
-    turnEndsWithQuestion('All green, merged.'),
-    turnEndsWithQuestion('I added the Prisma model.\n\nI need the migration run and pushed before I can continue.'),
-    turnEndsWithQuestion('Blocked on the DATABASE_URL secret — let me know when it is set.'),
-    turnEndsWithQuestion('Please note this was refactored earlier.\n\nOpened PR #12 with all tests green.'),
-  ], [true, false, true, true, false])
+  await opsDispatcher.pollFolder(agentB)
+  check('state / archive / create_pr are all refused', ['s2', 's3', 's4'].map(id => [fd2.requests.get(id).status, fd2.requests.get(id).extras.diagnostics.text]), ['s2', 's3', 's4'].map(() => ['FAILED', SESSION_OP_REFUSAL]))
+  await dbCall('finishAgentJob', busyJob.id, 'done', 'ok', null)
 
   // ── 11. Outbox replay: GraphQL files sent in order; rejects moved to failed/; transport keeps ──
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'qalatra-outbox-'))

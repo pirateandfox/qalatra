@@ -16,7 +16,6 @@ import os from 'os'
 import fs from 'fs'
 import path from 'path'
 import { isTransitionRejection, FlightDeskAuthError } from './client.js'
-import { SESSION_OPS, BridgeUnavailableError, UnknownSessionError, safeRecovery } from '../../session-ops.js'
 import { removeTaskWorktree } from '../../worktrees.js'
 
 export const ORCHESTRATOR = 'flightdesk'
@@ -26,9 +25,12 @@ export const DIAGNOSTICS_CHARS = 4096
 const FLIGHTDESK_DIAGNOSTIC_KINDS = new Set(['error', 'timed_out', 'orphaned', 'launch_failed', 'dependency_down'])
 // D11: a human just spoke (RESUME/ANSWER) beats an older assignment on the same task.
 const KIND_PRIORITY = { RESUME: 0, ANSWER: 0 }
-// Kinds handled inline by Qalatra Server rather than as agent jobs (D28). Anything else unknown is
-// left unacked so it stays visible on FlightDesk's side rather than being silently swallowed.
-const INLINE_KINDS = new Set(['SESSION_OP'])
+// Kinds this server answers itself, without an agent job. SESSION_OP (D28) used to run inline
+// through Claude Bridge; the bridge is retired and session operations run on the FlightDesk relay,
+// so a SESSION_OP that still arrives is refused with a reason instead of being left to hang.
+// Anything else unknown is left unacked so it stays visible on FlightDesk's side.
+const REFUSED_KINDS = new Set(['SESSION_OP'])
+export const SESSION_OP_REFUSAL = 'session operations run on the FlightDesk relay; this Qalatra server no longer executes SESSION_OP (Claude Bridge retired)'
 export const OUTBOX_DIR = '.flightdesk-outbox'
 
 // Retry schedule for a terminal report FlightDesk has not acknowledged yet (external_reports):
@@ -122,37 +124,6 @@ export function dispatchStatusForJob(jobStatus) {
 }
 
 /**
- * A SESSION_OP's spec (D28: { op, sessionId, templateId, params }) may arrive as fields on the
- * request, under `sessionOp`, or — until FlightDesk has columns for it — as JSON in `prompt`.
- */
-export function sessionOpSpec(request) {
-  let spec = request.sessionOp ?? null
-  if (!spec && request.op) spec = request
-  if (!spec && typeof request.prompt === 'string' && request.prompt.trim().startsWith('{')) {
-    try { spec = JSON.parse(request.prompt) } catch { spec = null }
-  }
-  if (!spec || typeof spec !== 'object') return { error: 'SESSION_OP without an op spec' }
-  const op = String(spec.op ?? '').trim()
-  if (!SESSION_OPS.includes(op)) return { error: `unknown session op "${op}"` }
-  const sessionId = String(spec.sessionId ?? spec.session_id ?? request.sessionId ?? '').trim()
-  if (!sessionId) return { error: 'SESSION_OP without a sessionId' }
-  const templateId = spec.templateId ?? null
-  // FlightDesk stores the spec in `sessionOp` and the *rendered* template text in the request's
-  // own `prompt` (renderSessionOp), so the prompt lives beside the spec, not inside it.
-  const prompt = typeof spec.prompt === 'string' ? spec.prompt
-    : typeof spec.params?.prompt === 'string' ? spec.params.prompt
-    : spec !== request && typeof request.prompt === 'string' && !request.prompt.trim().startsWith('{') ? request.prompt
-    : null
-  if (op === 'inject') {
-    // Term 1 of 5.16: Qalatra never composes an injected prompt and refuses one that isn't from a
-    // FlightDesk-owned template. It does not inspect the text; it enforces that a template id exists.
-    if (!templateId) return { error: 'inject requires templateId' }
-    if (!String(prompt ?? '').trim()) return { error: 'inject requires a rendered prompt' }
-  }
-  return { op, sessionId, templateId, prompt, params: spec.params ?? {} }
-}
-
-/**
  * Outbox replay (F23/A9). When the FlightDesk CLI cannot reach FlightDesk from inside a job it
  * writes the GraphQL it failed to send as `<folder>/.flightdesk-outbox/<ulid>.json`:
  *   { "query": "...", "variables": {...}, "attemptedAt": "..." }
@@ -192,50 +163,6 @@ function moveToFailed(dir, name, reason) {
   } catch {}
 }
 
-const SAFE_TOKEN = /^[A-Za-z0-9_.-]{1,60}$/
-const safeToken = v => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && SAFE_TOKEN.test(v)) ? v : null
-
-/**
- * The allow-listed part of a bridge error's Details. The rest — page.bodyText, dialog labels and
- * text, the API's own error string, Chrome's error message — can quote page or account content and
- * never leaves this box.
- */
-export function safeBridgeDetails(details) {
-  if (!details || typeof details !== 'object') return null
-  const out = {}
-  const lookup = details.lookup
-  if (lookup && typeof lookup === 'object') {
-    const l = { status: safeToken(lookup.status), apiStatus: safeToken(lookup.apiStatus) }
-    if (l.status != null || l.apiStatus != null) out.lookup = l
-  }
-  const pageReason = safeToken(details.page?.reason ?? details.reason)
-  if (pageReason != null) out.pageReason = pageReason
-  const recovery = safeRecovery(details.recovery)
-  if (recovery) out.recovery = recovery
-  return Object.keys(out).length ? out : null
-}
-
-/**
- * A failed SESSION_OP as FlightDesk sees it. The bridge code leads the text so truncation can only
- * cut the end; an unknown session keeps the words "unknown session", which FlightDesk matches to
- * treat archiving an already-gone session as done.
- */
-export function sessionOpFailure(err, sessionId) {
-  const kind = err instanceof BridgeUnavailableError ? 'dependency_down' : 'error'
-  const code = typeof err?.code === 'string' && /^[A-Z_]{1,60}$/.test(err.code) ? err.code : null
-  const details = code ? safeBridgeDetails(err.details) : null
-  const parts = []
-  if (code) parts.push(`[${code}]`)
-  if (err instanceof UnknownSessionError) parts.push(`unknown session ${sessionId}:`)
-  parts.push(String(err?.message ?? err))
-  let text = parts.join(' ')
-  if (details) text += `\nDetails: ${JSON.stringify(details)}`
-  const result = { diagnostics: { kind, text: text.slice(0, DIAGNOSTICS_CHARS) } }
-  // Additive: FlightDesk strips keys it does not know yet; the ledger keeps them.
-  if (code) result.bridgeError = { code, ...(details ? { details } : {}) }
-  return result
-}
-
 /**
  * FlightDesk's update schema is `optional()` strings/booleans — `null` is rejected, and unknown
  * keys are stripped. Drop nulls except the nullable approval card: explicit null plus
@@ -250,7 +177,7 @@ export function compactReport(extra) {
   return out
 }
 
-export function createFlightDeskDispatcher({ dbCall, clientFor, sessionOps = null, log = console, hostname = os.hostname() }) {
+export function createFlightDeskDispatcher({ dbCall, clientFor, log = console, hostname = os.hostname() }) {
   // externalRef -> last FlightDesk status we know we reached. Lets the ladder walk skip steps it
   // has already taken; a cold cache just means every step is tried and the rejections ignored.
   const known = new Map()
@@ -485,7 +412,7 @@ export function createFlightDeskDispatcher({ dbCall, clientFor, sessionOps = nul
       await advance(client, request, 'FAILED', { diagnostics: { kind: 'orphaned', text: `no Qalatra job for dispatch ${request.id} on ${hostname}` } })
       return 'orphaned'
     }
-    if (INLINE_KINDS.has(request.kind)) return handleSessionOp(agent, client, request, status)
+    if (REFUSED_KINDS.has(request.kind)) return refuseSessionOp(agent, request, status)
     if (request.task?.blocked) return 'blocked'
 
     let answersBlock = ''
@@ -527,48 +454,21 @@ export function createFlightDeskDispatcher({ dbCall, clientFor, sessionOps = nul
     }
   }
 
-  async function handleSessionOp(agent, client, request, status) {
-    // Answered from the ledger when we already executed it (a lost report must not re-inject).
+  async function refuseSessionOp(agent, request, status) {
+    // A request already settled (executed before the bridge was retired, or refused on an earlier
+    // tick whose report was lost) is answered from the ledger, so its outcome never changes.
     const done = await dbCall('getExternalOp', request.id)
     if (done) {
       await report({ ref: request.id, agentPath: agent.path, target: done.status === 'done' ? 'DONE' : 'FAILED', mode: 'inline', payload: done.result ?? {}, request })
       return 'reconciled'
     }
-    const spec = sessionOpSpec(request)
-    if (spec.error) {
-      const result = { diagnostics: { kind: 'error', text: spec.error } }
-      await dbCall('recordExternalOp', { external_ref: request.id, orchestrator: ORCHESTRATOR, op: spec.op ?? 'invalid', status: 'failed', result })
-      await report({ ref: request.id, agentPath: agent.path, target: 'FAILED', mode: 'inline', payload: result, request })
-      return 'invalid'
-    }
-    if (!sessionOps) return 'unsupported'
-    // Term 2 of 6.20: never touch a session while an agent turn that could be using it is running —
-    // it may be mid-inject itself. That is a job for the same task, one with no task identity, or
-    // one on this session; another task's job doesn't hold this op. Left unacked; it comes back
-    // next tick.
-    if (await dbCall('folderHasRunningJob', agent.path, { taskRef: request.taskId ?? null, sessionId: spec.sessionId })) return 'deferred'
-
-    let outcome
-    try {
-      if (spec.op === 'inject') {
-        const r = await sessionOps.inject({ sessionId: spec.sessionId, prompt: spec.prompt })
-        outcome = r.verified
-          ? { status: 'done', result: { injected: true, verified: true, turnId: r.turnId, recovered: r.recovered ?? null } }
-          : { status: 'failed', result: { injected: r.injected, verified: false, diagnostics: { kind: 'error', text: 'inject unverified: delivery to the intended session could not be proven; read the transcript before retrying' } } }
-      } else if (spec.op === 'state') {
-        outcome = { status: 'done', result: await sessionOps.state({ sessionId: spec.sessionId }) }
-      } else if (spec.op === 'archive') {
-        outcome = { status: 'done', result: await sessionOps.archive({ sessionId: spec.sessionId }) }
-      } else if (spec.op === 'create_pr') {
-        outcome = { status: 'done', result: await sessionOps.createPr({ sessionId: spec.sessionId }) }
-      }
-    } catch (err) {
-      outcome = { status: 'failed', result: sessionOpFailure(err, spec.sessionId) }
-    }
-    await dbCall('recordExternalOp', { external_ref: request.id, orchestrator: ORCHESTRATOR, op: spec.op, status: outcome.status, result: outcome.result })
+    const op = String(request.sessionOp?.op ?? request.op ?? '').trim() || 'unknown'
+    const result = { diagnostics: { kind: 'error', text: SESSION_OP_REFUSAL } }
+    await dbCall('recordExternalOp', { external_ref: request.id, orchestrator: ORCHESTRATOR, op, status: 'failed', result })
     status.sessionOpsTotal++
-    await report({ ref: request.id, agentPath: agent.path, target: outcome.status === 'done' ? 'DONE' : 'FAILED', mode: 'inline', payload: outcome.result, request })
-    return outcome.status === 'done' ? 'executed' : 'failed'
+    log.warn?.(`[flightdesk] ${agent.path}: refused SESSION_OP ${request.id} (${op}): ${SESSION_OP_REFUSAL}`)
+    await report({ ref: request.id, agentPath: agent.path, target: 'FAILED', mode: 'inline', payload: result, request })
+    return 'refused'
   }
 
   async function pollFolder(agent) {
@@ -644,5 +544,5 @@ export function createFlightDeskDispatcher({ dbCall, clientFor, sessionOps = nul
     }
   }
 
-  return { pollFolder, onJobStarted, onJobFinished, reportOrphaned, sweepFinishedTasks, closeIfFinished, flushReports, folders, reports, advance, handleRequest, handleSessionOp }
+  return { pollFolder, onJobStarted, onJobFinished, reportOrphaned, sweepFinishedTasks, closeIfFinished, flushReports, folders, reports, advance, handleRequest, refuseSessionOp }
 }
