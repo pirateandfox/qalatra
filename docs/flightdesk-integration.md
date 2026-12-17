@@ -159,7 +159,8 @@ A `SESSION_OP` dispatch that still arrives is refused, never left to hang:
   without that exception), with `diagnostics: { kind: 'error', text: 'session operations run on
   the FlightDesk relay; …' }`. No agent job is created and no session is touched.
 - The refusal is recorded in `external_ops`, so a re-delivered request gets the same answer from
-  the ledger. Ops executed before the retirement keep their recorded outcome.
+  the ledger. This also applies to `ACKNOWLEDGED` and `RUNNING` requests. If an operation
+  already finished before retirement, Qalatra reports its original outcome.
 - Each refusal is logged as a warning and counted in the folder's status (`sessionOpsTotal`,
   shown as "session ops refused" in Settings → Integrations).
 

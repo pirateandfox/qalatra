@@ -222,6 +222,23 @@ try {
   await opsDispatcher.pollFolder(agentB)
   check('re-delivered SESSION_OP is answered from the ledger', fd2.requests.get('s1').status, 'FAILED')
 
+  // A lost terminal report can leave an inline dispatch partway through the status ladder.
+  for (const status of ['ACKNOWLEDGED', 'RUNNING']) {
+    const request = { taskId: 'fd-task-9', kind: 'SESSION_OP', status, sessionOp: { op: 'state' } }
+    const recorded = fd2.add({ ...request, id: `recorded-${status}` })
+    const pending = fd2.add({ ...request, id: `pending-${status}` })
+    await dbCall('recordExternalOp', {
+      external_ref: recorded.id, orchestrator: 'flightdesk', op: 'state', status: 'done',
+      result: { state: 'ready' },
+    })
+    await opsDispatcher.pollFolder(agentB)
+    check(`${status} SESSION_OP replays its recorded success`,
+      [recorded.status, recorded.extras?.state], ['DONE', 'ready'])
+    check(`${status} SESSION_OP without an outcome gets the relay refusal`,
+      [pending.status, pending.extras?.diagnostics?.text, (await dbCall('getExternalOp', pending.id))?.status],
+      ['FAILED', SESSION_OP_REFUSAL, 'failed'])
+  }
+
   // Refused even while a job holds the folder: refusing touches no session, so nothing to wait for.
   const busyTask = await dbCall('createTask', { title: 'busy', agent_path: agentB.path, context: 'internal' })
   const busyJob = await dbCall('createAgentJob', busyTask.id, 'work')

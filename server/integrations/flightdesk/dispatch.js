@@ -404,6 +404,8 @@ export function createFlightDeskDispatcher({ dbCall, clientFor, log = console, h
   }
 
   async function handleRequest(agent, client, request, status) {
+    // Inline requests have their own ledger, even after FlightDesk has advanced their status.
+    if (REFUSED_KINDS.has(request.kind)) return refuseSessionOp(agent, request, status)
     const job = await dbCall('getAgentJobByExternalRef', request.id)
     if (job) { await reconcile(client, request, job); return 'reconciled' }
     if (request.status !== 'REQUESTED') {
@@ -412,7 +414,6 @@ export function createFlightDeskDispatcher({ dbCall, clientFor, log = console, h
       await advance(client, request, 'FAILED', { diagnostics: { kind: 'orphaned', text: `no Qalatra job for dispatch ${request.id} on ${hostname}` } })
       return 'orphaned'
     }
-    if (REFUSED_KINDS.has(request.kind)) return refuseSessionOp(agent, request, status)
     if (request.task?.blocked) return 'blocked'
 
     let answersBlock = ''
