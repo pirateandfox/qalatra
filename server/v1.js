@@ -430,6 +430,11 @@ export async function handleV1(req, url, ctx, { parseBody }) {
     }
   }
 
+  if (resource === 'incidents' && method === 'GET') {
+    if (id) return data('incident', await ctx.dbCall('getIncident',id))
+    return data('incidents',await ctx.dbCall('listIncidents',{status:url.searchParams.get('status') ?? 'open'}))
+  }
+
   if (resource === 'heartbeats') {
     if (!id && method === 'GET') return data('heartbeats', await ctx.dbCall('listHeartbeats'))
     if (!id && method === 'POST') return data('heartbeat', await ctx.dbCall('createHeartbeat', await parseBody(req)))

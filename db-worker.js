@@ -15,6 +15,10 @@ import {
 } from './server/capability-registry.js'
 import { ensureDailyNoteSearchSchema, searchDailyNotes } from './server/daily-note-search.js'
 import * as threads from './server/threads.js'
+import * as incidents from './server/incidents.js'
+import { initSettings, loadSettings } from './server/settings.js'
+import { settingsPath } from './server/paths.js'
+import { dirname } from 'node:path'
 import * as questions from './server/questions.js'
 import * as agentProfiles from './server/agent-profiles.js'
 import * as conversations from './server/conversations.js'
@@ -70,6 +74,7 @@ function nextRecurrenceDate(baseDate, rule) {
 
 // ── Database init ─────────────────────────────────────────────────────────────
 
+initSettings(settingsPath(dirname(workerData.dbPath)))
 const db = new Database(workerData.dbPath)
 db.pragma('journal_mode = WAL')
 db.pragma('busy_timeout = 5000')
@@ -218,6 +223,7 @@ function migrate() {
   threads.ensureThreadSchema(db)
   // Questions inbox (plan/AGENT_WORKSPACE_DESIGN_BRIEF.md §6); shared with mcp/db.js.
   questions.ensureQuestionSchema(db)
+  incidents.ensureIncidentSchema(db)
   // Agent directory: categories + per-agent profile (Agents tab). Owner-only, so not in mcp/db.js.
   agentProfiles.ensureAgentProfileSchema(db)
   conversations.ensureConversationSchema(db)
@@ -1556,11 +1562,17 @@ function setAgentJobRuntime(id, runtime) {
   db.prepare('UPDATE agent_jobs SET runtime = ? WHERE id = ?').run(runtime, id)
   return { ok: true }
 }
-function finishAgentJob(id, status, result, sessionId, terminatedBy = null, usage = null, mcpToolCalls = null) {
+function finishAgentJob(id, status, result, sessionId, terminatedBy = null, usage = null, mcpToolCalls = null, alert = null) {
   db.transaction(() => {
     db.prepare(`UPDATE agent_jobs SET status = ?, result = ?, session_id = ?, terminated_by = ?, usage_json = ?, mcp_tool_calls = ?, completed_at = datetime('now') WHERE id = ?`)
       .run(status, result, sessionId, terminatedBy, usage ? JSON.stringify(usage) : null, mcpToolCalls, id)
     oweExternalReport(id)
+    // A broken alert channel must never lose the terminal job status or its external receipt.
+    try {
+      db.transaction(()=>incidents.recordJob(db,id,alert ?? {
+        failure_class:incidents.classifyFailure({error:result,status,terminatedBy}),error:incidents.scrub(result)
+      },loadSettings()))()
+    } catch { console.error('[alerts] job incident persistence failed') }
   })()
   const conversation = conversations.noteConversationTurnFinished(db, id, { status, result, sessionId })
   return { ok: true, conversation }
@@ -1685,7 +1697,7 @@ function listHeartbeats() {
       (SELECT COUNT(*) FROM agent_jobs j WHERE j.heartbeat_id = h.id AND j.status IN ('queued','running')) as runs_pending
     FROM heartbeats h ORDER BY h.created_at DESC
   `).all()
-  return rows.map(heartbeatOut)
+  return incidents.heartbeatStates(db,rows).map(heartbeatOut)
 }
 
 function createHeartbeat(fields = {}) {
@@ -1814,7 +1826,13 @@ function listQuestionsDb(filters) {
 }
 function getQuestionDb(id) { return questions.getQuestion(db, id) }
 function countOpenQuestionsDb() { return questions.countOpenQuestions(db) }
-function answerQuestionDb(id, args) { return questions.answerQuestion(db, id, args) }
+function answerQuestionDb(id, args) {
+  return db.transaction(() => {
+    const q=questions.answerQuestion(db,id,args)
+    incidents.applyIncidentAnswer(db,q)
+    return q
+  }).immediate()
+}
 function overruleQuestionDb(id) { return questions.overruleQuestion(db, id) }
 function withdrawQuestionDb(id, reason) { return questions.withdrawQuestion(db, id, { reason: reason ?? null }) }
 
@@ -1984,6 +2002,17 @@ const METHODS = {
   recordExternalOp, getExternalOp, folderHasRunningJob,
   enqueueExternalReport, getExternalReport, listDueExternalReports, countExternalReports, ackExternalReport, deferExternalReport,
   setAgentJobRunCwd, listActiveTaskRefs, lastJobActivityUnder, worktreeTasksFinished, listWorktreeAgents,
+  listIncidents: args => incidents.listIncidents(db,args),
+  getIncident: id => incidents.getIncident(db,id),
+  claimLoginProbe: interval => db.prepare(`INSERT INTO incident_probes(name,next_at) VALUES ('claude',?)
+    ON CONFLICT(name) DO UPDATE SET next_at=excluded.next_at WHERE next_at<=?`).run(Date.now()+interval,Date.now()).changes>0,
+  incidentProbe: check=>incidents.recordProbe(db,check,loadSettings()),
+  incidentSweep: () => {
+    const before=db.prepare('SELECT total_changes() AS n').get().n
+    const deliveries=incidents.sweepIncidents(db,loadSettings())
+    return { deliveries, changed:before!==db.prepare('SELECT total_changes() AS n').get().n }
+  },
+  finishIncidentDelivery: (id,ok)=>incidents.finishDelivery(db,id,ok),
   listHeartbeats, createHeartbeat, updateHeartbeat, deleteHeartbeat, toggleHeartbeat,
   getDueHeartbeats, fireHeartbeat, listHeartbeatJobs,
   listQuestionsDb, getQuestionDb, countOpenQuestionsDb, answerQuestionDb, overruleQuestionDb, withdrawQuestionDb, wakeTaskForAnswerDb,

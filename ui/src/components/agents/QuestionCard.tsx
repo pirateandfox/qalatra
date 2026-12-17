@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from 'react'
-import { answerQuestion, answerText, delegateBy, overruleQuestion, withdrawQuestion, type Question } from '../../api'
+import { incidentJobLog, answerQuestion, answerText, delegateBy, overruleQuestion, withdrawQuestion, type Question } from '../../api'
 import AgentAvatar from './AgentAvatar'
 import MessageApprovalCard from './MessageApprovalCard'
 import ChatMarkdown from './ChatMarkdown'
@@ -32,6 +32,7 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
   const recommended = q.recommendation && q.options.some(o => o.id === q.recommendation) ? q.recommendation : null
   const previous = q.answer_history?.[0]
   const delegate = delegateBy(q)
+  const [jobLog, setJobLog] = useState<string | null>(null)
   const [picks, setPicks] = useState<string[]>(q.status === 'open' && !previous && q.answer_type === 'single_choice' && recommended ? [recommended] : [])
   const [text, setText] = useState('')
   const [showNote, setShowNote] = useState(false)
@@ -116,6 +117,16 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
 
       {open ? (
         <>
+          {q.agent_path === 'qalatra:incidents' && q.job_id && (
+            <div>
+              <button type="button" className="aw-btn" onClick={async () => {
+                if (jobLog) return setJobLog(null)
+                try { setJobLog(await incidentJobLog(q.id, q.job_id!)) }
+                catch { setJobLog('The job log is no longer available.') }
+              }}>{jobLog ? 'Hide job log' : 'View job log'}</button>
+              {jobLog && <pre style={{ whiteSpace: 'pre-wrap', maxHeight: 260, overflow: 'auto' }}>{jobLog}</pre>}
+            </div>
+          )}
           {q.context && (
             <div className="aw-question-context-wrap">
               <div className={`aw-question-context is-md${longContext && !contextOpen ? ' is-clamped' : ''}`}><ChatMarkdown text={q.context} onOpenPath={openQuestionPath} /></div>

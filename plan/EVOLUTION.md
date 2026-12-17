@@ -3,6 +3,13 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## First-failure alerts and product privacy checks (2026-12-17)
+
+Failures create a local incident, one Questions card, one escalation and a recovery.
+Heartbeat state, Settings → Instances and MCP show the same records. The six-hour
+Claude login check uses no prompt. See docs/job-alerts.md for channels and limits.
+CI checks client and server sources, mobile exports and synthetic desktop and web traffic.
+
 ## Cloud worker pins follow the release command (2026-12-17)
 
 The operator release command now pushes the tag, waits for the complete GitHub release,

@@ -52,6 +52,8 @@ export interface Heartbeat {
   upcoming_runs?: string[]
   created_at: string
   runs_done: number
+  state?: 'ok' | 'paused' | 'failing'
+  failing_since?: string | null
   runs_failed: number
   runs_pending: number
 }

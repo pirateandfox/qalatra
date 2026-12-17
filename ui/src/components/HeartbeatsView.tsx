@@ -189,6 +189,8 @@ interface Heartbeat {
   upcoming_runs?: string[]
   created_at: string
   runs_done: number
+  state?: 'ok' | 'paused' | 'failing'
+  failing_since?: string | null
   runs_failed: number
   runs_pending: number
 }
@@ -688,6 +690,9 @@ export default function HeartbeatsView({ onMutate }: Props) {
                       <span className={`hb-indicator${hb.runs_pending > 0 ? ' hb-indicator-running' : hb.active ? ' hb-indicator-active' : ' hb-indicator-paused'}`} />
                       <div className="hb-card-info">
                         <span className="hb-title">{hb.title}</span>
+                        {hb.state && <span className="hb-desc" style={{ color: hb.state === 'failing' ? '#e45858' : undefined }}>
+                          {hb.state === 'paused' ? 'Paused' : hb.state === 'failing' ? 'Failing since ' + new Date(hb.failing_since!).toLocaleString() : 'OK'}
+                        </span>}
                         {hb.description && <span className="hb-desc">{hb.description}</span>}
                       </div>
                     </div>

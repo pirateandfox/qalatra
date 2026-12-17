@@ -68,8 +68,22 @@ jobs:
       - name: Build UI
         run: npm run build --prefix ui
 
+      - name: Check product privacy in client and server sources and builds
+        env:
+          EXPO_NO_TELEMETRY: '1'
+        run: |
+          npm run build:hosted --prefix ui
+          (cd mobile && ./node_modules/.bin/expo export --platform ios --platform android --no-bytecode --max-workers 2 --output-dir "$RUNNER_TEMP/mobile-privacy")
+          node scripts/check-product-privacy.mjs ui/dist ui/dist-hosted "$RUNNER_TEMP/mobile-privacy"
+
       - name: Check Electron packaging imports
         run: npm run check-imports
 
       - name: Smoke headless server
         run: npm run ci:server
+
+
+      - name: Check traffic during sign-in, server pairing and task navigation
+        run: |
+          npm install --prefix "$RUNNER_TEMP/smoke" --ignore-scripts --no-audit --no-fund playwright@1.64.1
+          QALATRA_TEST_CHROME="$(command -v google-chrome)" QALATRA_TEST_PLAYWRIGHT="$RUNNER_TEMP/smoke/node_modules/playwright" node scripts/test-product-privacy.mjs

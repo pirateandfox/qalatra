@@ -1,3 +1,4 @@
+import { heartbeatStates, getIncident, listIncidents } from '../../server/incidents.js';
 import { v4 as uuidv4 } from 'uuid';
 import {
   openDb, nowIso, withTimestampZones,
@@ -15,9 +16,11 @@ function heartbeatOut(row) {
 }
 
 export const toolDefs = [
+  { name:'list_incidents',description:'List local job failure and login incidents. Open first, with authentication problems first. No raw logs.', inputSchema:{type:'object',properties:{status:{type:'string',enum:['open','recovered','all']},limit:{type:'integer',minimum:1,maximum:500}}}},
+  { name:'get_incident',description:'Read a local incident and its latest 100 sanitized failure events.',inputSchema:{type:'object',properties:{id:{type:'string'}},required:['id']}},
   {
     name: 'list_heartbeats',
-    description: 'List all heartbeat agents — persistent background agents that run on a fixed interval (e.g. every 10 min, every hour) or a cron schedule in a timezone. Shows active/paused state, schedule (cron_expression, timezone), next_run_at, upcoming_runs (next three cron runs, UTC), and recent run counts.',
+    description: 'List all heartbeat agents — persistent background agents that run on a fixed interval (e.g. every 10 min, every hour) or a cron schedule in a timezone. Shows state (ok, failing with failing_since, paused), schedule (cron_expression, timezone), next_run_at, upcoming_runs (next three cron runs, UTC), and recent run counts.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -97,6 +100,8 @@ export const toolDefs = [
 ];
 
 export const handlers = {
+  list_incidents(args={}) {return listIncidents(openDb(),args)},
+  get_incident({id}) {return getIncident(openDb(),id) ?? {error:'Incident not found'}},
   list_heartbeats() {
     const db = openDb();
     const rows = db.prepare(`
@@ -106,7 +111,7 @@ export const handlers = {
         (SELECT COUNT(*) FROM agent_jobs j WHERE j.heartbeat_id = h.id AND j.status IN ('queued','running')) as runs_pending
       FROM heartbeats h ORDER BY h.created_at DESC
     `).all();
-    return rows.map(heartbeatOut);
+    return heartbeatStates(db,rows).map(heartbeatOut);
   },
 
   create_heartbeat(args = {}) {

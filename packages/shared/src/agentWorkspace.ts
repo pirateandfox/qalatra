@@ -109,6 +109,24 @@ export async function overruleQuestion(id: string): Promise<Question> {
   return data.question
 }
 
+export async function incidentJobLog(questionId: string, jobId: string): Promise<string> {
+  const data = await v1On(questionHomes.get(questionId), '/agent-jobs/' + enc(jobId), { method: 'GET' })
+  return data.job?.result || 'No log available.'
+}
+
+export interface JobIncident {
+  id: string
+  failure_class: string
+  first_seen: string
+  failures: number
+  last_event: { title: string; box: string }
+}
+
+export async function openJobIncidents(on?: QalatraInstance): Promise<JobIncident[]> {
+  const data = await v1On(on, '/incidents', { method: 'GET' })
+  return data.incidents ?? []
+}
+
 export async function fetchQuestionCounts(on?: QalatraInstance): Promise<QuestionCounts> {
   const data = await v1On(on, '/questions/counts', { method: 'GET' })
   return data.counts

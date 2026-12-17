@@ -14,7 +14,8 @@ import { applyPendingRestore, runBackup } from './backups.js'
 import { fileExists, findInheritedStyle, listDirectory, listWorkspaceRoots, readTextFile, resolveAllowedPath, writeFolderStyle, writeTextFile, writeUserStyle } from './files.js'
 import { applyCors, parseBody, parseRawBody, sendBinary, sendJson, streamFile } from './http.js'
 import { finishAnsweredQuestion, handleThreadPeer, handleV1 } from './v1.js'
-import { startBackgroundWorkers, killRunningAgentProcesses, leaveAgentRunsForRestart } from './workers.js'
+import { startIncidentMonitor } from './incident-monitor.js'
+import { buildAgentEnv, startBackgroundWorkers, killRunningAgentProcesses, leaveAgentRunsForRestart } from './workers.js'
 import { createConversationService, terminalStartCommand } from './conversation-service.js'
 import { startIntegrations } from './integrations/index.js'
 import { createTerminalManager } from './terminal-sessions.js'
@@ -52,6 +53,7 @@ let mcpLastError = null
 let mcpRestartCount = 0
 let mcpConsecutiveStartFailures = 0
 let backupTimer = null
+let stopIncidentMonitor
 let conversationTimer = null
 let shuttingDown = false
 const eventClients = new Set()
@@ -656,6 +658,7 @@ async function main() {
     // resetStuckJobs / job processing / heartbeats against the live instance's jobs (bug C6).
     if (START_WORKERS) {
       startBackgroundWorkers(ctx)
+      stopIncidentMonitor=startIncidentMonitor(ctx,buildAgentEnv)
       ctx.integrations = startIntegrations(ctx)
       // Auto-pause quiet Live conversations, finish Live Close routines (server/conversation-service.js).
       conversationTimer = setInterval(() => {
@@ -673,6 +676,7 @@ async function main() {
     shuttingDown = true
     shutdownPromise = (async () => {
       if (backupTimer) clearInterval(backupTimer)
+      stopIncidentMonitor?.()
       if (conversationTimer) clearInterval(conversationTimer)
       // Agent runs are detached, write to files and record their own exit status, so they outlive
       // this process: the next instance re-adopts them (recoverRunningJobs) instead of orphaning

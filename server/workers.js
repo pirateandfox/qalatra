@@ -1,4 +1,5 @@
 import fs from 'fs'
+import { classifyFailure, scrub } from './incidents.js'
 import os from 'os'
 import path from 'path'
 import { spawn, spawnSync } from 'child_process'
@@ -493,7 +494,7 @@ export function flightdeskRcEnv(agentPath) {
 // How the server itself runs, not how a job should: the service units set NODE_ENV=production (an
 // agent's `npm install` then skips devDependencies) and the desktop app sets ELECTRON_RUN_AS_NODE (an
 // Electron app the agent starts then runs as plain Node). A folder that wants either sets it in env.
-const SERVER_ONLY_ENV = ['NODE_ENV', 'ELECTRON_RUN_AS_NODE']
+const SERVER_ONLY_ENV = ['NODE_ENV', 'ELECTRON_RUN_AS_NODE', 'QALATRA_ALERT_WEBHOOK_SECRET','QALATRA_ALERT_WEBHOOK_URL','QALATRA_ALERT_EXPO_TOKENS']
 
 export function buildAgentEnv(settings, cfg, shellBin, agentPath = null) {
   const env = { ...process.env }
@@ -518,6 +519,8 @@ export function buildAgentEnv(settings, cfg, shellBin, agentPath = null) {
     }
   }
   Object.assign(env, rcEnv) // and still authoritative after them
+  const token = settings.agentEnv?.CLAUDE_CODE_OAUTH_TOKEN || process.env.CLAUDE_CODE_OAUTH_TOKEN
+  if (typeof token === 'string') env.CLAUDE_CODE_OAUTH_TOKEN = expandEnvValue(token, process.env)
   return env
 }
 
@@ -838,10 +841,14 @@ export function diagnosticsKindFor({ status, failureKind = null }) {
   return failureKind || 'error'
 }
 
-export async function finishAgentJobSafely({ dbCall, notify, job, status, result, sessionId, terminatedBy = null, usage = null, mcpToolCalls = null, outputRules = [], failureKind = null, memoryDiagnostics = null }) {
+export async function finishAgentJobSafely({ dbCall, notify, job, status, result, sessionId, terminatedBy = null, usage = null, mcpToolCalls = null, outputRules = [], failureKind = null, memoryDiagnostics = null, failureInfo = null }) {
   let finished = null
   try {
-    finished = await dbCall('finishAgentJob', job.id, status, result, sessionId, terminatedBy, usage, mcpToolCalls)
+    const alert = status === 'done' ? {} : {
+      failure_class: classifyFailure({status,terminatedBy,failureKind,error:String(result).split('Launch diagnostics (sanitized):')[0],output:failureInfo?.output,exitCode:failureInfo?.code}),
+      error: scrub(result, failureInfo?.env),
+    }
+    finished = await dbCall('finishAgentJob', job.id, status, result, sessionId, terminatedBy, usage, mcpToolCalls, alert)
   } catch (err) {
     console.error(`[workers] failed to persist agent job ${job.id}: ${err.message}`)
     return false
@@ -1317,6 +1324,7 @@ function superviseAgentRun({ dbCall, notify, job, meta, runDir, proc = null, rel
     cleanupFiles()
 
     let { result, sessionId, usage, mcpToolCalls } = consumer.finish()
+    const hadOutput = Boolean(result || usage)
 
     // A timeout is Qalatra's own limit cutting off an agent that was still working — a resource
     // event, not an agent failure — so it gets its own terminal status alongside `orphaned`
@@ -1359,6 +1367,7 @@ function superviseAgentRun({ dbCall, notify, job, meta, runDir, proc = null, rel
         dbCall, notify, job, status, result, sessionId,
         terminatedBy: stopped ? 'user' : timeoutKind ? 'timeout' : (oomKilled ? 'oom' : (abandoned.length ? EXITED_WITH_CHILDREN : null)),
         usage, mcpToolCalls, outputRules: meta.outputRules,
+        failureInfo: status === 'failed' || timeoutKind ? { output:hadOutput, code, env:diagnosticsEnv() } : null,
         failureKind: oomKilled ? 'oom' : (abandoned.length ? EXITED_WITH_CHILDREN : null), memoryDiagnostics,
       })
       // Kept when the terminal state did not land, so the next boot can still finish the job.

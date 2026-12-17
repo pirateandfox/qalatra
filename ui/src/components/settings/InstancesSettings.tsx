@@ -1,6 +1,6 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
 import {
-  canRunLocally, checkFolders, createAccessToken, getAccessTokenExpiryLabel, getActiveInstanceId, getDefaultInstanceId,
+  openJobIncidents, type JobIncident, canRunLocally, checkFolders, createAccessToken, getAccessTokenExpiryLabel, getActiveInstanceId, getDefaultInstanceId,
   getHideLocalInstance, getInstances, httpJson, localServerInstance,
   getLocalServerServiceStatus, getLocalServerStatus, installLocalServerService,
   listAccessTokens, removeInstance, reorderInstances, restartLocalServer, restartLocalServerService,
@@ -26,6 +26,30 @@ interface InstancesSettingsProps {
   settings: Record<string, string>
   setSettings: Dispatch<SetStateAction<Record<string, string>>>
   markSaved: () => void
+}
+
+function IncidentBanner({ instances, local }: { instances: QalatraInstance[]; local: boolean }) {
+  const [alerts, setAlerts] = useState<JobIncident[]>([])
+  useEffect(() => {
+    let cancelled = false
+    async function refresh() {
+      const sources = local ? [await localServerInstance().catch(() => null), ...instances] : instances
+      const results = await Promise.all(sources.map(s => s ? openJobIncidents(s).catch(() => []) : []))
+      if (!cancelled) setAlerts(results.flat().sort((a, b) => Number(b.failure_class === 'auth_expired') - Number(a.failure_class === 'auth_expired')))
+    }
+    void refresh()
+    const timer = setInterval(refresh, 30000)
+    return () => { cancelled = true; clearInterval(timer) }
+  }, [instances, local])
+  if (!alerts.length) return null
+  return <section role="alert" style={{ padding: 12, borderRadius: 8, border: '1px solid #e45858', background: '#b91c1c18', marginBottom: 14 }}>
+    <strong>Open incidents · {alerts.length}</strong>
+    {alerts.map(i => <div key={i.id}>
+      {i.last_event.box} · {i.failure_class === 'auth_expired' ? 'Login expired' : i.last_event.title + ' · ' + i.failure_class}
+      {' · '}{i.failures} failures since {new Date(i.first_seen).toLocaleString()}
+    </div>)}
+    <div>Open All questions for details.</div>
+  </section>
 }
 
 export function InstancesSettings({ settings, setSettings, markSaved }: InstancesSettingsProps) {
@@ -165,6 +189,7 @@ export function InstancesSettings({ settings, setSettings, markSaved }: Instance
   return (
     <>
       <div className="settings-section-header" style={{ borderTop: 'none', paddingTop: 0, marginTop: 0 }}>Server Connections</div>
+      <IncidentBanner instances={instances} local={canRunLocally() && !hideLocalInstance} />
 
       <div className="settings-row">
         <label className="settings-label">Local HTTP Bridge</label>

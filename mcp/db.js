@@ -6,6 +6,7 @@ import fs from 'fs';
 import { ensureAgentSchema, ensureCapabilitySchema } from '../server/capability-registry.js';
 import { ensureDailyNoteSearchSchema } from '../server/daily-note-search.js';
 import { ensureThreadSchema } from '../server/threads.js';
+import { ensureIncidentSchema } from '../server/incidents.js';
 import { ensureQuestionSchema } from '../server/questions.js';
 
 // Pure business logic (date math, recurrence, ai_context ordering, heartbeat/habit scheduling)
@@ -201,6 +202,7 @@ function initSchema(db) {
   ensureDailyNoteSearchSchema(db);
   ensureThreadSchema(db);
   ensureQuestionSchema(db);
+  ensureIncidentSchema(db);
 
   // Migrations — add columns that may not exist in older DBs
   const tryAlter = sql => { try { db.exec(sql); } catch (_) {} };
