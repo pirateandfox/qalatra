@@ -160,6 +160,8 @@ await finishAgentJobSafely({
 })
 // No note and no output rules for a non-done job, and the cause is persisted.
 assert.deepEqual(timedOutCalls.map(call => call[0]), ['finishAgentJob'])
-assert.deepEqual(timedOutCalls[0], ['finishAgentJob', 'job-6', 'timed_out', 'Agent timed out after 60 minutes', 'session-3', 'timeout', null, null])
+assert.deepEqual(timedOutCalls[0], ['finishAgentJob', 'job-6', 'timed_out', 'Agent timed out after 60 minutes', 'session-3', 'timeout', null, null,
+  { failure_class: 'timeout', error: 'Agent timed out after 60 minutes' },
+])
 
 console.log('output_rules tests passed')
