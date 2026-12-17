@@ -3,6 +3,13 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## FlightDesk session operations move to the relay (2026-12-16)
+
+Qalatra no longer calls Claude Bridge. A stray `SESSION_OP` gets a recorded failure
+directing the caller to the FlightDesk relay. If the ledger already has an outcome,
+Qalatra replays it even when FlightDesk reports the request as acknowledged or running.
+The dispatch tests cover both states and the regular agent job recovery path.
+
 ## Release dependency checks (2026-12-16)
 
 The first v1.9.94 audit caught new advisories for semver and Vite. Before publication,

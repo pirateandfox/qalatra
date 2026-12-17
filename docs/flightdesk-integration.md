@@ -146,52 +146,27 @@ a minute after boot, doubles as the backfill). Closing appends
 update, no `sync_log` entry (MCP `complete_task` also skips its sync entry for orchestrated tasks).
 A new dispatch for a closed task reopens the same task inside `queueExternalJob`.
 
-## Session operations (`SESSION_OP`, D28)
+## Session operations (`SESSION_OP`, D28) — retired
 
-Some of what a pipeline agent does to a cloud session needs no judgement — relay "CI failed on
-PR #12", nudge a rebase, click Create PR, archive after merge, read whether the session is idle.
-FlightDesk asks for these as `SESSION_OP` dispatches and **Qalatra Server executes them inline on
-the tick through claude-bridge** (`server/session-ops.js`, MCP over HTTP on `localhost:7878`;
-`CLAUDE_BRIDGE_URL` overrides). No agent job, no tokens. Only this box can do it: the bridge is a
-Chrome window logged into this box's account, so it is never reachable from FlightDesk.
+Session operations on cloud sessions (relay "CI failed", nudge a rebase, click Create PR, archive
+after merge, read whether a session is idle) **run on the FlightDesk relay**, not in Qalatra. Until
+2026-12 Qalatra Server executed them inline through Claude Bridge (`localhost:7878`); the bridge is
+retired and Qalatra no longer calls it.
 
-Spec: `{ op: inject | state | archive | create_pr, sessionId, templateId?, prompt?, params? }` —
-as fields on the request, under `sessionOp`, or as JSON in `prompt` until FlightDesk has columns.
+A `SESSION_OP` dispatch that still arrives is refused, never left to hang:
 
-- `inject` requires a `templateId`: Qalatra never composes an injected prompt and refuses one that
-  is not from a FlightDesk-owned template. It does not inspect the text. `DONE` only when the
-  bridge verified the prompt landed as a new turn in *that* session; otherwise `FAILED` with
-  `inject unverified` and no retry (a retry of an inject that did land double-posts).
-- `state` returns `{ state, workerStatus, needsHuman, approval, prUrl, branch, lastTurnAt,
-  lastTurnRole, lastTurnEndsWithQuestion }` so "ended asking a human" is visible without an agent.
-  With Claude Bridge 0.1.18 it also forwards `resolvedApprovals`, `resolvedApprovalsCursor` and
-  `resolvedApprovalsTruncated` verbatim (omitted when the bridge doesn't send them). No
-  `resolved_since` is passed — FlightDesk dedupes on `(approvalId, questionIndex, seq)` — and
-  `resolvedApprovalsError` is never reported.
-- Lifecycle is `REQUESTED → DONE | FAILED` directly; on a FlightDesk without that exception the
-  reporter falls back to walking the ladder.
-- Every executed op is recorded in `external_ops`; a re-delivered request is answered from the
-  ledger, never executed twice.
-- Deferred, unacked, while any job holds the folder — that agent may be mid-inject itself.
-- Bridge unreachable, or the daemon reporting "Chrome not connected", is `FAILED /
-  dependency_down`, which FlightDesk's per-box circuit breaker is meant to act on.
-- Claude Bridge 0.1.19 errors are routed by their `[CODE]`, never by prose or Details:
-  `SESSION_NOT_FOUND` / `INVALID_SESSION_ID` are an unknown session (text keeps the words
-  "unknown session", which FlightDesk matches for archive); `NOT_AUTHENTICATED` and a
-  `PAGE_UNREADABLE` about the tab (`no_tab`, `tab_crashed`, `content_unreachable`, `error_screen`,
-  `sidebar_empty`, `dialog_open`, or any with `details.recovery`) are `dependency_down`;
-  `TIMEOUT`, `SESSION_ARCHIVED`, other `PAGE_UNREADABLE` and uncoded UI failures ("Create PR button
-  not found") are plain `error`. Archiving an already-archived session is `DONE`. Diagnostics text
-  leads with the code; only `lookup.status/apiStatus`, the page reason and `recovery` travel from
-  Details (also as an additive `bridgeError`). Page text — `bodyText`, dialog labels/text, quoted
-  runs in the bridge's message — never leaves the box.
-- `state` also returns `pageIssue` (`{ reason, errorScreen, dialogs: <count>, sidebarRows,
-  composer }`) and `recovered`; with a `pageIssue`, a null `prUrl`/`branch` means "not read", not
-  "none". `inject`/`archive` return `recovered`. These are additive; FlightDesk strips them today.
+- Reported `REQUESTED → FAILED` directly (falling back to walking the ladder on a FlightDesk
+  without that exception), with `diagnostics: { kind: 'error', text: 'session operations run on
+  the FlightDesk relay; …' }`. No agent job is created and no session is touched.
+- The refusal is recorded in `external_ops`, so a re-delivered request gets the same answer from
+  the ledger. This also applies to `ACKNOWLEDGED` and `RUNNING` requests. If an operation
+  already finished before retirement, Qalatra reports its original outcome.
+- Each refusal is logged as a warning and counted in the folder's status (`sessionOpsTotal`,
+  shown as "session ops refused" in Settings → Integrations).
 
 ## Report outbox
 
-A job's final report (DONE / FAILED, and a session op's result) goes through the
+A job's final report (DONE / FAILED, and a session op's refusal) goes through the
 `external_reports` table instead of straight to the network. The poll's reconcile used to be the
 only retry, and it works only while FlightDesk still lists the dispatch. FlightDesk stops listing a
 RUNNING dispatch, so one failed request could leave a dead turn RUNNING there forever.
@@ -233,9 +208,9 @@ the status endpoint and the Integrations settings panel.
 
 ## Layers (the boundary rule)
 
-Generic core, in `db-worker.js` / `server/workers.js` / `server/session-ops.js`: `queueExternalJob`,
+Generic core, in `db-worker.js` / `server/workers.js`: `queueExternalJob`,
 `external_ref` / `external_meta` / `resume_session` on jobs, `orchestrator` / `orchestrator_ref` on
 tasks, the `external_ops` ledger, `onJobStarted` / `onJobFinished` / `orphanedAtBoot` hooks,
-`externalEnv`, `diagnosticsKindFor`, and the claude-bridge session-ops client.
+`externalEnv` and `diagnosticsKindFor`.
 FlightDesk-specific, in `server/integrations/flightdesk/`: the rc loader, the GraphQL client, the
 dispatcher, and the tick. A second orchestrator would use the same core surface.
