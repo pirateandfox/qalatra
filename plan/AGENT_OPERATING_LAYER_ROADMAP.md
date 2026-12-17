@@ -12,7 +12,7 @@ Qalatra should not become one overloaded task list.
 
 There are at least two major ways it will be used:
 
-- A personal Qalatra instance where the task list is for Justin or another human.
+- A personal Qalatra instance where the task list is for a person.
 - A remote agent-node Qalatra instance where the task list, inbox, logs, and queues are mostly for agents.
 
 Those are different operating surfaces on top of the same server, database, agents, MCP tools, capability registry, and future inter-instance messaging model.
@@ -286,7 +286,7 @@ A personal instance should show these in an Agent Requests surface, separate fro
 
 Qalatra needs a direct communication path between instances.
 
-This should not require the agent to email Justin or send Slack messages just to ask a question. Qalatra should be able to send a structured message from an agent-node instance to a personal instance and carry the answer back.
+This should not require the agent to email the owner or send Slack messages just to ask a question. Qalatra should be able to send a structured message from an agent-node instance to a personal instance and carry the answer back.
 
 Message shape:
 
@@ -388,7 +388,7 @@ Good first connector candidates:
 
 Required guardrails:
 
-- Entity/context boundaries are explicit. Monroe, Silvermouse, personal, and internal data must not bleed together.
+- Entity/context boundaries are explicit. Data for separate clients, personal tasks and internal work must not bleed together.
 - Every external item has source provenance.
 - Every action has an audit row.
 - Risky actions require approval by default.
@@ -480,10 +480,10 @@ Required guardrails:
 
 This direction is working when:
 
-- Justin's personal Qalatra remains calm even while remote agent nodes process high-volume intake.
+- The owner's personal instance remains calm even while remote agent nodes process high-volume intake.
 - An agent node can receive email/Slack/Notion/PM events, process them, and only escalate what needs human attention.
 - Every external action can be audited.
-- A remote agent can ask Justin a question directly through Qalatra and resume after the answer.
+- A remote agent can ask the owner a question directly through Qalatra and resume after the answer.
 - The executive agent can find capabilities and memory without broad prompt stuffing.
 - The same Qalatra engine supports both personal productivity and autonomous agent operations.
 

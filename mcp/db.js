@@ -213,6 +213,7 @@ function initSchema(db) {
   if (!existingCols.includes('transcript'))         db.exec('ALTER TABLE tasks ADD COLUMN transcript TEXT');
   if (!existingCols.includes('recording_url'))      db.exec('ALTER TABLE tasks ADD COLUMN recording_url TEXT');
   if (!existingCols.includes('end_time'))           db.exec('ALTER TABLE tasks ADD COLUMN end_time TEXT');
+  if (!existingCols.includes('claude_profile')) db.exec('ALTER TABLE tasks ADD COLUMN claude_profile TEXT');
   if (!existingCols.includes('agent_path'))         db.exec('ALTER TABLE tasks ADD COLUMN agent_path TEXT');
   if (!existingCols.includes('links'))              db.exec("ALTER TABLE tasks ADD COLUMN links TEXT DEFAULT '[]'");
   if (!existingCols.includes('sort_order'))         db.exec('ALTER TABLE tasks ADD COLUMN sort_order INTEGER');
@@ -291,6 +292,7 @@ function initSchema(db) {
   if (!agentJobCols.includes('run_cwd')) {
     db.exec(`ALTER TABLE agent_jobs ADD COLUMN run_cwd TEXT`);
   }
+  if (!agentJobCols.includes('claude_profile')) db.exec('ALTER TABLE agent_jobs ADD COLUMN claude_profile TEXT');
   if (!agentJobCols.includes('runtime')) {
     db.exec(`ALTER TABLE agent_jobs ADD COLUMN runtime TEXT`);
   }

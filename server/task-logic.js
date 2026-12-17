@@ -528,12 +528,12 @@ export const NEXT_OCCURRENCE_SQL = `INSERT INTO tasks (
   id, title, description, notes, links, status, my_priority, energy_required, context, project,
   tags, source, source_url, created_at, updated_at, last_reviewed_at, start_date, due_date, hard_deadline,
   task_type, recurrence, ai_context, time_estimate, inbox,
-  agent_path, agent_resume, agent_autorun, agent_autorun_time, missed_occurrence, series_id
+  agent_path, claude_profile, agent_resume, agent_autorun, agent_autorun_time, missed_occurrence, series_id
 ) VALUES (
   @id, @title, @description, @notes, @links, 'active', @my_priority, @energy_required, @context, @project,
   @tags, @source, @source_url, @created_at, @updated_at, @last_reviewed_at, @start_date, @due_date, @hard_deadline,
   @task_type, @recurrence, @ai_context, @time_estimate, 0,
-  @agent_path, @agent_resume, @agent_autorun, @agent_autorun_time, @missed_occurrence, @series_id
+  @agent_path, @claude_profile, @agent_resume, @agent_autorun, @agent_autorun_time, @missed_occurrence, @series_id
 )`
 
 export function nextOccurrenceRow(task, { id, nextDate, now, reason }) {
@@ -571,6 +571,7 @@ export function nextOccurrenceRow(task, { id, nextDate, now, reason }) {
     ai_context:         appendAiContext(null, reason),
     time_estimate:      task.time_estimate ?? null,
     agent_path:         task.agent_path ?? null,
+    claude_profile:     task.claude_profile ?? null,
     agent_resume:       task.agent_resume ?? 1,
     agent_autorun:      task.agent_autorun ?? 0,
     agent_autorun_time: task.agent_autorun_time ?? '09:00',

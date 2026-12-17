@@ -2,7 +2,7 @@
 //
 // A Live conversation starts Claude in tmux with `--session-id <reserved id>`, and the chat reads
 // that session's transcript. But the process in the pane is not guaranteed to be on that session:
-// the first launch can stop at a prompt and be quit, and Justin can start `claude` again by hand in
+// the first launch can stop at a prompt and be quit, and the user can start `claude` again by hand in
 // the same terminal. Claude Code writes `<config>/sessions/<pid>.json` for every interactive
 // process ({ pid, sessionId, cwd, status, ... }), so walking the pane's process tree and reading
 // those files tells us the real session and whether it is busy.

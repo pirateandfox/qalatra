@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  conversationHome, fetchAgentDirectory, fetchQuestions, onInstanceConfigChange,
+  conversationHome, fetchAgentDirectory, fetchQuestionInbox, onInstanceConfigChange,
   type DirectoryAgent, type Question, type QalatraInstance,
 } from '../../api'
 import QuestionCard from './QuestionCard'
+import QuestionFilters from './QuestionFilters'
 import { serverLabel } from './AllChatsView'
 import { listServers } from './servers'
 import { initialsFallback, hueFallback, getNudgeHours, NUDGE_CHOICES, NUDGE_KEY } from './agentIdentity'
@@ -14,7 +15,7 @@ const ALL = '__all'
 const TAB_KEY = 'qalatra.allQuestions.server'
 const rowKey = (r: { q: Question }) => r.q.id
 
-interface Source { server: QalatraInstance; questions: Question[]; error: string | null }
+interface Source { server: QalatraInstance; questions: Question[]; delegates: string[]; error: string | null }
 
 // Servers write SQLite's 'YYYY-MM-DD HH:MM:SS' (UTC) or ISO; compare instants, not strings.
 const time = (at: string | null | undefined) => Date.parse(String(at ?? '').replace(' ', 'T') + (/[Z+]|T.*-/.test(String(at ?? '')) ? '' : 'Z')) || 0
@@ -32,7 +33,7 @@ function byUrgency(a: Question, b: Question) {
 
 /**
  * All questions: every connected server's questions in one inbox. Each card answers on the server
- * that holds its question (fetchQuestions with a server registers that).
+ * that holds its question (fetchQuestionInbox with a server registers that).
  */
 export default function AllQuestionsView({ onOpenOnServer }: {
   /** Leave for a server's Agents screen on this chat. */
@@ -42,6 +43,9 @@ export default function AllQuestionsView({ onOpenOnServer }: {
   const [sources, setSources] = useState<Map<string, Source>>(new Map())
   const [loaded, setLoaded] = useState(false)
   const [showAnswered, setShowAnswered] = useState(false)
+  const [delegate, setDelegate] = useState<string | null>(null)
+  const [loadedDelegate, setLoadedDelegate] = useState<string | null>(null)
+  const request = useRef(0)
   const [nudge, setNudge] = useState(getNudgeHours)
   const [tab, setTab] = useState<string>(() => { try { return localStorage.getItem(TAB_KEY) ?? ALL } catch { return ALL } })
 
@@ -66,34 +70,41 @@ export default function AllQuestionsView({ onOpenOnServer }: {
   const status = showAnswered ? 'open,answered' : 'open'
   const refresh = useLiveReload(async () => {
     if (!servers) return
+    const current = ++request.current
     const results = await Promise.all(servers.map(async server => {
       try {
-        return { server, questions: await fetchQuestions({ status, limit: 200 }, server), error: null }
+        return { server, ...await fetchQuestionInbox({ status, limit: 200, decidedByToday: delegate }, server), error: null }
       } catch (e) {
-        return { server, questions: [] as Question[], error: e instanceof Error ? e.message : String(e) }
+        return { server, questions: [] as Question[], delegates: [], error: e instanceof Error ? e.message : String(e) }
       }
     }))
+    if (current !== request.current) return
     setSources(new Map(results.map(r => [r.server.id, r])))
+    setLoadedDelegate(delegate)
     setLoaded(true)
   }, 15_000)
-  useEffect(() => { refresh() }, [servers, status, refresh])
+  useEffect(() => { refresh() }, [servers, status, delegate, refresh])
 
+  const ready = loaded && loadedDelegate === delegate
   const rows = useMemo(() => {
     const list: { q: Question; server: QalatraInstance }[] = []
+    if (!ready) return list
     const seen = new Set<string>()
     for (const s of sources.values()) for (const q of s.questions) {
       if (seen.has(q.id)) continue
       seen.add(q.id)
       list.push({ q, server: s.server })
     }
-    return list.sort((a, b) => byUrgency(a.q, b.q))
-  }, [sources])
+    const decisionTime = (q: Question) => time(q.answer_history?.[0]?.answered_at ?? q.answered_at)
+    return list.sort((a, b) => delegate ? decisionTime(b.q) - decisionTime(a.q) : byUrgency(a.q, b.q))
+  }, [sources, ready, delegate])
 
   const activeTab = tab === ALL || (servers ?? []).some(s => s.id === tab) ? tab : ALL
   const shown = rows.filter(r => activeTab === ALL || r.server.id === activeTab)
   // Open questions keep their places while you're here; a new one joins at the end.
   const allOpen = useArrivalOrder(useMemo(() => rows.filter(r => r.q.status === 'open'), [rows]), rowKey)
-  const open = allOpen.filter(r => activeTab === ALL || r.server.id === activeTab)
+  const counted = delegate ? rows : allOpen
+  const open = delegate ? [] : allOpen.filter(r => activeTab === ALL || r.server.id === activeTab)
   const done = shown.filter(r => r.q.status !== 'open')
   const late = allOpen.filter(r => minutesSince(r.q.created_at) >= nudge * 60).length
   const errors = [...sources.values()].filter(s => s.error)
@@ -144,6 +155,15 @@ export default function AllQuestionsView({ onOpenOnServer }: {
         nudgeHours={nudge}
         server={serverLabel(server)}
         onChanged={refresh}
+        onOverruled={reopened => {
+          if (delegate) return
+          setSources(prev => {
+            const src = prev.get(server.id)
+            if (!src) return prev
+            return new Map(prev).set(server.id, { ...src, questions: src.questions.map(item => item.id === reopened.id ? reopened : item) })
+          })
+          setCurrentId(reopened.id)
+        }}
         // A laptop chat's question can sit on the cloud server; the chat opens where it runs.
         onOpenConversation={onOpenOnServer && chat ? () => onOpenOnServer(conversationHome(chat)?.id ?? server.id, chat) : undefined}
       />
@@ -155,16 +175,15 @@ export default function AllQuestionsView({ onOpenOnServer }: {
       <header className="aw-page-head">
         <div>
           <h1 className="aw-h1">All questions</h1>
-          <p className="aw-lede">
-            {!loaded ? 'Loading…' : allOpen.length === 0 ? 'Nothing waiting on you on any server.' : `${allOpen.length} waiting`}
+          {delegate ? <p className="aw-lede">{ready ? `${shown.length} decision${shown.length === 1 ? '' : 's'} today` : 'Loading…'}</p> : <p className="aw-lede">
+            {!ready ? 'Loading…' : allOpen.length === 0 ? 'Nothing waiting on you on any server.' : `${allOpen.length} waiting`}
             {late > 0 && ` · ${late} past your ${nudge}-hour nudge`}
             {allOpen.length > 0 && ' · blocking and oldest first; new ones join at the end'}
-          </p>
+          </p>}
         </div>
         <div className="aw-head-controls">
-          <label className="aw-check">
-            <input type="checkbox" checked={showAnswered} onChange={e => setShowAnswered(e.target.checked)} /> Show answered
-          </label>
+          <QuestionFilters delegates={[...sources.values()].flatMap(s => s.delegates)} selected={delegate} onSelect={setDelegate}
+            showAnswered={showAnswered} onShowAnswered={setShowAnswered} />
           <label className="aw-inline-field">
             Nudge me after
             <select className="aw-input" value={nudge} onChange={e => pickNudge(Number(e.target.value))}>
@@ -179,12 +198,12 @@ export default function AllQuestionsView({ onOpenOnServer }: {
           <div className="aw-tabs" role="tablist" aria-label="Servers">
             <button type="button" role="tab" aria-selected={activeTab === ALL}
               className={`aw-tab${activeTab === ALL ? ' is-on' : ''}`} onClick={() => pickTab(ALL)}>
-              All<span className="aw-tab-count">{allOpen.length}</span>
+              All<span className="aw-tab-count">{counted.length}</span>
             </button>
             {(servers ?? []).map(s => (
               <button key={s.id} type="button" role="tab" aria-selected={activeTab === s.id}
                 className={`aw-tab${activeTab === s.id ? ' is-on' : ''}`} onClick={() => pickTab(s.id)}>
-                {serverLabel(s)}<span className="aw-tab-count">{allOpen.filter(r => r.server.id === s.id).length}</span>
+                {serverLabel(s)}<span className="aw-tab-count">{counted.filter(r => r.server.id === s.id).length}</span>
               </button>
             ))}
           </div>
@@ -194,7 +213,8 @@ export default function AllQuestionsView({ onOpenOnServer }: {
       {errors.map(s => (
         <div key={s.server.id} className="aw-error" role="alert">Could not reach {serverLabel(s.server)}: {s.error}</div>
       ))}
-      {loaded && open.length === 0 && (
+      {ready && delegate && !shown.length && <div className="aw-empty">No decisions by {delegate} here today.</div>}
+      {ready && !delegate && open.length === 0 && (
         <div className="aw-empty">
           {allOpen.length > 0 ? 'Nothing waiting on this server. Other servers have questions.' : 'No questions right now. When an agent on any server asks you something, it lands here.'}
         </div>
@@ -213,7 +233,8 @@ export default function AllQuestionsView({ onOpenOnServer }: {
           )}
         </div>
       )}
-      {done.length > 0 && (
+      {delegate && <div className="aw-question-list">{shown.map(card)}</div>}
+      {!delegate && done.length > 0 && (
         <div className="aw-question-list">
           <h2 className="aw-h2">Answered</h2>
           {done.map(card)}

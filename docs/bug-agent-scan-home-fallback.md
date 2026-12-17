@@ -4,11 +4,11 @@ _Found 2026-11-12 on the Mac dev build (`npm run dev`, v1.9.71, fresh `db/`) whi
 
 ## What happened
 
-1. On a fresh database, Justin opened Settings and set **Workspace root** to `/Users/justinhandley/qalatra-demo`. That field is the first path in the "Terminal & Agents" section, and the README calls the working directory "the root Qalatra scans for agents".
+1. On a fresh database, the user opened Settings and set **Workspace root** to `/Users/example/qalatra-demo`. That field is the first path in the "Terminal & Agents" section, and the README calls the working directory "the root Qalatra scans for agents".
 2. The agent scan does not read `workspaceRoot`. With `agentsRoot` and `terminalCwd` both empty, it fell back to `process.env.HOME` and walked the entire home folder.
 3. The walk went into `~/Library/CloudStorage/GoogleDrive-…/My Drive/…`. `lsof` on the server process showed it deep inside an old Drive archive folder. On macOS, Google Drive for Desktop mounts in streaming mode, and walking those mounts makes the File Provider hydrate packages (`.logicx`, `.photoslibrary`, `.app`), which starts multi-GB downloads. A machine-wide walk in this workspace once cycled six Logic projects (3–12 GB each) through the Drive cache.
 4. `GET /api/v1/agents` never returned. The Terminal panel loads its sessions, agents and roots in one `Promise.all` (`ui/src/components/TerminalManagerView.tsx:86`), so the whole panel hung: it showed "No terminal sessions yet", and **New shell** and **New Claude** did nothing. The terminal server itself was healthy (`/api/terminal/sessions` returned 200, and a WebSocket attach worked).
-5. The partial scan upserted real agents from across the home folder (for example `~/IdeaProjects/projects/shi/agents/accounting`) into the agents table of what was meant to be a clean demo instance.
+5. The partial scan upserted real agents from across the home folder (for example `~/projects/office/agents/accounting`) into the agents table of what was meant to be a clean demo instance.
 
 Workaround used: set `agentsRoot` and `terminalCwd` to the demo folder in `db/settings.json`, then kill the server process.
 

@@ -14,7 +14,8 @@ import { ConversationBadge, NewConversation } from './ConversationList'
 import LocationBadge from './LocationBadge'
 import { activeBackendKey } from '../../lib/nav'
 import { relativeTime, useAgentDirectory, useLiveReload } from './useAgentWorkspace'
-import { runtimeLabel, useServerAgents } from './useServerRuntimes'
+import ClaudeProfileSelect from './ClaudeProfileSelect'
+import { profileLabel, runtimeLabel, useServerAgents } from './useServerRuntimes'
 import { useLocalCopiesState, type LocalCopies } from './useLocalCopies'
 import './AgentWorkspace.css'
 
@@ -154,8 +155,8 @@ export default function ChatsView({ onSelectTask, onOpenQuestions, focus = null,
     ?? (selected?.startsWith(TERMINAL_PREFIX) ? plainTerminals.find(t => t.id === selected.slice(TERMINAL_PREFIX.length)) ?? null : null)
   const terminalOn = selectedLaptopTerminal ? copies?.instance ?? localHere ?? undefined : undefined
 
-  async function openTerminal(cwd: string, title: string, agentPath: string | null, on?: QalatraInstance, start?: TerminalStart) {
-    const session = await createTerminalSession({ cwd, title, agentPath, ...(start && start !== 'shell' ? { start } : {}) }, on)
+  async function openTerminal(cwd: string, title: string, agentPath: string | null, on?: QalatraInstance, start?: TerminalStart, claudeProfile?: string | null) {
+    const session = await createTerminalSession({ cwd, title, agentPath, ...(start && start !== 'shell' ? { start } : {}), ...(claudeProfile ? { claude_profile: claudeProfile } : {}) }, on)
     if (on) {
       rememberLaptopItem(laptopTerminalKey(session.id))
       setLaptopTerminals(list => [session, ...list.filter(t => t.id !== session.id)])
@@ -333,6 +334,7 @@ export function ChatRow({ c, agent, laptop = false, server, on, onPick }: {
         </span>
         <span className="aw-chat-item-sub">
           <span className="aw-dim aw-small aw-chat-item-agent">{agent.name}</span>
+          {c.claude_profile && <span className="aw-chat-item-server">Claude · {profileLabel(c.claude_profile)}</span>}
           {c.runtime && c.runtime !== 'claude' && <span className="aw-chat-item-server" title={`This chat runs ${runtimeLabel(c.runtime)}`}>{runtimeLabel(c.runtime)}</span>}
           {laptop && <LocationBadge compact laptop />}
           {server && <span className="aw-chat-item-server">{server.id === 'local-server' ? '💻 Laptop' : `☁ ${server.name}`}</span>}
@@ -359,7 +361,7 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
   onCancel?: () => void
   onStarted: (id: string) => void
   /** Offer "Terminal" too: a plain shell in an agent's folder (one click) or any folder; `on` is where (default: the server). */
-  onOpenTerminal?: (cwd: string, title: string, agentPath: string | null, on?: QalatraInstance, start?: TerminalStart) => Promise<void>
+  onOpenTerminal?: (cwd: string, title: string, agentPath: string | null, on?: QalatraInstance, start?: TerminalStart, claudeProfile?: string | null) => Promise<void>
   onAllAgents?: () => void
   /** Shown above the agent list (All chats: which server to start on). */
   children?: ReactNode
@@ -373,7 +375,11 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
   const [wantedStart, setStartState] = useState<TerminalStart>(() => stored(TERMINAL_START_KEY) || 'shell')
   // Agents are offered only where the server's machine can run them; one that isn't signed in
   // shows greyed out with the reason. Commands added in the server's settings are listed too.
-  const startAgents = (useServerAgents(server) ?? []).filter(a => a.terminal)
+  const [folderServer, setFolderServer] = useState<QalatraInstance | undefined>()
+  const [terminalProfile, setTerminalProfile] = useState<string | null>(null)
+  const terminalServer = pickingFolder && kind === 'terminal' ? folderServer ?? server : server
+  const runtimes = useServerAgents(terminalServer)
+  const startAgents = (runtimes ?? []).filter(a => a.terminal)
   const start: TerminalStart = startAgents.some(a => a.id === wantedStart && a.available) ? wantedStart : 'shell'
   const startName = startAgents.find(a => a.id === start)?.name ?? 'Shell'
   const setStart = (v: TerminalStart) => { setStartState(v); store(TERMINAL_START_KEY, v === 'shell' ? null : v) }
@@ -400,7 +406,7 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
   async function terminalIn(cwd: string, title: string, agentPath: string | null, on?: QalatraInstance) {
     if (!onOpenTerminal || opening) return
     setOpening(true); setOpenError(null)
-    try { await onOpenTerminal(cwd, title, agentPath, on, start) } catch (e) { setOpenError(e instanceof Error ? e.message : String(e)) } finally { setOpening(false) }
+    try { await onOpenTerminal(cwd, title, agentPath, on, start, start === 'claude' ? terminalProfile : null) } catch (e) { setOpenError(e instanceof Error ? e.message : String(e)) } finally { setOpening(false) }
   }
   const choose = (a: DirectoryAgent) => { setPickedOn(undefined); if (kind === 'terminal') void terminalIn(a.path, a.name, a.path); else setAgent(a) }
   const folderName = (p: string) => p.split('/').filter(Boolean).pop() ?? p
@@ -467,8 +473,8 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
         <h2 className="aw-h2">{kind === 'terminal' ? 'Open a terminal' : hasChats ? 'Start a chat' : 'Start your first chat'}</h2>
         {onOpenTerminal && (
           <div className="aw-segmented small" role="radiogroup" aria-label="Start">
-            <button type="button" role="radio" aria-checked={kind === 'chat'} className={kind === 'chat' ? 'is-on' : ''} onClick={() => { setKind('chat'); setPickingFolder(false) }}>Chat</button>
-            <button type="button" role="radio" aria-checked={kind === 'terminal'} className={kind === 'terminal' ? 'is-on' : ''} onClick={() => { setKind('terminal'); setPickingFolder(false) }}>Terminal</button>
+            <button type="button" role="radio" aria-checked={kind === 'chat'} className={kind === 'chat' ? 'is-on' : ''} onClick={() => { setKind('chat'); setPickingFolder(false); setTerminalProfile(null) }}>Chat</button>
+            <button type="button" role="radio" aria-checked={kind === 'terminal'} className={kind === 'terminal' ? 'is-on' : ''} onClick={() => { setKind('terminal'); setPickingFolder(false); setTerminalProfile(null) }}>Terminal</button>
           </div>
         )}
         {onCancel && <button type="button" className="aw-btn ghost" onClick={onCancel}>Cancel</button>}
@@ -485,6 +491,10 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
               ))}
             </div>
           )}
+          {start === 'claude' && (
+            <ClaudeProfileSelect profiles={startAgents.find(a => a.id === 'claude')?.profiles}
+              value={terminalProfile} onChange={setTerminalProfile} disabled={opening} />
+          )}
           <span className="aw-dim aw-small">
             {start === 'shell' ? 'A shell in the folder.' : `${startName} in the folder, with its usual command.`} It keeps running after you leave it.
           </span>
@@ -495,51 +505,57 @@ export function NewChatPicker({ agents, hasChats, copies, server, onCancel, onSt
         <FolderPicker
           on={server}
           machines={machines}
+          onMachineChange={on => { setFolderServer(on); setTerminalProfile(null) }}
           action={kind === 'terminal' ? 'Open terminal here' : 'Chat here'}
-          onCancel={() => setPickingFolder(false)}
+          onCancel={() => { setPickingFolder(false); setTerminalProfile(null) }}
           onPick={(path, on) => {
             setPickingFolder(false)
             const here = !!on && on === local
-            if (kind === 'terminal') void terminalIn(path, folderName(path), null, here ? on : undefined)
+            if (kind === 'terminal') {
+              void terminalIn(path, folderName(path), null, here ? on : undefined)
+              if (here) setTerminalProfile(null)
+            }
             else { setPickedOn(here ? on : undefined); setAgent(fallbackAgent(path)) }
           }}
         />
       )}
-      <input className="aw-input" type="search" autoFocus placeholder="Find an agent" aria-label="Find an agent"
-        value={query} onChange={e => setQuery(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Enter' && list.length === 1) choose(list[0]) }} />
-      {/* Right under the search, so it's never at the bottom of a long agent list. */}
-      {!pickingFolder && (
-        <button type="button" className="aw-link aw-small aw-self-start" onClick={() => setPickingFolder(true)}>
-          {kind === 'terminal' ? 'Open a terminal in another folder…' : 'Chat in another folder…'}
-        </button>
-      )}
-      {!agents && <div className="aw-dim aw-small">Loading agents…</div>}
-      {agents && list.length === 0 && (
-        <div className="aw-dim aw-small">
-          {query ? 'No agent matches.' : 'No agents yet.'}{onAllAgents && <> <button type="button" className="aw-link" onClick={onAllAgents}>Add one under All agents</button></>}
-        </div>
-      )}
-      {[
-        { key: 'assistants', label: null as string | null, items: list.filter(a => !a.coding || a.favorite) },
-        { key: 'coding', label: 'Coding agents', items: list.filter(a => a.coding && !a.favorite) },
-      ].filter(g => g.items.length).map(g => (
-        <div key={g.key} className="aw-picker-group">
-          {g.label && <h3 className="aw-h3">{g.label}</h3>}
-          <div className="aw-picker-grid">
-            {g.items.map(a => (
-              <button key={a.path} type="button" className="aw-picker-item" style={{ '--hue': a.hue } as CSSProperties} disabled={opening} onClick={() => choose(a)}>
-                <AgentAvatar initials={a.initials} hue={a.hue} image={a.avatar} size={36} tilt={false} />
-                <span className="aw-picker-item-main">
-                  <span className="aw-picker-item-name">{a.favorite ? '★ ' : ''}{a.name}</span>
-                  <span className="aw-dim aw-small aw-picker-item-blurb">{a.blurb ?? a.relative_path ?? a.path}</span>
-                </span>
-                {a.open_conversations > 0 && <span className="aw-chip" title="Open chats with this agent">{a.open_conversations}</span>}
-              </button>
-            ))}
+      {!(kind === 'terminal' && pickingFolder && folderServer && folderServer !== server) && <>
+        <input className="aw-input" type="search" autoFocus placeholder="Find an agent" aria-label="Find an agent"
+          value={query} onChange={e => setQuery(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter' && list.length === 1) choose(list[0]) }} />
+        {/* Right under the search, so it's never at the bottom of a long agent list. */}
+        {!pickingFolder && (
+          <button type="button" className="aw-link aw-small aw-self-start" onClick={() => { setFolderServer(undefined); setPickingFolder(true) }}>
+            {kind === 'terminal' ? 'Open a terminal in another folder…' : 'Chat in another folder…'}
+          </button>
+        )}
+        {!agents && <div className="aw-dim aw-small">Loading agents…</div>}
+        {agents && list.length === 0 && (
+          <div className="aw-dim aw-small">
+            {query ? 'No agent matches.' : 'No agents yet.'}{onAllAgents && <> <button type="button" className="aw-link" onClick={onAllAgents}>Add one under All agents</button></>}
           </div>
-        </div>
-      ))}
+        )}
+        {[
+          { key: 'assistants', label: null as string | null, items: list.filter(a => !a.coding || a.favorite) },
+          { key: 'coding', label: 'Coding agents', items: list.filter(a => a.coding && !a.favorite) },
+        ].filter(g => g.items.length).map(g => (
+          <div key={g.key} className="aw-picker-group">
+            {g.label && <h3 className="aw-h3">{g.label}</h3>}
+            <div className="aw-picker-grid">
+              {g.items.map(a => (
+                <button key={a.path} type="button" className="aw-picker-item" style={{ '--hue': a.hue } as CSSProperties} disabled={opening} onClick={() => choose(a)}>
+                  <AgentAvatar initials={a.initials} hue={a.hue} image={a.avatar} size={36} tilt={false} />
+                  <span className="aw-picker-item-main">
+                    <span className="aw-picker-item-name">{a.favorite ? '★ ' : ''}{a.name}</span>
+                    <span className="aw-dim aw-small aw-picker-item-blurb">{a.blurb ?? a.relative_path ?? a.path}</span>
+                  </span>
+                  {a.open_conversations > 0 && <span className="aw-chip" title="Open chats with this agent">{a.open_conversations}</span>}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+      </>}
     </div>
   )
 }

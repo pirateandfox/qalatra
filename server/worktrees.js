@@ -6,7 +6,7 @@ import { execFile } from 'child_process'
  * Per-task git worktrees for agent folders that opt in with agent.config `worktrees: true`.
  *
  * Jobs in one agent folder share its checkout, so they run one at a time (getQueuedJobs). A repo's
- * whole FlightDesk workload then queues behind itself — on drift, four dispatches queued together
+ * whole FlightDesk workload then queues behind itself. On one server, four simultaneous dispatches
  * started after 90, 128, 209 and 303 minutes. Giving each task its own checkout lets different
  * tasks run side by side while one task's jobs still serialize.
  *
@@ -283,7 +283,7 @@ async function dockerAvailable(exec) {
  * Stop the Compose projects that belong to this worktree alone (a task's own dev stack), so no
  * container keeps writing into it or holds its files. A project belongs to it only when every one
  * of its compose files is inside the worktree and none of its containers bind-mounts anything
- * outside it. One project name is often shared: mi-core's stack is a single project ("mi-core")
+ * outside it. For example, a shared stack can have a single Compose project name and be
  * started from the main checkout and from worktrees, with fixed container names and data in the
  * main checkout, so `down -v` there would stop the shared dev database and delete shared volumes.
  * Those are left running. Failures are logged, never fatal: removal goes ahead either way.

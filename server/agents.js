@@ -1,6 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { inferRuntime } from './agent-runtimes.js'
 import { buildCapabilityFromAgentConfig } from './capability-registry.js'
 
 // The scan root is the first of these that is set. There is deliberately no fallback: an install
@@ -137,6 +138,7 @@ async function loadAgentFolder(dir, root, topFolder) {
       project: cfg.project || null,
       description: cfg.description || null,
       command: Array.isArray(cfg.command) ? JSON.stringify(cfg.command) : (cfg.command || null),
+      runtime: cfg.runtime ?? (cfg.command ? inferRuntime(cfg.command, { onWarn: () => {} }) : null),
       coding: !!cfg.coding,
       concurrencyKey: typeof cfg.concurrency_key === 'string' && cfg.concurrency_key.trim() ? cfg.concurrency_key.trim() : null,
       worktrees: cfg.worktrees === true,

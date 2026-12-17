@@ -37,7 +37,7 @@ the proven data + connection layer verbatim and only rebuilds the UI.
 
 | Decision | Choice | Why |
 |---|---|---|
-| Mobile framework | **Expo (React Native)** | Native feel, real push, Justin has deep Expo experience |
+| Mobile framework | **Expo (React Native)** | Native feel, real push, prior experience with Expo |
 | Repo strategy | **Same repo** (it's already a monorepo: server/ui/mcp/electron) | Atomic cross-cutting changes; matches existing structure |
 | Code sharing | **Share the non-visual core, not the UI** | RN can't reuse `<div>`+CSS; desktop vs mobile UX diverge anyway |
 | Mobile backend model | **Remote-only client** | Never runs a local server. Always connects to a headless backend by URL + token, exactly like Electron's remote-instance mode — minus the `local-server` instance |
@@ -293,7 +293,7 @@ preview but edit the source) is deferred until it's proven necessary.
 ## Definition of done (v1 mobile)
 A single Expo app, installable on iPhone / iPad / Android, that connects to one or
 more headless Qalatra backends by URL + token, switches between them, and lets
-Justin review, triage, capture, and complete tasks — rendering as master-detail on
+the user review, triage, capture, and complete tasks — rendering as master-detail on
 iPad and stacked navigation on phone — with the entire data/connection layer shared
 verbatim with the desktop app via `@qalatra/shared`, and the desktop app unchanged
 in behavior.

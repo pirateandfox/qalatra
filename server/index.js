@@ -147,11 +147,11 @@ function startMcpServer() {
       mcpConsecutiveStartFailures = 0
       console.log(`[server] MCP child ${child.pid} confirmed listening on ${message.host}:${message.port}`)
     } else if (message.type === 'qalatra:question-answered') {
-      // MCP answer_question recorded a relayed answer; deliver it or wake its task as the owner's
+      // MCP answer_question recorded an answer. Deliver it or wake its task as the owner's
       // own answer route does, then tell the tool what happened.
       const reply = result => { try { if (child.connected) child.send({ type: 'qalatra:question-answered:result', reqId: message.reqId, ...result }) } catch {} }
       if (!onMcpQuestionAnswered || typeof message.id !== 'string') { reply({ error: 'server not ready' }); return }
-      onMcpQuestionAnswered(message.id)
+      onMcpQuestionAnswered(message.id, message.revision)
         .then(r => reply({ delivered: r.delivered, woke_task: r.woke_task }))
         .catch(err => reply({ error: err.message }))
     } else if (message.type === 'qalatra:mcp-bind-error') {
@@ -277,7 +277,7 @@ async function main() {
   const terminalManager = createTerminalManager({ dataDir: DATA_DIR, loadSettings })
   ctx.terminalManager = terminalManager
   ctx.conversations = createConversationService(ctx)
-  onMcpQuestionAnswered = id => finishAnsweredQuestion(ctx, id)
+  onMcpQuestionAnswered = (id, revision) => finishAnsweredQuestion(ctx, id, null, revision)
   const boxWebProxy = createBoxWebProxy()
   const accessLog = createRemoteAccessLog(DATA_DIR)
   const desktop = createDesktopBridge({ loadSettings, accessLog })
@@ -489,7 +489,7 @@ async function main() {
         // "Start with": Claude/Codex as a Live chat there would run them, OpenCode, or a settings command.
         if (typeof body.start === 'string' && body.start && body.start !== 'shell') {
           try {
-            body.command = terminalStartCommand(body.start, body.agentPath || body.cwd, loadSettings())
+            body.command = terminalStartCommand(body.start, body.agentPath || body.cwd, loadSettings(), body.claude_profile)
           } catch (err) {
             sendJson(res, err.status || 400, { ok: false, error: err.message })
             return

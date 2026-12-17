@@ -60,6 +60,9 @@
   font-size: 12px;
 }
 
+.ide-profile { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.ide-profile select { min-width: 0; }
+
 .ide-input:focus {
   outline: none;
   border-color: var(--accent);

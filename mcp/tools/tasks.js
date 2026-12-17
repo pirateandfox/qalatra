@@ -65,7 +65,7 @@ export const toolDefs = [
       properties: {
         title:           { type: 'string', description: 'Task title (required)' },
         description:     { type: 'string', description: 'Detailed task description / agent prompt' },
-        context:         { type: 'string', description: 'personal | internal | monroe | biztobiz | any slug' },
+        context:         { type: 'string', description: 'Context slug. Use list_contexts to see the registered values.' },
         project:         { type: 'string', description: 'Project name within the context' },
         my_priority:     { type: 'integer', description: '1 (highest) to 5 (lowest)' },
         energy_required: { type: 'string', description: 'high | medium | low | async' },
@@ -89,7 +89,7 @@ export const toolDefs = [
         missed_occurrence: { type: 'string', enum: ['keep', 'skip'], description: MISSED_OCCURRENCE_DESCRIPTION },
         agent_path:      { type: 'string', description: 'Absolute path to the agent folder to dispatch this task to.' },
         assigned_agent:  { type: 'string', description: 'Human-readable name of the agent assigned to this task (e.g. "Code Planner", "Research Agent"). Used to filter tasks by agent.' },
-        links:           { type: 'array', items: { type: 'string' }, description: 'Array of URLs or file paths to attach to the task. Write workspace files relative to the workspace root (e.g. "projects/shi/desk.md") so the link opens on every machine.' },
+        links:           { type: 'array', items: { type: 'string' }, description: 'Array of URLs or file paths to attach to the task. Write workspace files relative to the workspace root (e.g. "projects/research/notes.md") so the link opens on every machine.' },
         inbox:           { type: 'boolean', description: 'Mark as inbox item — surfaces in a separate Inbox section for human review before scheduling. Use when creating tasks on behalf of the user that need triage.' },
         conversation_id: { type: 'string', description: 'If you are in a Qalatra conversation (your system prompt or QALATRA_CONVERSATION_ID gives its id): pass it, and the task is listed under that conversation.' },
       },
@@ -125,7 +125,7 @@ export const toolDefs = [
         recurrence:      { type: 'string', description: 'daily | weekdays | weekly | monthly | null to clear. Also accepts full RRULE strings (e.g. FREQ=WEEKLY;BYDAY=MO for every Monday).' },
         missed_occurrence: { type: 'string', enum: ['keep', 'skip'], description: MISSED_OCCURRENCE_DESCRIPTION },
         parent_id:       { type: 'string', description: 'ID of parent task (for subtasks). Pass empty string to clear.' },
-        links:           { type: 'array', items: { type: 'object' }, description: 'Array of link objects e.g. [{"url": "projects/shi/desk.md"}]. Replaces existing links. Write workspace files relative to the workspace root so the link opens on every machine.' },
+        links:           { type: 'array', items: { type: 'object' }, description: 'Array of link objects e.g. [{"url": "projects/research/notes.md"}]. Replaces existing links. Write workspace files relative to the workspace root so the link opens on every machine.' },
         agent_path:          { type: 'string', description: 'Absolute path to the agent folder for this task. Pass empty string to clear.' },
         assigned_agent:      { type: 'string', description: 'Human-readable agent name (e.g. "Code Planner"). Pass empty string to clear.' },
         agent_autorun:       { type: 'boolean', description: 'Whether the agent should run automatically on a schedule.' },
@@ -226,12 +226,12 @@ export const toolDefs = [
       type: 'object',
       properties: {
         query:          { type: 'string', description: 'Searches title, description, ai_context' },
-        context:        { type: 'string', description: 'Context slug or label (e.g. "monroe" or "Monroe Institute"). Use list_contexts to see all values.' },
+        context:        { type: 'string', description: 'Context slug or label (e.g. "support" or "Customer Support"). Use list_contexts to see all values.' },
         status:         { type: 'string', description: 'active | snoozed | backlog | archived | done' },
         task_type:      { type: 'string', description: 'Filter by type: task | event | reminder | coding | background | reading' },
         tags:           { type: 'string' },
         assigned_agent: { type: 'string', description: 'Filter by assigned_agent name (partial match, case-insensitive)' },
-        agent_path:     { type: 'string', description: 'Filter by agent_path folder (partial match, e.g. "muzebook/agents/plan")' },
+        agent_path:     { type: 'string', description: 'Filter by agent_path folder (partial match, e.g. "store/agents/plan")' },
         series_id:      { type: 'string', description: 'Every occurrence of a recurring task: pass the series_id (or the id of the series\' first occurrence)' },
         limit:          { type: 'integer', description: 'Default 20' },
         fields:         fieldsSchema('id,title,status,due_date,my_priority', SEARCH_TASK_FIELDS),
@@ -361,7 +361,7 @@ export const toolDefs = [
   },
   {
     name: 'rename_project',
-    description: 'Rename a project. If the target name already exists, the two projects are merged (all tasks from "from" move to "to", the "from" project is deleted). Use this to clean up slug/title duplicates like "silvermouse" → "Silvermouse" or to consolidate projects.',
+    description: 'Rename a project. If the target name already exists, the two projects are merged (all tasks from "from" move to "to", the "from" project is deleted). Use this to clean up slug/title duplicates like "website" → "Website" or to consolidate projects.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -489,6 +489,7 @@ export const handlers = {
 
     const updates = {};
     const setClauses = [];
+    if (args.agent_path !== undefined && args.agent_path !== task.agent_path) setClauses.push('claude_profile = NULL');
 
     // Reference/nullable fields that MUST become NULL (never '') when cleared. An empty
     // string here matches neither `parent_id IS NULL` nor any real id, so the task vanishes

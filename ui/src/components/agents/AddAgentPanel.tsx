@@ -94,7 +94,7 @@ export default function AddAgentPanel({ onCancel, onAdded }: { onCancel: () => v
       <div className="aw-add-agent-fields">
         <label className="aw-field aw-field-wide">
           <span>Folder (inside the agents folder)</span>
-          <input className="aw-input" value={folder} placeholder="e.g. pirateandfox/new-agent" spellCheck={false} onChange={e => setFolder(e.target.value)} />
+          <input className="aw-input" value={folder} placeholder="e.g. studio/new-agent" spellCheck={false} onChange={e => setFolder(e.target.value)} />
         </label>
         <label className="aw-field">
           <span>Name</span>

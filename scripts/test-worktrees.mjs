@@ -226,7 +226,7 @@ try {
       version: () => '27.0.0',
       'compose ls': () => JSON.stringify([
         { Name: 'own', ConfigFiles: path.join(tree, '.dev/docker-compose.yml') },
-        // mi-core's shape: one project run from the main checkout and from worktrees.
+        // One Compose project run from the main checkout and from worktrees.
         { Name: 'shared', ConfigFiles: `${path.join(tree, '.dev/docker-compose.yml')},${path.join(repo, '.dev/docker-compose.yml')}` },
         { Name: 'own-but-mounts-main', ConfigFiles: path.join(tree, 'docker-compose.yml') },
         { Name: 'elsewhere', ConfigFiles: path.join(repo, 'docker-compose.yml') },

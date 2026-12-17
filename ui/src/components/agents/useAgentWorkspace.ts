@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  fetchAgentDirectory, fetchConversations, fetchInstanceInfo, fetchQuestionCounts, fetchQuestions, onInstanceConfigChange, onQuestionsChanged,
+  fetchAgentDirectory, fetchConversations, fetchInstanceInfo, fetchQuestionCounts, fetchQuestionInbox, onInstanceConfigChange, onQuestionsChanged,
   subscribeServerEvents,
   type AgentDirectory, type Conversation, type InstanceInfo, type Question, type QuestionCounts,
 } from '../../api'
@@ -49,22 +49,26 @@ export function useAgentDirectory(agentPath?: string) {
   return { directory, error, refresh, setDirectory }
 }
 
-export function useQuestions(filters: { status?: string; agentPath?: string } = {}) {
-  const [questions, setQuestions] = useState<Question[] | null>(null)
+export function useQuestions(filters: { status?: string; agentPath?: string; decidedByToday?: string | null } = {}) {
+  const [inbox, setInbox] = useState<{ key: string; questions: Question[]; delegates: string[] } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const key = `${filters.status ?? 'open'}|${filters.agentPath ?? ''}`
+  const key = JSON.stringify(filters)
+  const request = useRef(0)
   const loadRef = useRef<() => Promise<void>>(async () => {})
   loadRef.current = async () => {
+    const current = ++request.current
     try {
-      setQuestions(await fetchQuestions({ status: filters.status ?? 'open', agentPath: filters.agentPath, limit: 200 }))
+      const result = await fetchQuestionInbox({ ...filters, limit: 200 })
+      if (current !== request.current) return
+      setInbox({ key, ...result })
       setError(null)
     } catch (e) {
-      setError(describeError(e))
+      if (current === request.current) setError(describeError(e))
     }
   }
   const refresh = useLiveReload(() => loadRef.current())
   useEffect(() => { void loadRef.current() }, [key])
-  return { questions, error, refresh }
+  return { questions: inbox?.key === key ? inbox.questions : null, delegates: inbox?.delegates ?? [], error, refresh }
 }
 
 // One lookup per connected server, shared by every badge on screen; reset when the instance changes.

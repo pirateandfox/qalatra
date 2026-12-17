@@ -43,9 +43,9 @@ const fs = require('fs'), path = require('path'), os = require('os')
 const args = process.argv.slice(2)
 fs.appendFileSync(process.env.FAKE_ARGS_LOG, JSON.stringify(args) + '\\n')
 const val = f => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : null }
-const sid = val('--resume') || val('--session-id')
+const sid = val('--resume') || val('--session-id') || require('crypto').randomUUID()
 const prompt = val('-p') || ''
-const dir = path.join(os.homedir(), '.claude', 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'))
+const dir = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'))
 const file = path.join(dir, sid + '.jsonl')
 if (val('--session-id') && fs.existsSync(file)) { console.error('Session ID ' + sid + ' is already in use.'); process.exit(1) }
 if (val('--resume') && !fs.existsSync(file)) { console.error('No conversation found with session ID: ' + sid); process.exit(1) }
@@ -74,11 +74,11 @@ const val = f => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : null
 const sid = val('--resume') || val('--session-id') || require('crypto').randomUUID()
 const flagged = new Set(['--resume', '--session-id', '--append-system-prompt', '--settings'])
 const positional = args.filter((a, i) => !a.startsWith('--') && !flagged.has(args[i - 1]))
-const dir = path.join(os.homedir(), '.claude', 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'))
+const dir = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'))
 const file = path.join(dir, sid + '.jsonl')
 fs.mkdirSync(dir, { recursive: true })
 // Like Claude Code: a record per interactive process, with its session and whether it is busy.
-const sessions = path.join(os.homedir(), '.claude', 'sessions')
+const sessions = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'sessions')
 fs.mkdirSync(sessions, { recursive: true })
 const record = status => fs.writeFileSync(path.join(sessions, process.pid + '.json'), JSON.stringify({ pid: process.pid, sessionId: sid, cwd: process.cwd(), status }))
 record('idle')
@@ -292,6 +292,62 @@ async function main() {
     const { sessions } = await api(`/conversations/sessions?agent_path=${encodeURIComponent(agentPath)}`)
     check(sessions.length === 1 && sessions[0].conversation_id === c.id, `folder sessions: ${JSON.stringify(sessions)}`)
 
+    // Named profiles are server-local. Neither a client path nor an unrelated hidden folder
+    // is a profile. Both chats use the same working folder, with separate transcript roots.
+    const work = '.claude-work'
+    const team = '.claude-Team Two'
+    for (const profile of [work, team, '.claude-tools']) fs.mkdirSync(path.join(home, profile))
+    for (const profile of [work, team]) fs.writeFileSync(path.join(home, profile, '.claude.json'), '{}')
+    const profiles = (await api('/conversations/runtimes')).agents.find(a => a.id === 'claude').profiles
+    check(profiles.includes(work) && profiles.includes(team) && !profiles.includes('.claude-tools'), 'only profile folders are offered')
+    const launch = { agent_path: agentPath, claude_profile: work }
+    check(await status('/conversations', { ...launch, claude_profile: '../other' }) === 400, 'no client paths')
+    check(await status('/conversations', { ...launch, runtime: 'codex' }) === 400, 'no Claude profile on Codex')
+    check(await status('/conversations', { ...launch, session_id: c.session_id }) === 409, 'reject mismatched session')
+    const post = (p, data) => api(p, { method: 'POST', body: JSON.stringify(data) })
+    const { conversation: named } = await post('/conversations', {
+      ...launch, local_copy: true, local_command: `CLAUDE_CONFIG_DIR=~/.claude-other ${NODE} ${fake}`, message: 'Named account',
+    })
+    check(named.claude_profile === work, 'conversation retains chosen profile')
+    const transcriptIn = (profile, folder, session) => path.join(home, profile, 'projects', fs.realpathSync(folder).replace(/[^a-zA-Z0-9]/g, '-'), session + '.jsonl')
+    const namedFile = transcriptIn(work, agentPath, named.session_id)
+    await waitFor('named profile first message', () => fs.existsSync(namedFile))
+    await post(`/conversations/${named.id}/messages`, { text: 'Still here' })
+    await waitFor('named profile follow-up', async () => {
+      const { chat } = await api(`/conversations/${named.id}/transcript`)
+      return chat.transcript.items.some(i => i.text === 'echo: Still here') && chat.conversation.state === 'paused'
+    })
+    const scoped = await api(`/conversations/sessions?agent_path=${encodeURIComponent(agentPath)}&claude_profile=${work}`)
+    check(scoped.sessions.length === 1 && scoped.sessions[0].session_id === named.session_id, 'continue list is profile-specific')
+    check(!fs.existsSync(transcriptIn('.claude', agentPath, named.session_id)), 'no copy in default profile')
+
+    // Switch a real task between two accounts. The second account starts its own session,
+    // switching back finds the first session, and a missing account cannot fall back.
+    const { task } = await post('/tasks', { title: 'Review', context: 'personal', ...launch })
+    const taskPath = `/tasks/${task.id}`
+    const pick = profile => api(taskPath, { method: 'PATCH', body: JSON.stringify({ claude_profile: profile }) })
+    const runTask = async profile => {
+      const { job } = await post(`${taskPath}/agent-jobs`, { userMessage: 'Review' })
+      // The conversation wakes the worker immediately, without waiting for the periodic pass.
+      await post(`/conversations/${named.id}/messages`, { text: 'Next' })
+      const row = await waitFor('profile task job', async () => {
+        const j = (await api(`${taskPath}/agent-jobs`)).jobs.find(j => j.id === job.id)
+        return !['queued', 'running'].includes(j?.status) ? j : null
+      }, 45_000)
+      check(row.status === 'done' && row.claude_profile === profile, `task failed: ${row.result}`)
+      check(fs.existsSync(transcriptIn(profile, agentPath, row.session_id)), 'task launched under correct profile')
+      return row.session_id
+    }
+    const first = await runTask(work)
+    await pick(team)
+    check((await runTask(team)) !== first, 'profile switch starts a separate session')
+    await pick(work)
+    check((await runTask(work)) === first, 'switching back resumes the original session')
+    fs.renameSync(path.join(home, work), path.join(home, 'removed'))
+    check(await status(`${taskPath}/agent-jobs`, {}) === 409, 'missing task profile refused')
+    check(await status('/conversations', launch) === 409, 'missing chat profile refused')
+    fs.renameSync(path.join(home, 'removed'), path.join(home, work))
+
     // ── Live mode: a Claude TUI in tmux ──
     const hasTmux = (await import('child_process')).spawnSync('tmux', ['-V']).status === 0
     if (!hasTmux) {
@@ -303,13 +359,14 @@ async function main() {
       const tui = path.join(tmp, 'fake-tui.cjs')
       fs.writeFileSync(tui, FAKE_TUI)
       fs.writeFileSync(path.join(livePath, 'agent.config'), JSON.stringify({ name: 'Live', command: [NODE, tui], runtime: 'claude' }))
-      const { conversation: live } = await api('/conversations', { method: 'POST', body: JSON.stringify({ agent_path: livePath, mode: 'live', message: 'hello live' }) })
+      const { conversation: live } = await api('/conversations', { method: 'POST', body: JSON.stringify({ agent_path: livePath, mode: 'live', claude_profile: team, message: 'hello live' }) })
       liveId = live.id
       check(live.live_running, 'a Live conversation starts its terminal with the first message')
       await waitFor('live first prompt', async () => {
         const { chat } = await api(`/conversations/${live.id}/transcript`)
         return chat.transcript.items.some(i => i.kind === 'assistant' && i.text === 'echo: hello live')
       })
+      check(fs.existsSync(transcriptIn(team, livePath, live.session_id)), 'live session in selected profile')
       check((await api(`/conversations/${live.id}`)).conversation.state === 'live', 'idle Live conversation shows as live')
       await api(`/conversations/${live.id}/messages`, { method: 'POST', body: JSON.stringify({ text: 'second message' }) })
       await waitFor('typed message', async () => {

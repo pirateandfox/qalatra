@@ -19,7 +19,7 @@ import {
 import {
   readTranscript, findTranscript, sessionConfigDir, stripPasteMarkers, stripQalatraNotes, listFolderSessions, encodeProjectDir, summarizeTool, _resetTranscriptCache,
 } from '../server/transcripts.js'
-import { withBypassPromptSkipped, liveCommandFor } from '../server/conversation-service.js'
+import { withBypassPromptSkipped, liveCommandFor, terminalStartCommand } from '../server/conversation-service.js'
 import { commandHasPlaceholder } from '../server/workers.js'
 import { descendants, claudeSessionForPid, claudeSessionInPane } from '../server/live-session.js'
 
@@ -40,7 +40,7 @@ function freshDb() {
   return db
 }
 const throwsStatus = (fn, status) => assert.throws(fn, e => e.status === status, `expected ${status}`)
-const A = '/w/shi'
+const A = '/w/ivy'
 
 // ── Create, list, title ──────────────────────────────────────────────────────
 {
@@ -220,9 +220,9 @@ const A = '/w/shi'
   _resetTranscriptCache()
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'qalatra-transcripts-'))
   const config = path.join(home, '.claude')
-  const cwd = '/w/shi.agent'
+  const cwd = '/w/ivy.agent'
   const dir = path.join(config, 'projects', encodeProjectDir(cwd))
-  assert.equal(encodeProjectDir(cwd), '-w-shi-agent')
+  assert.equal(encodeProjectDir(cwd), '-w-ivy-agent')
   fs.mkdirSync(dir, { recursive: true })
   const sid = '11111111-2222-3333-4444-555555555555'
   const file = path.join(dir, `${sid}.jsonl`)
@@ -303,7 +303,7 @@ const A = '/w/shi'
 {
   const db = freshDb()
   const c = createConversation(db, { agent_path: A })
-  db.prepare(`INSERT INTO tasks (id, title, status, conversation_id) VALUES ('a', 'Call Monroe', 'active', ?), ('b', 'Send invoice', 'done', ?), ('c', 'Elsewhere', 'active', NULL)`).run(c.id, c.id)
+  db.prepare(`INSERT INTO tasks (id, title, status, conversation_id) VALUES ('a', 'Call Northwind', 'active', ?), ('b', 'Send invoice', 'done', ?), ('c', 'Elsewhere', 'active', NULL)`).run(c.id, c.id)
   const got = getConversation(db, c.id)
   assert.equal(got.task_count, 2)
   assert.equal(got.open_task_count, 1)
@@ -383,6 +383,23 @@ const A = '/w/shi'
   const live = liveCommandFor(dir, {}, { local_copy: true, local_command: 'CLAUDE_CONFIG_DIR=~/.claude-work claude --dangerously-skip-permissions' })
   assert.ok(live.startsWith('CLAUDE_CONFIG_DIR=~/.claude-work claude --dangerously-skip-permissions'), live)
   assert.ok(liveCommandFor(dir, {}, null).startsWith('claude --dangerously-skip-permissions'), 'no conversation: folder command')
+  const oldHome = process.env.HOME
+  try {
+    process.env.HOME = dir
+    const profile = '.claude-Example Team'
+    fs.mkdirSync(path.join(dir, profile, 'projects'), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'agent.config'), JSON.stringify({ command: 'CLAUDE_CONFIG_DIR=~/.claude-work claude --model opus' }))
+    const expected = `CLAUDE_CONFIG_DIR='${path.join(dir, profile)}' claude --model opus`
+    assert.equal(terminalStartCommand('claude', dir, {}, profile), expected)
+    throwsStatus(() => terminalStartCommand('codex', dir, {}, profile), 400)
+    throwsStatus(() => terminalStartCommand('claude', dir, {}, '.claude-work'), 409)
+    fs.writeFileSync(path.join(dir, 'agent.config'), JSON.stringify({ runtime: 'claude', command: ['env', 'CLAUDE_CONFIG_DIR=/old', 'claude'] }))
+    const argv = liveCommandFor(dir, {}, { claude_profile: profile })
+    assert.ok(!argv.includes('/old') && argv.includes(profile), 'profile overrides an argv env wrapper')
+  } finally {
+    if (oldHome === undefined) delete process.env.HOME
+    else process.env.HOME = oldHome
+  }
   fs.writeFileSync(path.join(dir, 'agent.config'), JSON.stringify({ command: 'claude', local: { command: 'codex --yolo' } }))
   throwsStatus(() => liveCommandFor(dir, {}, { local_copy: true }), 400)
   fs.rmSync(dir, { recursive: true, force: true })

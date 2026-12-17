@@ -8,12 +8,13 @@ import { listDirectory, listWorkspaceRoots, type DirectoryEntry, type QalatraIns
  */
 export interface FolderMachine { key: string; label: string; title?: string; on?: QalatraInstance }
 
-export default function FolderPicker({ action, on: given, machines, onPick, onCancel }: {
+export default function FolderPicker({ action, on: given, machines, onMachineChange, onPick, onCancel }: {
   action: string
   /** The server whose folders to browse (default: the one the app is on). Ignored with `machines`. */
   on?: QalatraInstance
   /** Where it can run; the first is the default. */
   machines?: FolderMachine[]
+  onMachineChange?: (on?: QalatraInstance) => void
   onPick: (path: string, on?: QalatraInstance) => void
   onCancel: () => void
 }) {
@@ -58,7 +59,7 @@ export default function FolderPicker({ action, on: given, machines, onPick, onCa
           <div className="aw-segmented" role="radiogroup" aria-label="Run on">
             {machines.map(m => (
               <button key={m.key} type="button" role="radio" aria-checked={m.key === machine?.key} title={m.title}
-                className={m.key === machine?.key ? 'is-on' : ''} onClick={() => setMachineKey(m.key)}>{m.label}</button>
+                className={m.key === machine?.key ? 'is-on' : ''} onClick={() => { setMachineKey(m.key); onMachineChange?.(m.on) }}>{m.label}</button>
             ))}
           </div>
         </div>

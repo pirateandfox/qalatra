@@ -3,11 +3,11 @@
 
 import type {
   AgentCategory, AgentDirectory, AgentProfilePatch, DirectoryAgent,
-  Question, QuestionCounts, QuestionStatus,
+  Question, QuestionAnswer, QuestionCounts,
   Conversation, ConversationChat, ConversationMode, ConversationRuntime, ConversationTask, FolderSession, LiveQuestionAnswer, QalatraInstance,
 } from './types'
 import {
-  canRunLocally, conversationHome, conversationPeer, currentServerInstance, enc, httpJson, jsonRequest,
+  canRunLocally, conversationHome, conversationPeer, currentServerInstance, getActiveInstanceId, enc, httpJson, jsonRequest,
   localServerInstance, v1,
 } from './runtime'
 import { createEmitter } from './emitter'
@@ -66,17 +66,47 @@ export async function deleteAgentCategory(id: string): Promise<void> {
   await v1(`/agent-categories/${enc(id)}`, { method: 'DELETE' })
 }
 
-/** Questions on the server the app is on, or on `on` (All questions); those are answered there. */
-export async function fetchQuestions(filters: { status?: QuestionStatus | 'all' | string; agentPath?: string; limit?: number } = {}, on?: QalatraInstance): Promise<Question[]> {
+export function delegateBy(q: Pick<Question, 'answered_by'>): string | null {
+  return q.answered_by?.startsWith('delegate:') ? q.answered_by.slice(9) || null : null
+}
+
+export function answerText(a: QuestionAnswer | null): string {
+  return [a?.labels?.join(', '), a?.message_text ?? a?.text].filter(Boolean).join(' — ')
+}
+
+interface QuestionFilters { status?: string; agentPath?: string; limit?: number; decidedByToday?: string | null }
+
+/** Filter before limiting, using the viewer's local day even when a server runs on UTC. */
+export async function fetchQuestionInbox(filters: QuestionFilters = {}, on?: QalatraInstance): Promise<{ questions: Question[]; delegates: string[] }> {
   const sp = new URLSearchParams()
-  if (filters.status) sp.set('status', filters.status)
+  if (filters.decidedByToday) {
+    const start = new Date()
+    start.setHours(0, 0, 0, 0)
+    const end = new Date(start)
+    end.setDate(end.getDate() + 1)
+    sp.set('status', 'all')
+    sp.set('decided_by', filters.decidedByToday)
+    sp.set('decided_from', start.toISOString())
+    sp.set('decided_before', end.toISOString())
+  } else if (filters.status) sp.set('status', filters.status)
   if (filters.agentPath) sp.set('agent_path', filters.agentPath)
   if (filters.limit) sp.set('limit', String(filters.limit))
   const qs = sp.toString()
   const data = await v1On(on, `/questions${qs ? `?${qs}` : ''}`, { method: 'GET' })
-  const questions: Question[] = data.questions ?? []
+  // Older servers ignore the date filter. Never mix their entire inbox into a delegate view.
+  const questions: Question[] = filters.decidedByToday && !data.delegates ? [] : data.questions ?? []
   if (on) for (const q of questions) questionHomes.set(q.id, on)
-  return questions
+  return { questions, delegates: data.delegates ?? [] }
+}
+
+export async function fetchQuestions(filters: QuestionFilters = {}, on?: QalatraInstance): Promise<Question[]> {
+  return (await fetchQuestionInbox(filters, on)).questions
+}
+
+export async function overruleQuestion(id: string): Promise<Question> {
+  const data = await v1On(questionHomes.get(id), `/questions/${enc(id)}/overrule`, jsonRequest('POST', {}))
+  questionsChanged.emit()
+  return data.question
 }
 
 export async function fetchQuestionCounts(on?: QalatraInstance): Promise<QuestionCounts> {
@@ -115,7 +145,7 @@ async function forwardAnswer(q: Question, answeredOn: QalatraInstance | undefine
   } catch { return null /* not a chat on that server, or closed */ }
   try {
     // Tell the question's own server, so it stops showing as waiting to be picked up.
-    return (await v1On(answeredOn, `/questions/${enc(q.id)}/delivered`, jsonRequest('POST', {}))).question
+    return (await v1On(answeredOn, `/questions/${enc(q.id)}/delivered`, jsonRequest('POST', { revision: q.revision }))).question
   } catch { return null /* older server */ }
 }
 
@@ -143,12 +173,14 @@ export async function createConversation(input: {
   localCopy?: boolean; localCommand?: string | null
   /** Claude (default), Codex or OpenCode (with its model); fixed for the chat's life. */
   runtime?: ConversationRuntime
+  claudeProfile?: string | null
   model?: string | null
 }, on?: QalatraInstance): Promise<Conversation> {
   const data = await v1On(on, '/conversations', jsonRequest('POST', {
     agent_path: input.agentPath, mode: input.mode ?? 'turns', title: input.title ?? null, message: input.message ?? null,
     session_id: input.sessionId ?? null, linked_task_id: input.linkedTaskId ?? null,
     ...(input.runtime && input.runtime !== 'claude' ? { runtime: input.runtime } : {}),
+    ...(input.claudeProfile ? { claude_profile: input.claudeProfile } : {}),
     ...(input.runtime === 'opencode' && input.model ? { model: input.model } : {}),
     ...(input.localCopy ? { local_copy: true, local_command: input.localCommand?.trim() || null } : {}),
   }))
@@ -303,8 +335,10 @@ export async function answerConversationPrompt(id: string, toolUseId: string, an
 }
 
 /** Claude sessions started in a folder (terminal sessions you can continue as conversations). */
-export async function fetchFolderSessions(agentPath: string, on?: QalatraInstance, runtime: ConversationRuntime = 'claude'): Promise<FolderSession[]> {
-  const data = await v1On(on, `/conversations/sessions?agent_path=${encodeURIComponent(agentPath)}${runtime === 'codex' ? '&runtime=codex' : ''}`, { method: 'GET' })
+export async function fetchFolderSessions(agentPath: string, on?: QalatraInstance, runtime: ConversationRuntime = 'claude', claudeProfile?: string | null): Promise<FolderSession[]> {
+  const params = new URLSearchParams({ agent_path: agentPath, runtime })
+  if (claudeProfile) params.set('claude_profile', claudeProfile)
+  const data = await v1On(on, `/conversations/sessions?${params}`, { method: 'GET' })
   return data.sessions ?? []
 }
 
@@ -318,12 +352,13 @@ export interface ServerAgent {
   chat: boolean; live: boolean; terminal: boolean
   available: boolean; reason: string | null
   models?: string[]
+  profiles?: string[]
 }
 // A server from before this existed only ran Claude.
 const CLAUDE_ONLY: ServerAgent[] = [{ id: 'claude', name: 'Claude', chat: true, live: true, terminal: true, available: true, reason: null }]
 const agentsCache = new Map<string, { at: number; value: Promise<ServerAgent[]> }>()
 export function fetchServerAgents(on?: QalatraInstance, opts: { fresh?: boolean } = {}): Promise<ServerAgent[]> {
-  const key = on?.url ?? ''
+  const key = on?.url ?? getActiveInstanceId() ?? 'local'
   const hit = agentsCache.get(key)
   if (!opts.fresh && hit && Date.now() - hit.at < 60_000) return hit.value
   const value = v1On(on, `/conversations/runtimes${opts.fresh ? '?fresh=1' : ''}`, { method: 'GET' })

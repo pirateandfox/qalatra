@@ -13,6 +13,8 @@ import {
 import ComboBox, { type ComboOption } from './ComboBox'
 import ServerTerminal from './ServerTerminal'
 import './AgentIdeView.css'
+import ClaudeProfileSelect from './agents/ClaudeProfileSelect'
+import { useServerAgents } from './agents/useServerRuntimes'
 import LocationBadge from './agents/LocationBadge'
 
 function basename(filePath: string) {
@@ -48,6 +50,8 @@ function timeLabel(value: string | null) {
 }
 
 export default function TerminalManagerView() {
+  const profiles = useServerAgents()?.find(a => a.id === 'claude')?.profiles
+  const [profile, setProfile] = useState<string | null>(null)
   const [terminalStatus, setTerminalStatus] = useState<TerminalStatus | null>(null)
   const [agents, setAgents] = useState<Agent[]>([])
   const [agentsState, setAgentsState] = useState<'loading' | 'ready' | 'failed'>('loading')
@@ -123,7 +127,7 @@ export default function TerminalManagerView() {
     setTitleInput(agentSessionTitle(agent))
   }
 
-  async function createSession(command?: string) {
+  async function createSession(command?: string, claudeProfile?: string) {
     setError(null)
     try {
       const cwd = cwdInput.trim()
@@ -132,6 +136,7 @@ export default function TerminalManagerView() {
         title: titleInput.trim() || basename(cwd),
         agentPath: selectedAgentPath || null,
         command,
+        ...(claudeProfile ? { start: 'claude', claude_profile: claudeProfile } : {}),
       })
       setTitleInput('')
       await reload()
@@ -142,6 +147,7 @@ export default function TerminalManagerView() {
   }
 
   async function createClaudeSession() {
+    if (profile) return createSession(undefined, profile)
     const settings = await fetchSettings().catch(() => ({} as Record<string, string>))
     const command = settings.defaultAgentCommand || 'claude --dangerously-skip-permissions'
     await createSession(command)
@@ -216,6 +222,7 @@ export default function TerminalManagerView() {
               placeholder="Session title"
               spellCheck={false}
             />
+            <ClaudeProfileSelect layout="terminal" profiles={profiles} value={profile} onChange={setProfile} />
             <div className="ide-button-row">
               <button className="ide-button primary" onClick={() => createSession()}>New shell</button>
               <button className="ide-button" onClick={createClaudeSession}>New Claude</button>

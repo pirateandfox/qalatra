@@ -293,7 +293,7 @@ un-masked them.)
 12. **Do not use SQLite `date('now')` for user-facing day logic.** `641de8e` — it's UTC; agents
     autorun early for UTC-negative users. Use `date('now','localtime')`.
 13. **Do not hardcode user-specific contexts/labels into startup seeds or UI constants.**
-    `01476e1` removed hardcoded Justin-specific known-contexts and `CONTEXT_LABELS`/`CONTEXT_COLORS`
+    [`01476e1`](https://github.com/pirateandfox/qalatra/commit/01476e120ad2f00d127192c83e498a4715b5e59b) removed operator-specific known contexts and `CONTEXT_LABELS`/`CONTEXT_COLORS`
     fallbacks; only `personal` is seeded (INSERT OR IGNORE).
 14. **Do not `await` directly inside child-process `close`/`error` handlers.** `cc8b433` — wrap in
     a separately-guarded helper (`finishAgentJobSafely`) so a DB error can't become an unhandled

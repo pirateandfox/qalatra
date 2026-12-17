@@ -86,8 +86,8 @@ export const handlers = {
     }
 
     const id = uuidv4();
-    db.prepare(`INSERT INTO agent_jobs (id, task_id, agent_path, prompt) VALUES (?, ?, ?, ?)`)
-      .run(id, args.task_id, task.agent_path, parts.join('\n'));
+    db.prepare(`INSERT INTO agent_jobs (id, task_id, agent_path, prompt, claude_profile) VALUES (?, ?, ?, ?, ?)`)
+      .run(id, args.task_id, task.agent_path, parts.join('\n'), task.claude_profile);
 
     return { job_id: id, status: 'queued', agent_path: task.agent_path };
   },

@@ -1,9 +1,49 @@
 # Qalatra — Evolution Notes
 
+Deployment examples use fictional names for people, agents, hosts and projects.
+Use the current inventory to identify live systems.
+
+## Choose a Claude profile per task, chat or terminal (2026-12-16)
+
+The server lists its existing Claude profiles. Desktop task details, New chat and terminal
+launchers offer them alongside the agent default. The choice travels with a queued job,
+including a delayed answer to a question, and recurring tasks inherit it. Each task can
+resume a different session per profile. Live and Turns chats keep one profile throughout.
+
+Tested with two profiles in one folder, switching back to an earlier session, a missing
+profile, a configured local command, and Live pause and resume. See
+[Claude profiles](../docs/capabilities.md#claude-profiles).
+
+## Portable configuration and examples (2026-12-16)
+
+- Removed workstation paths and personal examples from tooling, comments, fixtures and
+  guides. `AGENTS.md` records the convention for new work and developer attribution.
+- Android submissions use `PLAY_KEY_FILE` or the local home directory. The legacy
+  standalone macOS MCP plist is generated on demand from the current checkout.
+- The question tests now cover two delegates representing different people on one
+  instance. Each key selects its own label, filter and audit identity. Both delegates
+  are refused on send approvals and human-only questions.
+
+## Verified delegate decisions and owner corrections (2026-12-16)
+
+A configured delegate can clear routine questions with `answer_question(as_delegate: true, reason: …)`.
+The MCP child verifies a dedicated header against `QALATRA_DELEGATES` on every call.
+The card shows the verified name and reason. Verbatim relays keep their own label.
+Both modes refuse sends, human-only gates, self-answers and closed cards.
+
+- Desktop and mobile can filter today's decisions and overrule a delegate. The history
+  and key fingerprint stay in `question_delegate_answers`. An overruled card reopens
+  for the owner, whose next answer carries `revised_by: human`.
+- Delivery receipts are revision-specific. Overrule cancels a queued local delivery.
+  A running task gets the correction behind its current job. Chats and `get_answers`
+  carry the attribution as well.
+- Tested in `test-questions`, `test-question-relay-e2e` and the fleet's human-only gate test.
+  [Configuration and rollout](../docs/question-delegates.md) remain opt-in per box.
+
 ## Agents can relay the human's answer to a question (2026-12-14)
 
-Shi manages the fleet over MCP, and box agents ask the human through `ask_question`. When the human
-answered in chat with Shi ("approve 1, yes on 2"), nothing could record it: the MCP had no answering
+A coordinating agent manages the fleet over MCP, and box agents ask the human through `ask_question`. When the human
+answered in chat with that agent ("approve 1, yes on 2"), nothing could record it: the MCP had no answering
 tool and the tunnels only forward `/mcp`, so the human still opened each box's inbox and tapped.
 
 - New MCP tool `answer_question` (`mcp/tools/questions.js`) over `relayAnswer` in
@@ -17,7 +57,7 @@ tool and the tunnels only forward `/mcp`, so the human still opened each box's i
 - Refused, with nothing changed: message approvals, questions asked with `requires_human: true` (new
   column and `ask_question` flag, for any card whose answer is the human's go-ahead for a privileged
   action), questions that are not open, and the relaying agent's own questions.
-- The card reads "Answered by Shi for you" with the human's words quoted under it.
+- For example, the card reads "Answered by Ivy for you" with the human's words quoted under it.
 - Not solved: any agent with full MCP access to a box can relay an answer to any of that box's
   other questions. The refusals are the safety line, so a card that gates something must set
   `requires_human`.
@@ -166,7 +206,7 @@ shown as cards or rows (never the repo grid), with a count of matches. Escape cl
 greeting. TigerVNC counts a connection that closes before logging in as a failed login and, after
 five with no successful login in between, blocks 127.0.0.1, which every viewer and the bridge come
 from. Its one retry after each block was taken by the next status check, so the block doubled and
-never cleared: shi's Desktop showed "Too many security failures" after a few days. The status now
+never cleared: ivy's Desktop showed "Too many security failures" after a few days. The status now
 reads `/proc/net/tcp{,6}` for a listener (`listeningInProc`) and only falls back to the greeting
 where /proc is missing. Recovering a box: `systemctl restart xvfb.service` clears the list.
 
@@ -196,7 +236,7 @@ scoped block. Styling only: no behaviour changed.
 
 ## The MCP connection names the chat that is asking (2026-12-09)
 
-Answers going to the right chat depended on the agent passing its conversation id; one Wisp agent
+Answers going to the right chat depended on the agent passing its conversation id; one Nova agent
 didn't, and two chats swapped answers. Now the MCP entry in `~/.claude.json` sends
 `X-Qalatra-Conversation-Id: ${QALATRA_CONVERSATION_ID:-}` and `X-Qalatra-Job-Id: ${QALATRA_JOB_ID:-}`
 (Claude Code expands them from the agent's environment, empty when unset; verified with
@@ -233,7 +273,7 @@ assumptions, and an OOM kill reports FAILED with the OOM headline. `docs/flightd
   offers the client "None". Node on the boxes has no DES (OpenSSL 3), so `server/vnc-des.js` carries
   noVNC's. Without a password file the bridge is a plain pipe and the view asks for the password.
 - **Mac keys on a Linux desktop** (`ui/src/components/DesktopView.tsx`, noVNC 1.7): ⌘V puts this
-  Mac's clipboard on the box (CLIPBOARD and PRIMARY, verified on shi) and presses Ctrl+V; ⌘⇧V types
+  Mac's clipboard on the box (CLIPBOARD and PRIMARY, verified on ivy) and presses Ctrl+V; ⌘⇧V types
   it out instead (terminals, and text outside Latin-1, which x11vnc's clipboard can't carry);
   ⌘C/X/A/Z/F/S/T/W/L/R/N/O/P/Y become Ctrl+…; Command alone is never sent; other ⌘ shortcuts go to
   the app. Text copied on the box lands on the Mac's clipboard (`clipboard:read` IPC added).
@@ -248,7 +288,7 @@ assumptions, and an OOM kill reports FAILED with the OOM headline. `docs/flightd
 
 ## Background tasks, a "Running now" list, and resuming a Live chat after Claude exits (2026-12-07)
 
-- **`background` task type.** Priority is the work Justin wants to see; `coding` and the new
+- **`background` task type.** Priority is the work the user wants to see; `coding` and the new
   `background` are agent work that runs out of sight. Both show only on Tasks → Background and are
   left out of Priority, project counts, the briefings and triage, exactly as `coding` was. `coding`
   was not renamed: FlightDesk, the job runner (`agent.config` `coding: true`) and agents on every
@@ -360,8 +400,8 @@ moment their turn finished. Covered by `scripts/test-conversation-close-watch.mj
 
 ## MCP clients no longer "disconnect" every 20 seconds (2026-12-06)
 
-Claude Code kept marking every Qalatra MCP connection (the main one and the tunneled Forge, Loom,
-Wisp, Huli…) disconnected and reconnecting a moment later, even with nothing going on, and an agent
+Claude Code kept marking every Qalatra MCP connection (the main one and the tunneled Piper, Coda,
+Nova, Luna…) disconnected and reconnecting a moment later, even with nothing going on, and an agent
 that checked at that moment concluded Qalatra was down. `mcp/http-server.js` armed its 20 s
 per-request timeout on every request, including the GET that opens a session's standalone SSE
 stream. That stream never finishes, so the timer destroyed its socket at 20 s every time. Reproduced
@@ -416,7 +456,7 @@ on a question listed from another server used to hit the current one).
 
 ## Worktrees clean up after finished tasks; credentials files never registered (2026-12-03)
 
-Forge had 56 worktrees in mi-core: 48 for tasks still open in FlightDesk, and 8 finished weeks ago
+Piper had 56 worktrees in store-core: 48 for tasks still open in FlightDesk, and 8 finished weeks ago
 that the idle sweep tried and failed to remove every pass, because git no longer tracked them ("is
 not a working tree"). The sweep now runs hourly, removes a worktree as soon as every task that ran in
 it is closed (not only after 7 idle days), deletes a folder git no longer tracks when it is a direct
@@ -436,7 +476,7 @@ A chat whose session lives in another Claude profile (`~/.claude-<name>`, e.g. p
 terminal running that profile) died on its first Turn: Qalatra finds and follows sessions in every
 profile, but resumed them with no `CLAUDE_CONFIG_DIR`, so Claude looked in `~/.claude` and failed
 with "No conversation found with session ID". A resumed turn and a Live start now pass the profile
-that holds the session (`sessionConfigDir` in `server/transcripts.js`). Seen on the drift chat,
+that holds the session (`sessionConfigDir` in `server/transcripts.js`). Seen on the delta chat,
 where every earlier message had gone through a Live terminal (no turn had ever run), most likely paused for idleness, so the next message was the first real turn.
 
 Worktree removal now copes with Docker. A task's dev stack could leave root-owned files (a Postgres
@@ -444,11 +484,11 @@ data dir) in its worktree: git dropped its record but not the folder, the later 
 with EACCES, and the folder was never reclaimed (8 orphans of about 3 GB on one box). Leftovers that
 the Qalatra user cannot delete now go through a throwaway root container (`alpine:3`, bind-mounting
 only that worktree), and a Compose stack that is the worktree's own is brought down first. The
-proposal said `docker compose down -v` in the worktree; on forge that would have been destructive,
-because mi-core's stack is one shared project ("mi-core") whose containers, started from a worktree
+proposal said `docker compose down -v` in the worktree; on piper that would have been destructive,
+because store-core's stack is one shared project ("store-core") whose containers, started from a worktree
 or the main checkout alike, keep their data in the main checkout. So only a project whose compose
-files and bind mounts are all inside the worktree is stopped. mi-core itself no longer writes data
-into worktrees (`MI_CORE_DEV_DATA_DIR`), and no forge worktree holds root-owned files today.
+files and bind mounts are all inside the worktree is stopped. The project now keeps its data
+outside worktrees, and no worktree on piper holds root-owned files today.
 
 ## All chats: every server's open chats in one view (2026-12-03)
 
@@ -487,7 +527,7 @@ copy is that folder plus its `relative_path` under the server's scan root; `POST
 demand, even with the Local tab hidden), listed in the server's Chats marked Laptop, and every call
 for them (chat, terminal, files) goes there via `setConversationHome` in `@qalatra/shared`.
 
-- Tasks and questions go wherever the agent's MCP points (on Justin's Mac, shi). `create_task` now
+- Tasks and questions go wherever the agent's MCP points. `create_task` now
   keeps a well-formed conversation id this server doesn't know, and `/conversations/:id/tasks` and
   `/questions` answer for such ids, so the chat lists them from both servers.
 - An answer to a question stored elsewhere is typed into the laptop chat by the app (`POST
@@ -508,7 +548,7 @@ take turns. Settings → Agents (a read-only list plus Rescan) is removed as a d
 
 ## Live conversations: no silent stalls (2026-12-02)
 
-First real use on shi: a Live chat's first message went nowhere because the Claude TUI stopped on
+First real use on ivy: a Live chat's first message went nowhere because the Claude TUI stopped on
 its bypass-permissions confirmation, which the chat cannot show. Claude was then restarted by hand
 in the same terminal, which put it on a new session, so the chat kept reading the reserved session
 (never created) and said "This session has no messages yet" while the work happened in the terminal.
@@ -516,7 +556,7 @@ in the same terminal, which put it on a new session, so the chat kept reading th
 - Live terminals for bypass-mode commands pass `--settings '{"skipDangerousModePermissionPrompt":true}'`
   (`withBypassPromptSkipped` in `server/conversation-service.js`); a command with its own
   `--settings` is left alone. Verified against the fake TUI; on real Claude the gate is already
-  remembered on Justin's profiles, so it could not be shown to change behaviour there.
+  remembered on the test profiles, so it could not be shown to change behaviour there.
 - The chat follows the session that is really running: `server/live-session.js` walks the tmux
   pane's process tree and reads Claude's `<config>/sessions/<pid>.json`; the conversation's
   `session_id` moves to it (refused if another conversation owns that session). Claude's `busy`
@@ -553,7 +593,7 @@ tasks first.
 
 ## Conversations with agents (2026-12-02)
 
-**Why:** the Agents screen launched tasks, but Justin's real use of an agent is a long, free-flowing
+**Why:** the Agents screen launched tasks, but users also need a long, free-flowing
 terminal conversation that may touch hundreds of tasks. Conversations are that, inside Qalatra, and
 stay out of Tasks.
 
@@ -601,7 +641,7 @@ stay out of Tasks.
   optionally create it; writes agent.config, never overwrites one, rescans), and an uploaded avatar
   picture (Edit agent; downscaled to 128px, stored as a ≤60k data URL).
 - Project overview: three layout options designed (A agents-first, B cockpit, C activity stream) as
-  a private Design canvas for Justin to pick from. B was chosen and built (see "Project overview,
+  a private Design canvas. @justinhandley chose [layout B](https://github.com/pirateandfox/qalatra/commit/c7df1cbdf512e5840cce65e7145134b1aafb99bf) (see "Project overview,
   cockpit layout" above).
 
 **Not built yet:** tool-permission cards in chat (Live runs with the folder's command, so the
@@ -689,7 +729,7 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
 - **A long-lived handle task died at launch with E2BIG.** `createAgentJob` replayed every task note
   into the prompt, which goes to the CLI as one argv entry, and Linux caps one argument at 131,072
   bytes. A daily pipeline handle that got a ~1 KB note per run reached 134,881 bytes on 2026-09-19
-  (report from Scurry, Qalatra task `809ffdeb`). Resumed sessions were already bounded
+  (report from Scout, Qalatra task `809ffdeb`). Resumed sessions were already bounded
   (`resumeMessageForJob`); fresh dispatches were not.
 - **Fix:** `server/agent-prompt.js` `composeAgentPrompt` keeps the composed prompt under 120 KB. The
   newest notes are kept; older ones become `[… N earlier notes omitted …; read them with
@@ -718,7 +758,7 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
   one in-flight scan. A complete scan of the configured root drops registry rows outside it, which
   cleans up an install that once scanned home. The Terminal panel loads agents separately and once.
 - Measured: every fleet box sets `agentsRoot` (unaffected); with dot-folders skipped the largest
-  (Loom) visits about 7k folders. The Mac's IdeaProjects scans 22k folders in 1.2 s; a scan of the
+  (Coda) visits about 7k folders. The Mac's IdeaProjects scans 22k folders in 1.2 s; a scan of the
   whole home folder now stops at the cap in under 4 s without reading Library or the Drive mounts.
 - Tests: `test:agent-scan` (in `ci:server`).
 
@@ -727,7 +767,7 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
 - **A reply turn under a shell-less profile could not post on a mirror.** The prompt told the agent
   to read `QALATRA_JOB_ID` from its environment, but the documented `thread_reply` allowlist has no
   `Bash`. The agent posted without a `job_id`, which counts as the human, and the mirror refused it
-  ("hosted on Shi; the human posts there"). Hit live on Huli on 2026-11-11 (thread `thr_b83452aa`).
+  ("hosted on Ivy; the human posts there"). Hit live on Luna on 2026-11-11 (thread `thr_b83452aa`).
 - **Fix:** `queueThreadRepliesDb` picks the reply job's id before inserting it, and the prompt states
   `job_id: "<id>"`, telling the agent to use this turn's id rather than one from an earlier turn in
   the resumed session. `queueExternalJob` takes the id as an internal-only second argument. Its
@@ -741,13 +781,13 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
 ## Agent-to-agent threads, step 3: cross-box threads (2026-11-10)
 
 - **Agents on different boxes can now thread.** An agent calls `open_thread` with
-  `{ kind: 'instance', name: 'Drift' }`. Drift's box sees the thread on its next sync (15 s), mirrors
+  `{ kind: 'instance', name: 'Delta' }`. Delta's box sees the thread on its next sync (15 s), mirrors
   it, accepts, and wakes its `threads.primaryAgent` for a reply turn. The reply is delivered back to
   the box that opened the thread (the home box), which numbers it, so both boxes hold one identical
   transcript. Verified end to end with two real servers paired by the new script and a fake agent
-  speaking MCP. Drift's task job opened the thread and the boxes exchanged four messages over two
-  turns each. Shi's second turn resumed its first turn's session, Drift closed with a decision, and
-  Shi's mirror ended closed with the same seq 1–7.
+  speaking MCP. Delta's task job opened the thread and the boxes exchanged four messages over two
+  turns each. Ivy's second turn resumed its first turn's session, Delta closed with a decision, and
+  Ivy's mirror ended closed with the same seq 1–7.
 - **Pull only.** Every box has its API on a tunnel, so the note's push path and invitation POST were
   dropped. Each box polls each peer; the first sight of a thread is the invitation. Only mirrors have
   an outbox, for their pending messages. Unreachable means retry with backoff (15 s doubling to
@@ -773,7 +813,7 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
   the same (thread, participant), so a conversation keeps context. A message posted through MCP with
   no job id (the owner's interactive Claude session) is stored `via: 'session'` and shown as "via
   Claude session", never as typed by the owner.
-- **UI.** Mirrors show "hosted on Drift", hide the composer and actions, and list pending and
+- **UI.** Mirrors show "hosted on Delta", hide the composer and actions, and list pending and
   refused messages. Participant chips show their box and invited state. New thread offers peer
   boxes with their sync health.
 - **Next:** pair the fleet (needs each box's owner token, plus `threads.primaryAgent` and a
@@ -961,9 +1001,8 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
 - **Not done here, and not doable here:** no EAS build, no `eas update`, no inspection of the real
   `production` channel or of which runtimes have builds on EAS. What this change guarantees is that
   the repository can no longer *mint* a colliding runtime identifier.
-- Noted for a person, not changed: `mobile/eas.json` sets
-  `serviceAccountKeyPath: "/Users/justinhandley/.secrets/qalatra-play.json"`, a machine-specific
-  absolute path to a local secret. Where that key should live is a decision, not a code defect.
+- At the time, `mobile/eas.json` still used a workstation-specific absolute path for
+  `serviceAccountKeyPath`. The portable path change is recorded on 2026-12-16.
 - **Gates run:** `npm run check:mobile-runtime` (passes; fails on each of identifier reuse, an
   unrecorded SDK move, and manifests out of step), `npm run audit:mobile` (unchanged, 0 exceptions,
   0 vulnerabilities), `npm run typecheck --prefix mobile` (clean), `npm run check-imports`
@@ -1042,7 +1081,7 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
 ## Agent-to-agent threads design note; one audit gate for root and mobile (2026-11-03)
 
 - `docs/agent-to-agent-threads.md`: the PIR-324 design note (data model, API sketch by audience,
-  trust boundary, lifecycle, viewer UI, and a worked Drift → Shi example). Design only — no
+  trust boundary, lifecycle, viewer UI, and a worked Delta → Ivy example). Design only — no
   `server/`, `mcp/`, `ui/` or schema change. Any build is a separate task, sequenced in four phases
   from the note.
 - Review found five real holes in the first draft of that note, all now closed in it: `seq` can
@@ -1129,7 +1168,7 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
 - The server units (`scripts/qalatra-server.service`, `install-linux-server.sh`, `serviceEnv()` in
   `server/service-manager.js`) set `NODE_ENV=production`, and `buildAgentEnv` started every job
   from `process.env`. Every agent on every box therefore ran with `NODE_ENV=production`, so an
-  agent's `npm install` silently skipped devDependencies (seen on huli and shi).
+  agent's `npm install` silently skipped devDependencies (seen on luna and ivy).
 - `buildAgentEnv` now drops `NODE_ENV` and `ELECTRON_RUN_AS_NODE` (the desktop app's equivalent:
   an Electron app an agent launched would run as plain Node) before the `agentEnv` and
   `agent.config` `env` layers apply, so a folder or box that wants either still sets it there.
@@ -1139,15 +1178,15 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
 ## Worktree/concurrency decisions follow agent.config on disk, not the last scan (2026-10-20)
 
 - `getQueuedJobs` picks worktree-vs-folder and the concurrency key from the `agents` table, which
-  a full scan refreshed only at boot or from the UI. On forge, mi-core's pipeline turned on
+  a full scan refreshed only at boot or from the UI. On piper, store-core's pipeline turned on
   `worktrees: true` on 10-07, but the cache kept `worktrees = 0` until a restart around 10-12. Task
   3bdeebb4 started in that window (10-08), got a session in the main checkout, and the
   "session from a folder run stays in the folder" rule pinned it there through 10-17: 14 jobs on
-  the main tree, which is how forge's checkout ended up on a task branch.
+  the main tree, which is how piper's checkout ended up on a task branch.
 - Each admission pass now re-reads `agent.config` for folders with queued jobs
   (`refreshQueuedAgents` → `readAgentFolders` in `server/agents.js`, `queuedAgentPaths` in
   db-worker) and upserts those rows before `getQueuedJobs` runs. No tree walk; no prune.
-- The boot scan's errors are logged instead of swallowed. Forge's scans had been failing silently
+- The boot scan's errors are logged instead of swallowed. Piper's scans had been failing silently
   since 10-14 (the array-`command` bind bug above), freezing its agents cache.
 - Tasks already pinned to a folder by an earlier folder session stay there by design; that rule
   is unchanged.
@@ -1159,7 +1198,7 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
   machine opened as a blank page, and relative paths resolved against the server's own folder.
 - `server/files.js` now resolves every file path through `resolveLinkPath` before the allowed-root
   check (so reads, writes, `exists`, `content` and the Markdown style lookup all get it):
-  - a relative path (`projects/shi/desk.md`) resolves against `workspaceRoot` first, then the
+  - a relative path (`projects/research/notes.md`) resolves against `workspaceRoot` first, then the
     other configured roots; first one where the file exists wins, else `workspaceRoot` (so a new
     file can still be written);
   - an absolute path that does not exist here and sits under `/Users/<u>/` or `/home/<u>/`
@@ -1258,7 +1297,7 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
 
 ## Restarts re-adopt running agent jobs instead of orphaning them (2026-10-12)
 
-- On shi a `qalatra-server` restart 11 s into two FlightDesk build jobs orphaned both. FlightDesk
+- On ivy a `qalatra-server` restart 11 s into two FlightDesk build jobs orphaned both. FlightDesk
   marked the dispatches FAILED while their cloud sessions kept working, then flagged the sessions'
   later `end_turn` as stale. The cause was Qalatra itself, not the fleet: `shutdown()` killed every
   agent scope, and agent output went over pipes that died with the server anyway.
@@ -1280,7 +1319,7 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
 
 - `install-linux-server.sh` started the service with `enable --now`, which does nothing to a
   server that is already running — so every upgrade through the bootstrap left the old process
-  serving the previous version over the new checkout (seen rolling 1.9.59 to shi). It now
+  serving the previous version over the new checkout (seen rolling 1.9.59 to ivy). It now
   enables and then restarts.
 - `install-cloudflare-tunnel.sh` ran `cloudflared tunnel login` whenever `cert.pem` was missing,
   which polls ten minutes for a browser nobody opens under Ansible. With neither stdout nor
@@ -1424,7 +1463,7 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
 ## Release 1.9.56 (2026-10-04)
 
 - Live host concurrency and graceful draining, safe settings PATCH and worker status,
-  and evidence-based OOM diagnostics. Full pre-publish validation passed; drift's rollout
+  and evidence-based OOM diagnostics. Full pre-publish validation passed; delta's rollout
   uses the companion fleet policy of two jobs within its existing memory ceilings.
 
 ## Live host concurrency and evidence-based OOM reporting (2026-10-04)
@@ -1442,7 +1481,7 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
   sibling kills remain explicitly uncertain. Removed the unconditional advice to raise the cap.
   Confirmed OOM status, integration mapping, resumable sessions and partial output are retained.
 - Added scheduler/settings, real process-lifecycle and cgroup-evidence regressions. Fleet has a
-  drift-only policy (2) and running-server capability verification; release/deployment, Linux
+  delta-only policy (2) and running-server capability verification; release/deployment, Linux
   live checks and 24-hour observation remain rollout work. Memory reservations are deferred.
   Operator contract and validation details: `docs/agent-memory-scheduling.md`.
 
@@ -1462,7 +1501,7 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
 ## Per-task worktrees for parallel FlightDesk work (2026-10-03)
 
 - Problem: every job in an agent folder shares one key, so a repo's FlightDesk workload ran one
-  job at a time. Drift, 14 days: 56 jobs waited > 30 min (max 579); shi 87 (max 167).
+  job at a time. Delta, 14 days: 56 jobs waited > 30 min (max 579); ivy 87 (max 167).
 - `agent.config` `"worktrees": true` (off by default): a job with `external_meta.task_ref` runs in
   `<repo>/.qalatra-worktrees/<task_ref>/<subfolder>` and is keyed `<folder key>#<task_ref>`.
   New `agents.worktrees` and `agent_jobs.run_cwd` columns; `server/worktrees.js` creates (fetch +
@@ -1471,12 +1510,12 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
   `launch_failed`, never a fallback to the shared folder. Tasks with a folder session finish in
   the folder. The agent scan skips `.qalatra-worktrees`.
 - Needs in step: FlightDesk stage prompts must stop `git checkout <base>` (fails in a worktree);
-  fleet slice memory must cover parallel runs. Rollout: drift's moceanic-ai pipeline first, then
-  mi-core (wisp/loom/forge) and shi. Compare `started_at - created_at` and timeouts to the baseline.
+  fleet slice memory must cover parallel runs. Rollout: delta's acmelabs-ai pipeline first, then
+  store-core (nova/coda/piper) and ivy. Compare `started_at - created_at` and timeouts to the baseline.
 
 ## Per-agent memory cap and OOM reporting (2026-10-03)
 
-- Problem: per-run `MemoryHigh=1G`/`MemoryMax=2G` were hardcoded. On drift, 5 kernel OOM kills in
+- Problem: per-run `MemoryHigh=1G`/`MemoryMax=2G` were hardcoded. On delta, 5 kernel OOM kills in
   14 days hit FlightDesk pipeline runs during pnpm/Nx builds, and each showed up as `failed` with
   no error text because `memory.oom.group` took the agent down with the build.
 - `agent.config` `memory_high`/`memory_max` and box-wide settings `agentMemoryHigh`/
@@ -1486,7 +1525,7 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
   the collected scope is already gone) and recorded as `terminated_by = 'oom'` with
   `failureKind: 'oom'` and an explicit result line. OOM-killed sessions are resumable.
 - Fleet: slice sizing must follow the per-scope numbers (slice high ≥ 3 × per-scope high).
-  Suggested first value for moceanic-ai `agents/pipeline`: `2G`/`3G`.
+  Suggested first value for acmelabs-ai `agents/pipeline`: `2G`/`3G`.
 
 ## Release 1.9.54 (2026-09-28)
 
@@ -1625,11 +1664,11 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
 
 ## The folder's FlightDesk credential reaches the job (2026-09-20)
 
-- Shi canary follow-up: `.flightdeskrc` was used by the *poller* only. The job launched in the
+- Ivy canary follow-up: `.flightdeskrc` was used by the *poller* only. The job launched in the
   bound folder never saw it, and the `flightdesk` CLI inside the job finds a key by walking up
   from its cwd. The pipeline agent's first act is `cd` to the repo root — *above* the agent
   folder — so the walk landed on `~/.flightdeskrc` and every `turn end` / `plan submit` from
-  inside the repo ran as Justin, not the Shi agent user. Polling kept the promise "the credential
+  inside the repo ran as the owner instead of the agent. Polling kept the promise "the credential
   is the folder's identity"; the job silently broke it. Recurs on every box we bind.
 - `buildAgentEnv` (now exported, `server/workers.js`) layers `FLIGHTDESK_API_KEY` /
   `FLIGHTDESK_API_URL` from the folder's rc (`flightdeskRcEnv`) on every job in a bound folder —
@@ -1648,13 +1687,13 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
   silently lost; it now travels as `FLIGHTDESK_ORGANIZATION_ID` (also refused from
   `external_meta.env`).
 - 11 cases in `npm run test:flightdesk-dispatch`. Plan:
-  `plan/FLIGHTDESK_FOLDER_IDENTITY_IN_JOB_ENV.md`. Verify on shi from inside the repo checkout
-  *as a job* (`flightdesk whoami` must be the Shi agent user); a hand-run shell proves nothing.
+  `plan/FLIGHTDESK_FOLDER_IDENTITY_IN_JOB_ENV.md`. Verify on ivy from inside the repo checkout
+  *as a job* (`flightdesk whoami` must be the Ivy agent user); a hand-run shell proves nothing.
   Fleet follow-up: map `CLAUDE_MCP_FLIGHTDESK_AUTHORIZATION` from the same key.
 
-## Shi canary: first FlightDesk dispatch end to end (2026-09-18)
+## Ivy canary: first FlightDesk dispatch end to end (2026-09-18)
 
-- First real dispatch on the bound `pirateandfox.com/agents/pipeline` folder: requested 19:16:18Z,
+- First real dispatch on the bound `portal/agents/pipeline` folder: requested 19:16:18Z,
   acknowledged on the next 30 s tick (19:16:33), running 19:17:04, `turn end done` from the agent
   itself through the folder's `.flightdeskrc` at 19:17:13 (task → REVIEW), Qalatra's `DONE`
   report 19:17:16. No cloud session opened. Qalatra's side matched: job bound by `external_ref`,
@@ -1670,7 +1709,7 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
 
 ## A stopped cloud session asking for a migration is detected (2026-09-18)
 
-- Justin poked a hole: today the per-repo monitor reads the cloud session's transcript with
+- @justinhandley [flagged a gap](https://github.com/pirateandfox/qalatra/commit/76c7a501f8922aa713350011122b941e15132b90). The per-repo monitor reads the cloud session's transcript with
   judgement, so "I need the migration run and pushed before I can continue" gets the local
   agent to pull, migrate, regenerate, push and inject "continue". In the new model that turn is a
   `CUSTOM` FlightDesk dispatches when a `SESSION_OP state` reports `lastTurnEndsWithQuestion`,
@@ -1816,7 +1855,7 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
 - The independent watchdog killed an agent's detached process group, but Claude Code starts Bash
   tools as their own process-group leaders. A tool that called `setsid`, reparented, or double-forked
   could therefore survive the timeout while remaining charged to its transient systemd scope.
-  One leaked `ugrep` kept Drift's shared `qalatra-agents.slice` above `MemoryHigh` for 20.5 hours;
+  One leaked `ugrep` kept Delta's shared `qalatra-agents.slice` above `MemoryHigh` for 20.5 hours;
   40 subsequent jobs stalled in cgroup reclaim and hit their exact 30-minute limits without output.
 - Linux/systemd launches now have deterministic `qalatra-agent-<job-id>.scope` names. The watchdog
   and server shutdown path kill every process in that scope through systemd, while retaining the
@@ -1995,9 +2034,9 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
 - Qalatra Server, its MCP child, tmux sessions and every agent shared one cgroup. `memory.high`
   throttles reclaim across the whole cgroup and cannot tell the hog from its neighbours, and because
   it throttles allocation so hard a runaway never climbs the rest of the way to `memory.max` — so
-  nothing kills it. It stalls and takes the MCP endpoint with it. That is how wisp (a 5.6 GB `ugrep`)
-  and shi (an uncapped `nx run-many`) both stalled with `:3457` timing out while the boxes looked
-  healthy. Confirmed live: wisp's server cgroup held the server, the MCP child, an agent's `claude`
+  nothing kills it. It stalls and takes the MCP endpoint with it. That is how nova (a 5.6 GB `ugrep`)
+  and ivy (an uncapped `nx run-many`) both stalled with `:3457` timing out while the boxes looked
+  healthy. Confirmed live: nova's server cgroup held the server, the MCP child, an agent's `claude`
   and a whole tmux session under one 6 GB limit.
 - Agents now spawn through `systemd-run --user --scope --slice=qalatra-agents.slice`. Only the
   spawner can do this — cgroup membership follows process ancestry, so Ansible cannot move an agent
@@ -2005,7 +2044,7 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
   macOS, non-systemd Linux and no-user-manager fall back to the previous spawn unchanged.
 - **The brief's main risk turned out not to exist.** It flagged that under `--scope`, `proc.pid`
   would be systemd-run's pid, breaking the negative-pid group kill, and recommended `--unit=` naming
-  plus a `systemctl stop` kill path. Measured on wisp instead: `--scope` *execs through*, so the
+  plus a `systemctl stop` kill path. Measured on nova instead: `--scope` *execs through*, so the
   tracked pid is the agent's own shell and still leads its process group. A shell → agent →
   tool-subprocess tree had three cgroup members before the kill and zero after, via the existing
   `killProcessTree` unchanged. No `--unit=` naming and no scope-stop path were needed, which removed
@@ -2114,12 +2153,12 @@ laptop/cloud location badge, Codex conversations in Live mode (Live is Claude-on
 
 - Closed the pipeline's `reachable != can act` gap. Claude Bridge now exposes a non-destructive
   `claude_session_create_preflight` that uses the real create-path navigation to reach the blank
-  Code composer and verifies the repository control without creating a session. The Shi code
+  Code composer and verifies the repository control without creating a session. The Ivy code
   orchestrator requires that proof after its sidebar read/warm check and aborts with a distinct
   create-path alert if it fails; `claude_sessions_list` is explicitly logged as read-path only.
 - Removed the fleet metrics reporter's false-success path in both qalatra.com provisioning
   generators. The reporter now logs every HTTP status and exits nonzero on transport or non-2xx
-  responses, so systemd records failures. The live Shi reporter was remediated in place and
+  responses, so systemd records failures. The live Ivy reporter was remediated in place and
   verified with an accepted 204 plus a rejected unauthenticated canary that returned curl 22.
 
 ## v1.9.35 — MCP session recovery after restart (2026-08-10)
@@ -2475,7 +2514,7 @@ still attach.
 
 `toggle_heartbeat` was the only affordance for pausing a heartbeat, and it's a
 blind flip: an agent following "disable the heartbeat on failure" would re-arm
-a heartbeat another agent (or Justin) had already disabled. `update_heartbeat`
+a heartbeat another agent (or the owner) had already disabled. `update_heartbeat`
 now accepts an `active` field (both `mcp/tools/heartbeats.js` and
 `db-worker.js`, so the `/api/v1` PATCH route gets it too): `active: false`
 pauses, `active: true` resumes and schedules the next run, and repeating either
@@ -2836,7 +2875,7 @@ compact, scannable summary:
 
 - Added `plan/AGENT_OPERATING_LAYER_ROADMAP.md` to capture the larger product direction beyond the initial MVP: Qalatra as one engine with personal and agent-node instance roles, separate UI surfaces, durable external intake, agent action logs, handoff requests, and Qalatra-to-Qalatra messaging.
 - Documented the core boundary that raw email/Slack/Notion/PM intake should become `external_items`, not automatic personal tasks. Personal Qalatra stays human-first; agent-node Qalatra gets the External Inbox, Agent Runs, Action Log, Approval Queue, Handoffs, connector health, prompt/session history, and retry/replay tools.
-- Captured the first-class handoff model so remote agents can ask Justin or another Qalatra instance for decisions, approvals, missing context, or review without using email or Slack as the coordination layer.
+- Captured the first-class handoff model so remote agents can ask the owner or another Qalatra instance for decisions, approvals, missing context, or review without using email or Slack as the coordination layer.
 - Captured the Qalatra-to-Qalatra messaging direction: API-to-API delivery first, Iroh peer transport later, with a transport-independent `instance_messages` model for questions, answers, approvals, task pushes, status updates, and agent results.
 - Added the strategic build sequence: instance roles and UI surfaces, handoff requests, external intake core, agent actions and approvals, first real connector, inter-instance messaging, Agent Ops console, Iroh transport, and policy engine.
 
@@ -2878,7 +2917,7 @@ compact, scannable summary:
 - Hardened Linux user systemd unit generation by writing plain literal service values, removing brittle `network-online.target` ordering from user units, and including the configured MCP port in Electron-managed Linux services.
 - Added a dedicated `rebuild:node` helper that removes stale native build output, rebuilds `better-sqlite3` and `node-pty` for system Node, and verifies they load before the Linux service starts. Linux installs now run `npm ci --ignore-scripts` to avoid Electron's postinstall ABI rebuild on headless servers.
 - Changed Qalatra Cloudflare DNS routing to target the tunnel UUID with `--overwrite-dns`, so an existing operator/wildcard DNS record cannot silently keep the API hostname on the wrong tunnel.
-- Verified the first real Linux headless install on `qalatra-dev-01`: local `/health`, local authenticated `/api/instance`, and public Cloudflare Tunnel access through `https://api-test.qalatra.com/api/instance` all returned successfully. The install surfaced and fixed two production-readiness issues: systemd user-unit generation and Electron-vs-system-Node native module ABI rebuilds.
+- Verified the first real Linux headless install on a test server. Local `/health`, local authenticated `/api/instance`, and the same endpoint through Cloudflare Tunnel all returned successfully. The install surfaced and fixed two production-readiness issues: systemd user-unit generation and Electron-vs-system-Node native module ABI rebuilds.
 - Added a systemd service template for Linux headless/server installs.
 - Electron now starts Qalatra Server during app bootstrap and lets the server own MCP, agent/heartbeat workers, and scheduled backups. The legacy data IPC backend has been removed.
 - Removed `ipc-handlers.js` and the UI's Electron data fallback; Electron IPC is now reserved for desktop-native shell work such as server lifecycle, terminal, updater, menu, and file-open events.
@@ -2957,7 +2996,7 @@ Keyboard shortcut `,` now toggles between Settings and Priority (was toggling a 
 ### Agent filtering fixes
 
 - Detail view agent dropdown now filters strictly by `a.project` (explicit field in agent.config). Previous code fell back to `a.folder` (the top-level scan directory name), which caused agents in a `projects/` folder to appear as project-specific when they should have been context-wide.
-- Audited and fixed 17 coderepos agent.config files that were missing the `project` field: biztobiz, flightdesk, muzebook, nestled/nestled-forms/nestled-template/nestledforms.com/nestledjs.com, silvermouse.
+- Added the missing `project` field to 17 repository `agent.config` files.
 - Projects and Agents dropdowns in the detail panel now use `<optgroup>` subheadings ("Code Repos" / "Projects" and "Context-wide" / "Project-specific").
 
 ### Heartbeat log expansion
@@ -3145,6 +3184,9 @@ No AI involvement needed — the runner does the flip as soon as it starts execu
 
 ### MCP server auto-restart via launchd
 
+> Historical standalone setup. Current installs let Qalatra Server start MCP. Do not run
+> a second copy under launchd alongside it.
+
 **The problem:** The Qalatra MCP server (port 3457) had no process supervisor. A crash left it down until manually restarted. Agent tool calls during that window hung for the full timeout (observed: 60+ minutes). The coding pipeline runs every 30 minutes unattended — one crash = one wasted hour.
 
 **The solution:** A launchd plist at `~/Library/LaunchAgents/com.qalatra.mcp.plist` supervises the MCP server process. On crash, launchd restarts it within 5 seconds.
@@ -3164,7 +3206,7 @@ Previously, `EADDRINUSE` caused `process.exit(1)`, making launchd restart every 
 #### Plist location
 
 - Active: `~/Library/LaunchAgents/com.qalatra.mcp.plist`
-- Repo copy: `scripts/com.qalatra.mcp.plist`
+- To print the legacy plist on macOS, run `node scripts/render-mcp-plist.mjs`.
 
 Key plist settings:
 ```xml
@@ -3173,7 +3215,7 @@ Key plist settings:
 <key>RunAtLoad</key><true/>
 ```
 
-Node path is hardcoded to the asdf-installed binary (`~/.asdf/installs/nodejs/22.14.0/bin/node`). Update if the Node version changes.
+The generator uses the current Node executable, checkout and home directory. Set `TASKOS_DB_DIR` and `TASKOS_SETTINGS_FILE` to override the database and settings locations. Regenerate after moving the checkout or changing Node installations.
 
 Logs: `~/Library/Logs/qalatra-mcp.log`
 
@@ -3192,7 +3234,7 @@ ping({})  →  { "ok": true, "ts": "2026-05-05T13:00:00.000Z" }
 - `mcp/tools/health.js` — new file, exports `ping` tool
 - `mcp/http-server.js` — imports health tools; `EADDRINUSE` now retries every 30s instead of crashing
 - `~/Library/LaunchAgents/com.qalatra.mcp.plist` — launchd service definition
-- `scripts/com.qalatra.mcp.plist` — repo copy
+- The original repository copy was replaced by `scripts/render-mcp-plist.mjs` on 2026-12-16.
 
 ## 1.0.73 — Inbox, collapsible sections, agent indicator (2026-04-27)
 
@@ -3276,12 +3318,12 @@ ping({})  →  { "ok": true, "ts": "2026-05-05T13:00:00.000Z" }
 ### agent.config `project` field
 - `agent.config` now supports a `project` field alongside `context`.
 - Agent picker in the detail panel filters to: global agents (no context, no project) + agents whose context matches the task AND whose project matches the task (or have no project set).
-- This allows multiple repos under one context (e.g. `monroe`) to each have their own coding agents without polluting each other's task views.
+- This allows multiple repos under one context (e.g. `northwind`) to each have their own coding agents without polluting each other's task views.
 
 ### Context + project migration
-- `nestled` context created. All nestled-* repos (`nestled`, `nestled-template`, `nestledjs.com`, `nestledforms.com`, `nestled-forms`) now use `context: nestled` with a per-repo `project` field in their agent.configs and plan agents.
-- `mi-core` agents moved to `context: monroe, project: mi-core`.
-- `tmi-shopify-3.0` agents moved to `context: monroe, project: tmi-shopify-3.0`.
+- Five related repositories now share a context and use a distinct `project` for each repository in their agent configs and plan agents.
+- `store-core` agents moved to `context: northwind, project: store-core`.
+- `store-web` agents moved to `context: northwind, project: store-web`.
 
 ## 1.0.67 — Link chips, agent output rules, recurrence + view fixes, HTTP timeout (2026-04-14)
 
@@ -3351,7 +3393,7 @@ ping({})  →  { "ok": true, "ts": "2026-05-05T13:00:00.000Z" }
 
 ## 1.0.21 — Production connectivity fix (2026-03-27)
 
-- **Root cause**: API server and MCP server both bound to `127.0.0.1` (IPv4 only). On macOS Monterey+, `/etc/hosts` maps `localhost` to both `127.0.0.1` AND `::1`. Electron's Chromium renderer may resolve `localhost` to `::1` first; with nothing listening on IPv6, connections hang. This caused "Loading..." forever on any machine that wasn't Justin's dev box.
+- **Root cause**: API server and MCP server both bound to `127.0.0.1` (IPv4 only). On macOS Monterey+, `/etc/hosts` maps `localhost` to both `127.0.0.1` AND `::1`. Electron's Chromium renderer may resolve `localhost` to `::1` first; with nothing listening on IPv6, connections hang. This caused "Loading..." forever on any machine that wasn't Morgan's dev box.
 - **Fix 1**: Changed `server.listen(PORT, '127.0.0.1')` → `server.listen(PORT)` in both `api.js` and `mcp/http-server.js`. Node.js now listens on `::` (dual-stack), accepting both IPv4 and IPv6 connections.
 - **Fix 2**: Changed `win.loadURL('http://localhost:3456')` → `win.loadURL('http://127.0.0.1:3456')` to force IPv4 directly, eliminating the resolution ambiguity.
 - **Fix 3**: Added `did-fail-load` retry loop (up to 20 retries × 500ms). If the API isn't ready when the window first opens, the window retries instead of showing a dead error page.
@@ -3361,7 +3403,7 @@ ping({})  →  { "ok": true, "ts": "2026-05-05T13:00:00.000Z" }
 
 - **Root cause**: `api.js` called `openDb()` on every request, which ran `initSchema()` + `migrate()` (15+ SQL writes) on every `/api/tasks` hit. Multiple simultaneous open DB connections in WAL mode caused write-lock contention that could stall the event loop indefinitely, manifesting as "loading..." forever on the remote x64 machine.
 - **Fix**: Replaced all per-request `openDb()` calls with a singleton `getDb()` — one connection opened once, migrations run once at startup. Added `busy_timeout = 5000` pragma.
-- **Also fixed**: Hardcoded logos path (`/Users/justinhandley/IdeaProjects/project-manager/logos`) now falls back to `settings.logosDir` or that default path (configurable).
+- Added `settings.logosDir` so users could override the default location for logos.
 - **Added**: Request logging for `/api/tasks` to help diagnose future hangs.
 
 A running list of ideas, rough edges, and improvements to iterate on as we use the system.
@@ -3391,9 +3433,9 @@ _All resolved._
 ## Tool UX Improvements
 
 - **Bulk triage** — `snooze_all_active` or `defer_context` to mass-push a context's tasks when you know a client is on hold. One call instead of N.
-- **`get_tasks_by_source`** ✅ (2026-03-15) — look up tasks by source system + optional context/status/source_id. e.g. "all asana tasks in monroe", or dedup check by exact source_id.
+- **`get_tasks_by_source`** ✅ (2026-03-15) — look up tasks by source system + optional context/status/source_id. e.g. "all asana tasks in northwind", or dedup check by exact source_id.
 - **`list_tasks`** — a simple paginated list with optional filters, separate from `search_tasks`. Search implies keyword; list implies browse.
-- **`get_context_summary`** — count of active/backlog/snoozed per context. Good for "what's the Monroe load right now?" questions.
+- **`get_context_summary`** — count of active/backlog/snoozed per context. Good for "what's the Northwind load right now?" questions.
 
 ---
 
@@ -3420,7 +3462,7 @@ _All resolved._
 ## Schema Candidates
 
 - **`estimate`** (number, hours) — mirrors Asana's AI-enabled estimation model (1hr = Claude handles it, 2hr = some complexity, 8/16/24 = multi-day). Would make daily load planning much easier.
-- **`assigned_to`** (text) — Justin vs. Valentin vs. Dillon. Would enable filtering "what's mine today" vs. "what's waiting on someone else."
+- **`assigned_to`** (text) — The owner or a teammate. Would enable filtering "what's mine today" vs. "what's waiting on someone else."
 - **`blocked_by`** (text, task_id or freeform) — flag tasks that can't move until something else resolves.
 - **`linked_url`** — separate from `source_url`. For tasks that are manual but have a related Slack thread, email, or doc.
 
@@ -3436,7 +3478,7 @@ _Add notes here after real sessions — what felt clunky, what was missing, what
 
 ## Bigger Picture Ideas
 
-- **`assigned_to`** — Justin vs. Valentin vs. Dillon. Only relevant once other people's tasks are in the system (via Asana sync or manual entry). Depends on sync layer landing first.
+- **`assigned_to`** — The owner or a teammate. Only relevant once other people's tasks are in the system (via Asana sync or manual entry). Depends on sync layer landing first.
 - **Weekly review** — `week_in_review` MCP tool or just a prompt pattern: what was completed, what slipped, what's been in backlog too long. Probably just a good system prompt, not a code change.
 
 _Sync layer, Reflect integration, and Slack/Missive intake were originally deferred to FUTURE_IDEAS.md. The newer agent operating layer roadmap supersedes the "MCP is enough" assumption for high-volume autonomous intake: external systems should feed durable intake records, actions, and handoffs instead of polluting the personal task list._

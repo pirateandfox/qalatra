@@ -26,7 +26,7 @@ const homes = [home]
 const folder = path.join(tmp, 'agent')
 fs.mkdirSync(folder, { recursive: true })
 
-const NEW_ID = '01a26061-7159-7f51-8bef-72cd36140305'
+const NEW_ID = '0199eee0-0000-7000-8000-000000000000'
 const OLD_ID = '0199aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee'
 
 function writeRollout(id, day, lines, cwd = folder) {

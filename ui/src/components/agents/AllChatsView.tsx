@@ -186,10 +186,10 @@ export default function AllChatsView({ onOpenOnServer }: {
   const newServer = startServers.find(s => s.id === newOn) ?? startServers[0] ?? null
   const newCopies = useLocalCopies(newServer ? directories.get(newServer.id) ?? null : null, newServer)
 
-  async function openTerminal(cwd: string, title: string, agentPath: string | null, on?: QalatraInstance, start?: TerminalStart) {
+  async function openTerminal(cwd: string, title: string, agentPath: string | null, on?: QalatraInstance, start?: TerminalStart, claudeProfile?: string | null) {
     const target = on ?? newServer
     if (!target) throw new Error('No server to open it on.')
-    const session = await createTerminalSession({ cwd, title, agentPath, ...(start && start !== 'shell' ? { start } : {}) }, target)
+    const session = await createTerminalSession({ cwd, title, agentPath, ...(start && start !== 'shell' ? { start } : {}), ...(claudeProfile ? { claude_profile: claudeProfile } : {}) }, target)
     if (on && newServer) rememberLaptopItem(laptopTerminalKey(session.id), newServer.id)
     const key = `${TERMINAL_PREFIX}${target.id}:${session.id}`
     setSources(prev => {

@@ -1,6 +1,7 @@
 // Agent-job and heartbeat (recurring agent run) types.
 
 export interface AgentJob {
+  claude_profile?: string | null
   id: string
   task_id: string | null
   agent_path: string

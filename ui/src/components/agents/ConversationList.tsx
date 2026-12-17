@@ -1,10 +1,11 @@
-import { useState, type CSSProperties } from 'react'
+import { useRef, useState, type CSSProperties } from 'react'
 import {
   clearClosedConversations, createConversation, fetchFolderSessions, pauseConversation, reopenConversation, setConversationHome,
   type Conversation, type ConversationMode, type ConversationRuntime, type DirectoryAgent, type FolderSession, type QalatraInstance,
 } from '../../api'
-import { runtimeLabel, useServerAgents } from './useServerRuntimes'
+import { profileLabel, runtimeLabel, useServerAgents } from './useServerRuntimes'
 import { relativeTime, useConversations } from './useAgentWorkspace'
+import ClaudeProfileSelect from './ClaudeProfileSelect'
 import LocationBadge from './LocationBadge'
 
 const CONVERSATION_STATE: Record<Conversation['state'], string> = {
@@ -76,6 +77,7 @@ export default function ConversationList({ agent, onOpen }: Props) {
               <span className="aw-conv-meta">
                 <ConversationBadge c={c} />
                 <span className="aw-chip">{c.mode === 'live' ? 'Live' : 'Turns'}</span>
+                {c.claude_profile && <span className="aw-chip">Claude · {profileLabel(c.claude_profile)}</span>}
                 <LocationBadge compact />
                 {c.linked_task_title && <span className="aw-chip" title="Linked task">↳ {c.linked_task_title}</span>}
                 {c.task_count > 0 && <span className="aw-chip" title="Tasks created in this conversation">☑ {c.open_task_count} open · {c.task_count}</span>}
@@ -145,6 +147,9 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
   const usable = offered.filter(a => a.available)
   const runtime: ConversationRuntime = ((usable.find(a => a.id === wanted) ?? usable[0])?.id as ConversationRuntime | undefined) ?? 'claude'
   const cli = runtimeLabel(runtime)
+  const [profile, setProfile] = useState<string | null>(null)
+  const claudeProfile = runtime === 'claude' ? profile : null
+  const sessionRequest = useRef(0)
   const models = offered.find(a => a.id === 'opencode')?.models ?? []
   const [wantedModel, setModel] = useState<string>(() => localStorage.getItem('qalatra.conversation.opencodeModel') ?? '')
   const model = runtime === 'opencode' ? (models.includes(wantedModel) ? wantedModel : models[0] ?? null) : null
@@ -157,9 +162,16 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
   const [sessions, setSessions] = useState<FolderSession[] | null>(null)
   const [loadingSessions, setLoadingSessions] = useState(false)
 
+  function resetSessions() {
+    sessionRequest.current++
+    setSessions(null)
+    setLoadingSessions(false)
+    setError(null)
+  }
+
   function pickRuntime(r: ConversationRuntime) {
     setRuntime(r)
-    setSessions(null)
+    resetSessions()
     try { localStorage.setItem('qalatra.conversation.runtime', r) } catch { /* non-fatal */ }
   }
 
@@ -172,7 +184,7 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
     setBusy(true); setError(null)
     try {
       const c = await createConversation({
-        agentPath, mode, runtime, model, sessionId: sessionId ?? null,
+        agentPath, mode, runtime, model, claudeProfile, sessionId: sessionId ?? null,
         title: sessionId ? title ?? null : null,
         message: sessionId ? null : (message.trim() || null),
         ...(localCommand !== undefined ? { localCopy: true, localCommand } : {}),
@@ -187,7 +199,15 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
 
   async function loadSessions() {
     setLoadingSessions(true); setError(null)
-    try { setSessions(await fetchFolderSessions(agentPath, on, runtime)) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setLoadingSessions(false) }
+    const request = ++sessionRequest.current
+    try {
+      const results = await fetchFolderSessions(agentPath, on, runtime, claudeProfile)
+      if (request === sessionRequest.current) setSessions(results)
+    } catch (e) {
+      if (request === sessionRequest.current) setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      if (request === sessionRequest.current) setLoadingSessions(false)
+    }
   }
 
   return (
@@ -211,6 +231,10 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
                 title={a.available ? `Chat with ${a.name} in this folder` : a.reason ?? `${a.name} can't run on this server`}>{a.name}</button>
             ))}
           </div>
+        )}
+        {runtime === 'claude' && (
+          <ClaudeProfileSelect profiles={offered.find(a => a.id === 'claude')?.profiles} value={profile} disabled={busy}
+            onChange={p => { setProfile(p); resetSessions() }} />
         )}
         {runtime === 'opencode' && models.length > 0 && (
           <select className="aw-input aw-model-select" aria-label="Model" value={model ?? ''}
@@ -246,7 +270,7 @@ export function NewConversation({ agent, on, folder, localCommand, onCancel, onS
                 {sessions.map(s => (
                   <div key={s.session_id} className="aw-session-row">
                     <span className="aw-session-title">{s.title || s.session_id}</span>
-                    <span className="aw-dim aw-small">{relativeTime(s.last_activity_at)} · {formatSize(s.size)}</span>
+                    <span className="aw-dim aw-small">{runtime === 'claude' && s.account && `${s.account} · `}{relativeTime(s.last_activity_at)} · {formatSize(s.size)}</span>
                     {s.conversation_id
                       ? <button type="button" className="aw-btn ghost" onClick={() => opened(s.conversation_id!)}>Open</button>
                       : <button type="button" className="aw-btn soft" disabled={busy} onClick={() => void start(s.session_id, s.title)}>Continue here</button>}

@@ -7,7 +7,7 @@ two gaps, fixed in 1.9.50: (1) the rc landed *after* `agent.config.env` expanded
 expansion loop (referenceable) and again after (authoritative); (2) `organizationId` was dropped
 by `loadFolderRc`, and since the CLI never opens the folder file once the key comes from env, the
 org scope was lost — it now travels as `FLIGHTDESK_ORGANIZATION_ID`. Awaiting on-box verification
-on shi. Origin: shi canary, 2026-09-20. Fleet-side analysis lives in
+on the canary server. First observed during the canary on 2026-09-20. Fleet-side analysis lives in
 qalatra-fleet (conversation of the same date); this file is the Qalatra-side change.
 
 ## The bug
@@ -19,15 +19,15 @@ CLI inside the job then finds a key by walking up from its cwd
 (`flightdesk/apps/cli/src/lib/config.ts:26-38`: `./.flightdeskrc`, then each ancestor, then
 `~/.flightdeskrc`; `FLIGHTDESK_API_KEY` / `FLIGHTDESK_API_URL` override all of that).
 
-The pipeline agent on shi is bound at `~/workspaces/pirateandfox.com/agents/pipeline`, but its
+The pipeline agent on the canary server is bound at `~/workspaces/portal/agents/pipeline`, but its
 first act is `cd` to the repo root — which is *above* the agent folder. The walk never reaches
-the folder's rc and lands on `~/.flightdeskrc`, which holds Justin's key. Every `flightdesk turn end`,
-`plan submit`, `dispatch list` from inside the repo runs as Justin, not as the Shi agent user. The
+the folder's rc and lands on `~/.flightdeskrc`, which holds the owner’s key. Every `flightdesk turn end`,
+`plan submit`, `dispatch list` from inside the repo uses the owner’s credentials instead of the agent’s. The
 integration's own promise — "the credential *is* the folder's identity" (`rc.js` header comment,
 `docs/flightdesk-integration.md`) — holds for polling and silently breaks for the job.
 
-This is a Qalatra bug, not a box-config bug: it recurs on every box we bind (drift → bizzy →
-monroe are next), and the fleet-side workaround (per-folder `agent.config.env` pointing at a
+This is a Qalatra bug, not a box-config bug: it recurs on every box we bind,
+and the fleet-side workaround (per-folder `agent.config.env` pointing at a
 per-box secret name) is plumbing that would have to be repeated per box and per folder.
 
 ## The change
@@ -125,7 +125,7 @@ sibling `scripts/test-flightdesk-job-env.mjs` wired into `package.json`. Cases:
 4. `agent.config.env.FLIGHTDESK_API_KEY = "wrong"` in a bound folder → the rc's key wins.
 5. `external_meta.env.FLIGHTDESK_API_KEY = "wrong"` → refused; the rc's key is what the job sees.
 6. A job that runs in a bound folder with **no** `external_meta` (a heartbeat) still gets the
-   variables — the case the shi canary actually hit.
+   variables — the case the canary actually hit.
 7. rc deleted between two launches → second launch has no variables (mtime cache miss on a
    missing file, per `rc.js`).
 
@@ -147,18 +147,18 @@ argument. Case 5 extends the existing `externalEnv refuses reserved and malforme
 `docs/capabilities.md:71` (the `agent.config.env` paragraph): one sentence noting that a bound
 folder's FlightDesk credential overrides `env` entries of the same name.
 
-## Verification on shi after release
+## Verification on the canary server after release
 
-From **inside the repo checkout** on shi (not the agent folder), as a Qalatra job (heartbeat or
+From **inside the repo checkout** on the canary server (not the agent folder), as a Qalatra job (heartbeat or
 `POST /api/v1/agents/run` with a prompt that runs these) — a hand-run shell will not have the
 job env and proves nothing:
 
 ```
-flightdesk whoami                 # or `flightdesk dispatch list`: must be the Shi agent user, no error
+flightdesk whoami                 # or `flightdesk dispatch list`: must be the configured agent user, no error
 env | grep ^FLIGHTDESK_API_       # both present, URL = https://api.flightdesk.dev
 ```
 
-If either shows Justin's identity or "not found", the wrong key is still winning. The fleet-side
+If either shows the owner’s identity or "not found", the wrong key is still winning. The fleet-side
 follow-ups (MCP header var, `GH_TOKEN` refresh, `flightdesk_project_id` in `pipeline-config.md`,
 retiring `~/.flightdeskrc` once the watcher heartbeat is gone) are tracked in qalatra-fleet and
 are not gated on this change landing, but the MCP header one is only *complete* once this does.

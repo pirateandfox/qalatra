@@ -16,6 +16,7 @@ import { syncThreadPeers } from './thread-peers.js'
 import { createScopeMemoryMonitor, formatOomNotice, isOomKill } from './agent-memory.js'
 import { abandonedWork, EXITED_WITH_CHILDREN, formatAbandonedNotice } from './agent-leftovers.js'
 import { promptArgError } from './agent-prompt.js'
+import { commandProfileDir, profileDir, withoutConfigDir } from './claude-profiles.js'
 import { sessionConfigDir } from './transcripts.js'
 import {
   agentRunDir, prepareRunDir, runFiles, writeRunMeta, readRunMeta, readExitStatus, removeRunDir, sweepRunDirs,
@@ -1068,13 +1069,19 @@ async function launchAgentJob({ dbCall, notify, job, settings, release, dataDir 
     if (worktree) agentEnv.QALATRA_WORKTREE = worktree.worktree
     Object.assign(agentEnv, externalEnv(job))
     agentEnv.QALATRA_EXIT_FILE = run.files.exit
-    // A resumed session runs under the Claude profile that holds it (see sessionConfigDir).
-    if (job.prevSessionId) {
-      const profile = sessionConfigDir(job.prevSessionId, { cwd: runCwd, currentDir: agentEnv.CLAUDE_CONFIG_DIR })
-      if (profile) {
-        agentEnv.CLAUDE_CONFIG_DIR = profile
-        console.log(`[workers] job ${job.id}: resuming session ${job.prevSessionId} from ${profile}, the Claude profile that holds it`)
+    // An explicit selection is authoritative on the first turn and every resume. Automatic
+    // chats can continue an existing terminal session under the account that holds it.
+    let profile = profileDir(job.claude_profile, resolvedRuntime)
+    if (!profile && resolvedRuntime === 'claude') {
+      profile = commandProfileDir(agentCommand)
+      if (job.prevSessionId) {
+        const currentDir = profile || agentEnv.CLAUDE_CONFIG_DIR
+        profile = sessionConfigDir(job.prevSessionId, { cwd: runCwd, currentDir }) || profile
       }
+    }
+    if (profile) {
+      agentEnv.CLAUDE_CONFIG_DIR = profile
+      agentCommand = withoutConfigDir(agentCommand)
     }
 
     // POSIX spawn shared by every command form: the exit recorder runs inside the per-job scope (so
@@ -1144,7 +1151,10 @@ async function launchAgentJob({ dbCall, notify, job, settings, release, dataDir 
       // launch diagnostics keep reporting the agent, not systemd-run.
       proc = process.platform === 'win32'
         ? spawn(bin, spawnArgs, { cwd: runCwd, stdio, shell: true, env: agentEnv })
-        : spawnPosix(shellBin, loginShellArgv(bin, spawnArgs))
+        // Set it after login startup files too. A shell's default account must not win.
+        : spawnPosix(shellBin, profile
+            ? loginShellArgv('env', [`CLAUDE_CONFIG_DIR=${profile}`, bin, ...spawnArgs])
+            : loginShellArgv(bin, spawnArgs))
     }
   } catch (spawnErr) {
     memoryMonitor?.cancel()
@@ -1503,7 +1513,9 @@ export async function recoverRunningJobs(ctx) {
 async function autoRunAgents({ dbCall }) {
   const tasks = await dbCall('getAutorunTasks')
   for (const task of tasks) {
-    await dbCall('createAgentJob', task.id, null)
+    // One unavailable account must not block all the other scheduled tasks.
+    try { await dbCall('createAgentJob', task.id, null) }
+    catch (err) { console.error(`[workers] cannot queue scheduled task ${task.id}: ${err.message}`) }
   }
 }
 

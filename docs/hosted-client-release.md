@@ -112,9 +112,12 @@ or change bundle ID to bypass an access error: preserve the existing App Store i
 project. Validate a signed build on-device before distribution and provide a comp review account
 plus an accessible demo backend for App Review.
 
-Expo access was restored on September 23 by signing the local EAS CLI into `pirateandfox`
-(`justin@pirateandfox.com`). On October 18 the project was transferred to the Pirate and Fox
-organization account: it is now `@pirate-and-fox/qalatra`, same ID
+For Android submissions, EAS and the Play listing script both read the service account
+key from `$HOME/.secrets/qalatra-play.json` by default. Set `PLAY_KEY_FILE` to use a
+different local path. Keep the key outside the checkout.
+
+Expo access was restored on September 23 through the local EAS CLI. On October 18
+the project moved to the Pirate and Fox organization as `@pirate-and-fox/qalatra`, with the same ID
 `aada33e2-e5c5-4cf8-9ad1-c0ca22ccb0d4`, with `"owner": "pirate-and-fox"` pinned in
 `mobile/app.json` and the root `app.json`. The existing App Store app ID is `6782659910`, now pinned
 in `mobile/eas.json` for non-interactive submissions. Apple confirmed the prior 0.2.0 (9) beta

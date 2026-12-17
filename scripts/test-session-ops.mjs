@@ -5,7 +5,7 @@ import { compactReport, sessionOpFailure, DIAGNOSTICS_CHARS } from '../server/in
 
 const approval = {
   title: 'Allow Claude to use add repo?', action: 'use add repo',
-  fields: [{ label: 'Owner', value: 'MoceanicHQ' }, { label: 'Repo', value: 'moceanic-ai' }],
+  fields: [{ label: 'Owner', value: 'AcmeLabsHQ' }, { label: 'Repo', value: 'acmelabs-ai' }],
   options: [{ digit: 1, label: 'Deny' }, { digit: 2, label: 'Allow once' }],
   text: 'Allow Claude to use add repo? Deny Allow once',
 }

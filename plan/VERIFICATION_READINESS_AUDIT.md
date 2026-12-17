@@ -87,19 +87,19 @@ ESLint is configured for the UI but not run in CI. The `npm audit` command is ne
 - Run `npm audit --audit-level=high` and `npm audit --audit-level=high --prefix ui` as CI steps. Add `npm run lint --prefix ui` before build.
 - **Effort:** 0.5 days
 - **Unblocks:** Blocker 5 (no CI quality gate). Also immediately surfaces the DOMPurify CVEs as a blocking CI failure.
-- **Owner:** Justin / Claude Code
+- **Owner:** Maintainer / Claude Code
 
 **2. Patch DOMPurify and pin `latest` dependencies**
 - Run `npm audit fix` in both root and `ui/`. Replace `"@modelcontextprotocol/sdk": "latest"` and `"uuid": "latest"` with the currently installed exact versions (check `package-lock.json`).
 - **Effort:** 0.5 days (mostly validation that nothing breaks)
 - **Unblocks:** Blocker 3 (floating deps), Blocker 4 (DOMPurify CVEs)
-- **Owner:** Justin / Claude Code
+- **Owner:** Maintainer / Claude Code
 
 **3. Add Vitest and a first test fixture**
 - Add `vitest` to root `package.json`. Create `test/fixtures/db.js` (in-memory SQLite + `migrate()`). Write the recurrence edge case tests and recurring task spawn tests from `EVAL_QUALITY_PLAN.md`.
 - **Effort:** 2–3 days
 - **Unblocks:** Blocker 1 (zero test suite) — first increment. Also makes the MCP tool logic testable, which is a prerequisite for AI adversarial confirmation of findings.
-- **Owner:** Justin / Claude Code
+- **Owner:** Maintainer / Claude Code
 
 ### Q2–Q3
 
@@ -107,13 +107,13 @@ ESLint is configured for the UI but not run in CI. The `npm audit` command is ne
 - Start with the two largest and most logic-dense plain-JS files. Add `@param`/`@returns` JSDoc and run `tsc --checkJs --noEmit` against `mcp/`. Fix any reported type errors.
 - **Effort:** 3–5 days
 - **Unblocks:** Blocker 2 (untyped backend). Doesn't require a full TypeScript migration.
-- **Owner:** Justin / Claude Code
+- **Owner:** Maintainer / Claude Code
 
 **5. Decompose `db-worker.js` into sub-modules**
 - Extract task operations, recurrence logic, and heartbeat/habit operations into separate files imported by `db-worker.js`. The public interface (IPC message dispatch) stays in the main file.
 - **Effort:** 3–4 days
 - **Unblocks:** Blocker 6 (monolithic files). Also a prerequisite for meaningful unit testing of individual operations.
-- **Owner:** Justin
+- **Owner:** Maintainer
 
 ### Q3
 
@@ -121,13 +121,13 @@ ESLint is configured for the UI but not run in CI. The `npm audit` command is ne
 - Create `plan/THREAT_MODEL.md`. State the trust boundary ("local process = full access, intentional"), document the MCP server's localhost-only contract, track the CVE remediation decisions, and note what would need to change if the app ever gets multi-user or remote-access features.
 - **Effort:** 1 day
 - **Unblocks:** Documentation ambiguity (v2 ARCHITECTURE.md vs. current state). Makes the implicit security model explicit and machine-readable.
-- **Owner:** Justin
+- **Owner:** Maintainer
 
 ---
 
 ## 4. Risk Summary for Leadership
 
-Qalatra is a personal tool with no external users, no PII beyond Justin's own task data, and no network exposure beyond localhost. The honest answer to "Are we ready for AI adversarial review?" is: not quite — but the gap is smaller and less urgent than it would be for a production system.
+At the time of this audit, Qalatra had one user, held personal data in that user's tasks and ran only on localhost. The honest answer to "Are we ready for AI adversarial review?" is: not quite — but the gap is smaller and less urgent than it would be for a production system.
 
 The most concrete risk today is not a security breach. It's silent logic regression — specifically in recurrence and IPC handling — that AI-generated code can introduce faster than manual review can catch. The zero-test baseline means that when an AI adversarial tool identifies a suspected bug, there is no behavioral oracle to confirm it, and no regression harness to verify a fix. For a personal tool this is acceptable; for any future version that handles other users' data or runs as a networked service, it would be a serious liability.
 

@@ -3,7 +3,8 @@ import { backupStatus, listBackups, restoreBackup, runBackup } from './backups.j
 import { syncPendingAttachments } from './attachments.js'
 import { availableAgents } from './cli-runtimes.js'
 import { exportKey, generateKey, importKey, keyStatus } from './keys.js'
-import { runAgentScan, scanConfiguredAgents, agentWorkerStatus, wakeAgentJobs } from './workers.js'
+import { inferRuntime } from './agent-runtimes.js'
+import { commandHasPlaceholder, runAgentScan, scanConfiguredAgents, agentWorkerStatus, wakeAgentJobs } from './workers.js'
 import { validateSettings } from './settings.js'
 import { serverTimeZone } from './cron.js'
 import { heartbeatUpcomingRuns, resolveHeartbeatSchedule } from './task-logic.js'
@@ -85,7 +86,11 @@ function requireBodyId(id, body) {
 
 async function agentsForSettings(ctx) {
   const { agents } = await scanConfiguredAgents(ctx)
-  return agents.map(({ capability, ...agent }) => agent)
+  const fallback = ctx.loadSettings().defaultAgentCommand || 'claude'
+  return agents.map(({ capability, runtime, ...agent }) => {
+    const taskRuntime = commandHasPlaceholder(agent.command || fallback) ? 'raw' : runtime || inferRuntime(fallback, { onWarn: () => {} })
+    return { ...agent, taskRuntime }
+  })
 }
 
 async function testS3Connection(creds) {
@@ -140,16 +145,19 @@ export async function handleThreadPeer(req, url, ctx, peerName, { parseBody }) {
 
 
 /**
- * What follows an answer, however it was given (the owner's tap here, or an agent relaying the
- * human's words through MCP answer_question, which reaches this over the MCP child's IPC):
+ * What follows an answer, however it was given (the owner's tap here, a relay, or a delegate
+ * decision through MCP answer_question, which reaches this over the MCP child's IPC):
  * asked from a conversation that's still open, the answer goes straight into it; asked by an agent
  * working a task whose run has ended, the answer wakes the task. Returns the question as it now
  * stands, and whether it was delivered into a chat or woke a task.
  */
-export async function finishAnsweredQuestion(ctx, id, answered = null) {
+export async function finishAnsweredQuestion(ctx, id, answered = null, revision = answered?.revision) {
   let question = answered ?? await ctx.dbCall('getQuestionDb', id)
   let delivered = false
   let wokeTask = false
+  if (question.status !== 'answered' || (revision != null && question.revision !== revision)) {
+    return { question, delivered, woke_task: false }
+  }
   try {
     if (await ctx.conversations?.deliverAnswer(question)) {
       delivered = true
@@ -160,7 +168,7 @@ export async function finishAnsweredQuestion(ctx, id, answered = null) {
   }
   if (!question.delivered_at) {
     try {
-      const woke = await ctx.dbCall('wakeTaskForAnswerDb', id)
+      const woke = await ctx.dbCall('wakeTaskForAnswerDb', id, revision ?? question.revision)
       if (woke?.woke) {
         wokeTask = true
         question = await ctx.dbCall('getQuestionDb', id)
@@ -536,19 +544,31 @@ export async function handleV1(req, url, ctx, { parseBody }) {
   if (resource === 'questions') {
     const sp = url.searchParams
     if (!id && method === 'GET') {
-      return data('questions', await ctx.dbCall('listQuestionsDb', {
-        status: sp.get('status') || 'open',
+      return json({ ok: true, ...await ctx.dbCall('listQuestionsDb', {
+        status: sp.get('status') || (sp.get('decided_by') ? 'all' : 'open'),
         agent_path: sp.get('agent_path') || null,
         task_id: sp.get('task_id') || null,
         session_id: sp.get('session_id') || null,
+        decided_by: sp.get('decided_by'),
+        decided_from: sp.get('decided_from'),
+        decided_before: sp.get('decided_before'),
         limit: sp.get('limit') ?? undefined,
-      }))
+      }) })
     }
     if (id === 'counts' && !action && method === 'GET') return data('counts', await ctx.dbCall('countOpenQuestionsDb'))
     if (!id) return null
     if (!action && method === 'GET') return data('question', await ctx.dbCall('getQuestionDb', id))
-    if (action === 'answer' && method === 'POST') {
+    if ((action === 'answer' || action === 'overrule') && method === 'POST') {
       const body = await parseBody(req)
+      // A delegate call accidentally aimed at the owner API must never become a human tap.
+      if (req.headers?.['x-qalatra-delegate-key'] !== undefined || body.as_delegate) {
+        return json({ error: 'Delegates must use MCP answer_question. Only the owner may overrule.' }, 403)
+      }
+      if (action === 'overrule') {
+        const reopened = await ctx.dbCall('overruleQuestionDb', id)
+        ctx.notify?.({ type: 'question:changed', questionId: id })
+        return data('question', reopened)
+      }
       const answered = await ctx.dbCall('answerQuestionDb', id, { choices: body.choices ?? [], text: body.text ?? null })
       return data('question', (await finishAnsweredQuestion(ctx, id, answered)).question)
     }
@@ -557,7 +577,9 @@ export async function handleV1(req, url, ctx, { parseBody }) {
     if (action === 'delivered' && method === 'POST') {
       const q = await ctx.dbCall('getQuestionDb', id)
       if (q.status !== 'answered') throw badRequest('Only an answered question can be delivered')
-      await ctx.dbCall('markQuestionDeliveredDb', id)
+      const body = await parseBody(req)
+      const receipt = await ctx.dbCall('markQuestionDeliveredDb', id, body.revision ?? q.revision)
+      if (!receipt.ok) return json({ error: 'The answer has changed' }, 409)
       ctx.notify?.({ type: 'question:changed', questionId: id })
       return data('question', await ctx.dbCall('getQuestionDb', id))
     }
@@ -635,7 +657,7 @@ export async function handleV1(req, url, ctx, { parseBody }) {
     // Which agents this machine can run (installed, signed in, OpenCode's models), plus settings' choices.
     if (id === 'runtimes' && !action && method === 'GET') return data('agents', await availableAgents(ctx.loadSettings(), { fresh: url.searchParams.get('fresh') === '1' }))
     if (id === 'sessions' && !action && method === 'GET') {
-      return data('sessions', await svc.sessionsForFolder(url.searchParams.get('agent_path'), url.searchParams.get('runtime') || 'claude'))
+      return data('sessions', await svc.sessionsForFolder(url.searchParams.get('agent_path'), url.searchParams.get('runtime') || 'claude', url.searchParams.get('claude_profile')))
     }
     if (id && !action && method === 'GET') return data('conversation', await svc.get(id, { withTranscript: true }))
     if (id && !action && method === 'PATCH') return data('conversation', await svc.update(id, await parseBody(req)))

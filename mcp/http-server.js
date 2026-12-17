@@ -7,6 +7,8 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { callerFromHeaders } from './caller.js';
+import { delegateVerifier } from './delegates.js';
+import { checkDelegateAnswer } from '../server/questions.js';
 import { initAuth, authenticate, requireScope } from '../server/auth.js';
 import { logMcpMetric, toolCallMetric, toolListMetric } from './telemetry.js';
 
@@ -21,7 +23,7 @@ import { toolDefs as healthDefs,      handlers as healthHandlers }      from './
 import { toolDefs as heartbeatDefs,   handlers as heartbeatHandlers }   from './tools/heartbeats.js';
 import { toolDefs as capabilityDefs,  handlers as capabilityHandlers }  from './tools/capabilities.js';
 import { toolDefs as threadDefs,      handlers as threadHandlers }      from './tools/threads.js';
-import { toolDefs as questionDefs,    handlers as questionHandlers }    from './tools/questions.js';
+import { toolDefs as questionDefs, handlers as questionHandlers, delegateActor } from './tools/questions.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SETTINGS_FILE = process.env.TASKOS_SETTINGS_FILE
@@ -52,6 +54,7 @@ function loadSettings() {
 const MCP_AUTH_MODE = (process.env.QALATRA_MCP_AUTH || 'local-bypass').toLowerCase()
 const DATA_DIR_FOR_AUTH = process.env.TASKOS_DB_DIR ?? path.join(__dirname, '../db')
 const authDb = initAuth(path.join(DATA_DIR_FOR_AUTH, 'tasks.db'))
+const verifyDelegate = delegateVerifier()
 
 function isLoopback(addr = '') {
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
@@ -96,13 +99,13 @@ function createMcpServer({ fullAccess = false, caller = {} } = {}) {
     return { tools: allDefs };
   });
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler(CallToolRequestSchema, async (request, { authInfo }) => {
     const { name, arguments: args } = request.params;
     const startedAt = Date.now();
     // Scope gate (bug C7): invoking any tool requires full_access, mirroring the HTTP API
     // (server/index.js requires full_access for every /api/ route). Without this a read_only
     // token — the default token class — could call every mutating tool via the MCP port.
-    if (!fullAccess) {
+    if (!fullAccess || !authInfo?.fullAccess) {
       logMcpMetric('tool_call', toolCallMetric({ name, args, result: null, startedAt, ok: false, errorCode: 'forbidden' }));
       return { content: [{ type: 'text', text: JSON.stringify({ error: 'Forbidden: this token lacks the full_access scope required to call MCP tools' }) }], isError: true };
     }
@@ -117,7 +120,7 @@ function createMcpServer({ fullAccess = false, caller = {} } = {}) {
     let lastErr;
     for (let attempt = 0; attempt <= delays.length; attempt++) {
       try {
-        const result = await handler(args ?? {}, { caller });
+        const result = await handler(args ?? {}, { caller, delegate: authInfo.delegate });
         logMcpMetric('tool_call', toolCallMetric({ name, args, result, startedAt, ok: true }));
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       } catch (err) {
@@ -126,7 +129,7 @@ function createMcpServer({ fullAccess = false, caller = {} } = {}) {
           await new Promise(r => setTimeout(r, delays[attempt]));
           continue;
         }
-        const errorResult = { error: err.message };
+        const errorResult = { error: err.message, ...(err.status ? { status: err.status } : {}) };
         logMcpMetric('tool_call', toolCallMetric({ name, args, result: errorResult, startedAt, ok: false, errorCode: err.code ?? 'handler_error' }));
         return { content: [{ type: 'text', text: JSON.stringify(errorResult) }], isError: true };
       }
@@ -178,7 +181,7 @@ const httpServer = http.createServer(async (req, res) => {
   }, REQUEST_TIMEOUT_MS);
   res.setHeader('Access-Control-Allow-Origin', 'http://localhost:5173');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, mcp-session-id, last-event-id, Authorization, X-Qalatra-Conversation-Id, X-Qalatra-Job-Id');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, mcp-session-id, last-event-id, Authorization, X-Qalatra-Conversation-Id, X-Qalatra-Job-Id, X-Qalatra-Delegate-Key');
 
   res.on('finish', () => clearTimeout(timeout));
   res.on('close',  () => clearTimeout(timeout));
@@ -216,7 +219,28 @@ const httpServer = http.createServer(async (req, res) => {
     const body = await parseBody(req);
 
     if (sessionId && transports[sessionId]) {
-      await transports[sessionId].handleRequest(req, res, body);
+      const transport = transports[sessionId];
+      // The SDK passes req.auth as per-request authInfo. A session id never proves delegation.
+      const fullAccess = !!req._mcpFullAccess && transport.fullAccess;
+      const delegate = fullAccess ? verifyDelegate(req.headers['x-qalatra-delegate-key']) : null;
+      req.auth = { fullAccess, delegate };
+      // Once the transport starts a stream it can only return a tool error. Refuse forbidden
+      // calls here with HTTP 403 too. The tool repeats the check inside its write transaction
+      // (including for batched calls and races). Leave validation and DB retries to the tool.
+      const params = body?.method === 'tools/call' && body.params;
+      if (params?.name === 'answer_question' && params.arguments?.as_delegate === true) {
+        const args = params.arguments;
+        try {
+          checkDelegateAnswer(authDb, args.question_id, delegate, delegateActor(args, transport.caller));
+        } catch (err) {
+          if (err.status === 403) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, error: { code: -32003, message: err.message, data: { status: 403 } } }));
+            return;
+          }
+        }
+      }
+      await transport.handleRequest(req, res, body);
       return;
     }
 
@@ -232,7 +256,9 @@ const httpServer = http.createServer(async (req, res) => {
       // Bind the caller's access level at session creation. A session belongs to one token,
       // so scopes are fixed for its lifetime; checkMcpAuth still re-validates the token
       // (revocation/expiry) on every request before we ever reach here.
-      const server = createMcpServer({ fullAccess: !!req._mcpFullAccess, caller: callerFromHeaders(req) });
+      transport.fullAccess = !!req._mcpFullAccess;
+      transport.caller = callerFromHeaders(req);
+      const server = createMcpServer(transport);
       await server.connect(transport);
       await transport.handleRequest(req, res, body);
       return;

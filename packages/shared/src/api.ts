@@ -125,7 +125,7 @@ export async function listTerminalSessions(on?: QalatraInstance): Promise<Termin
   return { tmux: data.tmux, sessions: data.sessions ?? [] }
 }
 
-export async function createTerminalSession(body: { title?: string; cwd?: string; taskId?: string | null; agentPath?: string | null; command?: string; /** Run Claude or Codex in it, with the folder's command; the server picks it. */ start?: string }, on?: QalatraInstance): Promise<TerminalSession> {
+export async function createTerminalSession(body: { title?: string; cwd?: string; taskId?: string | null; agentPath?: string | null; command?: string; /** Run Claude or Codex in it, with the folder's command; the server picks it. */ start?: string; claude_profile?: string }, on?: QalatraInstance): Promise<TerminalSession> {
   const active = on ?? await currentServerInstance()
   const data = await httpJson(active, '/api/terminal/sessions', { method: 'POST', body: JSON.stringify(body) })
   return data.session

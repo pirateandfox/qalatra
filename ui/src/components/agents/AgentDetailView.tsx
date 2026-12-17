@@ -100,7 +100,7 @@ export default function AgentDetailView({ agentPath, onBack, onSelectTask, initi
             ))}
             {answered.map(q => (
               <QuestionCard key={q.id} question={q} agentName={agent.name} initials={agent.initials} hue={agent.hue}
-                nudgeHours={getNudgeHours()} compact />
+                nudgeHours={getNudgeHours()} compact onChanged={refreshQuestions} />
             ))}
           </div>
 

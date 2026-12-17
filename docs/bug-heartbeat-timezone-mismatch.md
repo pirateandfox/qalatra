@@ -36,7 +36,7 @@ scheduler columns disagree by the box's UTC offset.
 ## Why it matters
 
 - Any comparison of `next_run_at` against a **local** `now`, or of `last_run_at` against a **UTC**
-  `now`, is off by the UTC offset — on a negative-UTC box (all of Justin's are UTC-4) that's a 4h
+  `now`, is off by the UTC offset — on a UTC−4 server that's a 4h
   error, which can make a heartbeat fire late, early, or look perpetually due/not-due.
 - It's the same class as the already-fixed **bug C23** in `server/v1.js` (`today()` used local date
   and mis-branched date-less API requests on negative-UTC boxes). This is that bug's twin in the
@@ -76,7 +76,7 @@ FROM heartbeats h WHERE h.active=1;
 
 The heartbeat that stopped that day was explicitly set `active=0` (paused) — a separate,
 non-automated event (there is no auto-pause path in the server). This tz bug was merely surfaced
-during that investigation. The external watchdog (`shi/tools/fleet-alerting/`) is what caught the
+during that investigation. The external fleet watchdog is what caught the
 stall and now distinguishes "paused" from "scheduler-stalled" in its alert.
 
 ---

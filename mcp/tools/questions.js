@@ -5,6 +5,7 @@
 // the Qalatra app's Questions inbox; the agent collects answers with get_answers.
 
 import { openDb } from '../db.js';
+import path from 'node:path';
 import { withCaller } from '../caller.js';
 import {
   resolveQuestionAsker,
@@ -13,6 +14,7 @@ import {
   getAnswers,
   withdrawQuestion,
   relayAnswer,
+  delegateAnswer,
   getQuestion,
 } from '../../server/questions.js';
 import { askParent } from '../parent.js';
@@ -72,7 +74,7 @@ export const toolDefs = [
           required: ['draft'],
           properties: {
             channel: { type: 'string', enum: ['email', 'slack', 'other'], description: 'Sets how the thread is laid out. Default other.' },
-            channel_label: { type: 'string', description: 'Where it goes: "#expand-release", "DM with Marco", "Gmail".' },
+            channel_label: { type: 'string', description: 'Where it goes: "#release-qa", "DM with Casey", "Gmail".' },
             send_as: { type: 'string', description: 'Who it sends as, e.g. "your Gmail".' },
             link: { type: 'string', description: 'Optional https link to the thread in its own app.' },
             thread: {
@@ -115,26 +117,28 @@ export const toolDefs = [
   {
     name: 'answer_question',
     description: [
-      'Answer another agent\'s open question on the human\'s behalf, when the human has given you the answer in chat.',
-      'Pass the human\'s words verbatim as relayed_from; they are stored and shown on the card, and the asking agent is woken exactly as if the human had answered in the inbox.',
+      'Answer another agent\'s open question. To relay the human\'s answer, identify yourself and pass their exact words in relayed_from.',
+      'Only on a verified delegate connection, you may decide a routine question yourself with as_delegate=true and a short reason. Never pass a key as a tool argument. The card shows who decided and why. The asker receives the answer in either mode.',
       'Refused for message approvals and for anything marked as needing the human (requires_human); those the human answers themselves. Also refused for your own questions and for questions that are no longer open.',
       'Find the question id and its options with list_questions.',
     ].join(' '),
     inputSchema: {
       type: 'object',
-      required: ['question_id', 'relayed_from'],
+      required: ['question_id'],
       properties: {
         ...IDENTITY,
         question_id: { type: 'string' },
         choices: { type: 'array', items: { type: 'string' }, description: 'Option ids (labels accepted) for single_choice / multi_choice questions.' },
         text: { type: 'string', description: 'The free-text answer, or a note that goes with the choice.' },
-        relayed_from: { type: 'string', description: 'The human\'s instruction exactly as they said it to you in chat (e.g. "1: approve, 2: yes, 3: clear the assignee"). Required; never paraphrase.' },
+        relayed_from: { type: 'string', description: 'Required for relays only. The human\'s instruction exactly as they said it to you in chat.' },
+        as_delegate: { type: 'boolean', description: 'Use your verified delegate identity and own judgment. Default false.' },
+        reason: { type: 'string', maxLength: 600, description: 'Required for a delegate decision. Explain your choice in one or two lines.' },
       },
     },
   },
   {
     name: 'get_answers',
-    description: 'Collect answers the human has given to your questions since you last checked. Returns each answered question with the chosen option ids/labels and any text, plus how many of yours are still open. Answers are returned once; pass include_delivered to re-read. Call this at the top of every loop iteration while you have open questions.',
+    description: 'Collect answers since you last checked, with choices, text and answered_by. Only answered_by="human" can authorize a gated action. A human correction (revised_by="human") supersedes the earlier delegate answer. Answers are returned once. Pass include_delivered to re-read.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -182,11 +186,18 @@ function asker(db, args, caller) {
   return resolveQuestionAsker(db, { job_id: id.job_id, agent: id.agent, session_id: id.session_id, conversation_id: id.conversation_id });
 }
 
+// No folder is required to prove identity here. These hints only disqualify self-answers.
+export function delegateActor(args, caller) {
+  const { agent, job_id, conversation_id } = withCaller(args, caller);
+  return { agent_path: typeof agent === 'string' && path.isAbsolute(agent.trim()) ? path.resolve(agent.trim()) : null, job_id, conversation_id };
+}
+
 export const handlers = {
-  ask_question(args, { caller } = {}) {
+  ask_question(args, { caller, delegate } = {}) {
     const db = openDb();
     const q = askQuestion(db, {
       asker: asker(db, args, caller),
+      delegate,
       title: args.title,
       context: args.context ?? null,
       answer_type: args.answer_type ?? 'free_text',
@@ -208,16 +219,20 @@ export const handlers = {
     };
   },
 
-  async answer_question(args, { caller } = {}) {
+  async answer_question(args, { caller, delegate } = {}) {
     const db = openDb();
-    const answered = relayAnswer(db, args.question_id, {
-      relayer: asker(db, args, caller),
-      choices: args.choices ?? [],
-      text: args.text ?? null,
-      relayed_from: args.relayed_from,
-    });
+    if (args.as_delegate !== undefined && typeof args.as_delegate !== 'boolean') {
+      throw Object.assign(new Error('as_delegate must be a boolean'), { status: 400 });
+    }
+    if (args.as_delegate && args.relayed_from != null) {
+      throw Object.assign(new Error('Choose either a delegate decision or a verbatim relay'), { status: 400 });
+    }
+    const input = { choices: args.choices ?? [], text: args.text ?? null };
+    const answered = args.as_delegate
+      ? delegateAnswer(db, args.question_id, { ...input, delegate, actor: delegateActor(args, caller), reason: args.reason })
+      : relayAnswer(db, args.question_id, { ...input, relayer: asker(db, args, caller), relayed_from: args.relayed_from });
     // Delivering into a chat and waking a task run in Qalatra Server, as for the owner's own answer.
-    const done = await askParent({ type: 'qalatra:question-answered', id: answered.id });
+    const done = await askParent({ type: 'qalatra:question-answered', id: answered.id, revision: answered.revision });
     const question = getQuestion(db, answered.id);
     return {
       question_id: question.id,
@@ -240,11 +255,11 @@ export const handlers = {
     });
   },
 
-  list_questions(args, { caller } = {}) {
+  list_questions(args, { caller, delegate } = {}) {
     const db = openDb();
     let who = (args.job_id || args.agent) ? asker(db, args, caller) : null;
-    // A chat or job whose connection names it lists its own questions, not the whole inbox.
-    if (!who && (caller?.job_id || caller?.conversation_id)) {
+    // A verified delegate reviewing the inbox needs other agents' cards even in a named chat.
+    if (!who && !delegate && (caller?.job_id || caller?.conversation_id)) {
       try { who = asker(db, args, caller); } catch { who = null; }
     }
     const questions = listQuestions(db, {
@@ -259,6 +274,7 @@ export const handlers = {
         id: q.id, agent: q.agent_name, agent_path: q.agent_path, title: q.title, answer_type: q.answer_type,
         options: q.options, recommendation: q.recommendation, blocking: q.blocking, status: q.status,
         answer: q.answer, task_id: q.task_id, created_at: q.created_at, answered_at: q.answered_at,
+        answered_by: q.answered_by, ...(q.revised_by ? { revised_by: q.revised_by } : {}),
         ...(q.requires_human ? { requires_human: true } : {}),
       })),
     };

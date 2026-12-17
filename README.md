@@ -122,7 +122,7 @@ Download the latest release from the [Releases page](https://github.com/piratean
 Qalatra can also run as a headless Linux service with a token-authenticated API for remote Electron, web, or mobile clients:
 
 ```bash
-export QALATRA_TUNNEL_HOSTNAME=api-test.qalatra.com
+export QALATRA_TUNNEL_HOSTNAME=api-test.example.com  # Replace with your hostname
 curl -fsSL https://raw.githubusercontent.com/pirateandfox/qalatra/develop/scripts/bootstrap-linux-server.sh | bash
 ```
 
@@ -204,6 +204,10 @@ Per-agent overrides are also available — each agent folder can specify its own
 ---
 
 ## Agents
+
+**Claude profiles.** If you use multiple Claude Code accounts, select **Claude profile** in
+the task's **Details** after assigning a Claude agent. You can also choose a profile when
+starting a chat or terminal. [How profile selection and resume work](docs/capabilities.md#claude-profiles).
 
 An agent is a folder with an `agent.config` file:
 

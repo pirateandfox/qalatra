@@ -103,8 +103,8 @@ Cloudflare trust model:
 
 | Channel | Example hostnames | Cloudflare Access | Auth owner |
 |---|---|---:|---|
-| Operator access | `agent-test.qalatra.com`, `desktop-test.qalatra.com` | On | Cloudflare Access + SSH keys |
-| Qalatra API | `api-test.qalatra.com` | Off | Qalatra bearer tokens |
+| Operator access | `agent-test.example.com`, `desktop-test.example.com` | On | Cloudflare Access + SSH keys |
+| Qalatra API | `api-test.example.com` | Off | Qalatra bearer tokens |
 
 Do not add the Qalatra API hostname to the operator Cloudflare Access app. Web, mobile, and Electron clients expect JSON API responses and authenticate with Qalatra bearer tokens.
 
@@ -121,7 +121,7 @@ New scripts:
 One-line install:
 
 ```bash
-export QALATRA_TUNNEL_HOSTNAME=api-test.qalatra.com
+export QALATRA_TUNNEL_HOSTNAME=api-test.example.com
 curl -fsSL https://raw.githubusercontent.com/pirateandfox/qalatra/develop/scripts/bootstrap-linux-server.sh | bash
 ```
 
@@ -152,7 +152,7 @@ loginctl enable-linger "$USER"
 
 ## Real Linux Smoke Test
 
-First real Linux install was verified on `qalatra-dev-01`.
+The first headless install was verified on a Linux test server.
 
 Passing checks:
 
@@ -160,7 +160,7 @@ Passing checks:
 - `qalatra-cloudflared.service` active
 - local `/health` passed
 - local authenticated `/api/instance` passed
-- public Cloudflare Tunnel authenticated `/api/instance` passed at `https://api-test.qalatra.com/api/instance`
+- authenticated `/api/instance` check passed through the public Cloudflare Tunnel
 
 Issues found during that install and fixed:
 

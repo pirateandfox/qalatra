@@ -1,8 +1,11 @@
-# Fleet handoff: box desktop on TigerVNC, sized for reading (from the shi trial, 2026-12-08/09)
+# Fleet handoff: box desktop on TigerVNC, sized for reading (from the ivy trial, 2026-12-08/09)
 
-For the `qalatra-fleet` repo, `roles/desktop` and `roles/chrome`. Shi has run all of this by hand since
+> Historical handoff. Host and project names are fictional. Use the current fleet inventory
+> and the matching project playbook to identify live targets before running commands.
+
+For the `qalatra-fleet` repo, `roles/desktop` and `roles/chrome`. Ivy has run all of this by hand since
 2026-12-08 as drop-ins in `/etc/systemd/system/*.service.d/` plus two settings changes. This note says what to make
-permanent in the roles, and how to replace shi's hand changes so the next fleet run doesn't fight them.
+permanent in the roles, and how to replace ivy's hand changes so the next fleet run doesn't fight them.
 
 ## Why
 
@@ -19,14 +22,14 @@ The scaling changes make text readable once the desktop is sized to a laptop win
 
 ## Order
 
-1. Release Qalatra with the Desktop feature. Until then only shi has the server code.
+1. Release Qalatra with the Desktop feature. Until then only ivy has the server code.
 2. Roll this role change out to one more box and check it (below), then to the rest.
 
 ## Changes
 
 ### 1. Package
 
-Add `tigervnc-standalone-server` to `desktop_apt_packages` (`group_vars/agent_nodes.yml`). Shi has
+Add `tigervnc-standalone-server` to `desktop_apt_packages` (`group_vars/agent_nodes.yml`). Ivy has
 `1.15.0+dfsg-2build1`. Keep `x11vnc` installed while there's any chance of rolling back. Drop it later.
 
 ### 2. `xvfb.service.j2`: the X server becomes Xtigervnc
@@ -50,7 +53,7 @@ Xtigervnc owns port 5900, so x11vnc must not start (it would fail to bind). `nov
 
 - **Preferred:** change `novnc.service.j2` to `After=/Requires=xvfb.service`. When TigerVNC is on, stop and disable
   `x11vnc.service` (or don't install it).
-- Shi's stopgap: an `x11vnc.service` whose ExecStart is `/bin/sleep infinity`. It works, but don't copy it into
+- Ivy's stopgap: an `x11vnc.service` whose ExecStart is `/bin/sleep infinity`. It works, but don't copy it into
   the role.
 
 noVNC (websockify 6080 → localhost:5900) keeps working unchanged against Xtigervnc.
@@ -73,7 +76,7 @@ Make the value a variable (`desktop_xft_dpi: 144`).
 ### 5. Chrome: toolbar at 125%, page content via page zoom
 
 Chrome's `--force-device-scale-factor` scales everything: toolbar, tabs and page. Page zoom scales only the page.
-Shi now runs them separately:
+Ivy now runs them separately:
 
 - **`chrome.service.j2`:** add `--force-device-scale-factor={{ chrome_scale_factor }}` (default `1.25`) and
   `--start-maximized` to ExecStart.
@@ -87,7 +90,7 @@ Shi now runs them separately:
   | 120% | 1.0 |
 
   Recommendation: **90% everywhere** (value `-0.5778829311823859`), with no per-site overrides. Combined with the
-  1.25 toolbar scale, page text comes out at about 112%, which is what was signed off on shi for claude.ai.
+  1.25 toolbar scale, page text comes out at about 112%, which is what was signed off on ivy for claude.ai.
   The edit is a small idempotent JSON change (python/jq), done **only while Chrome is stopped**. Chrome rewrites
   Preferences on exit and would overwrite a live edit. So: check the value, and only if it differs stop chrome,
   write it, then start chrome. Don't touch `partition.per_host_zoom_levels`: those are the human's own per-site
@@ -96,12 +99,12 @@ Shi now runs them separately:
 ### 6. Window restore size (optional)
 
 A Chrome launched `--start-maximized` on a fresh profile can have a remembered "restored" size almost as big as
-the screen. Clicking the maximise/restore button then looks like it does nothing. Shi was given 1150x740 by hand
+the screen. Clicking the maximise/restore button then looks like it does nothing. Ivy was given 1150x740 by hand
 (`wmctrl -e`). Not worth automating unless it bothers people on other boxes.
 
-## Undo shi's hand changes when the role takes over
+## Undo ivy's hand changes when the role takes over
 
-After the role renders the new templates on shi, remove the drop-ins, or they override the role's ExecStart:
+After the role renders the new templates on ivy, remove the drop-ins, or they override the role's ExecStart:
 
 ```
 /etc/systemd/system/xvfb.service.d/tigervnc.conf
@@ -109,7 +112,7 @@ After the role renders the new templates on shi, remove the drop-ins, or they ov
 /etc/systemd/system/chrome.service.d/scale.conf
 ```
 
-then `systemctl daemon-reload` and restart xvfb, xfce, chrome, picom and novnc. Shi's Chrome profile today has
+then `systemctl daemon-reload` and restart xvfb, xfce, chrome, picom and novnc. Ivy's Chrome profile today has
 default page zoom 120% and claude.ai at 90%: the same look on claude.ai, other sites at 150%. Under the
 recommendation it moves to 90% everywhere with the claude.ai override removed. claude.ai looks the same and other
 sites get smaller.

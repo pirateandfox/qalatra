@@ -8,6 +8,8 @@ import { api, updateTask, fetchTask, fetchSubtasks, fetchAttachments, fetchAgent
 import type { Attachment } from '../types/task'
 import { PRIORITY_COLORS } from '../lib/constants'
 import { useContexts } from '../lib/ContextsProvider'
+import ClaudeProfileSelect from './agents/ClaudeProfileSelect'
+import { profileLabel, useServerAgents } from './agents/useServerRuntimes'
 import { openInEditor } from './agents/openChatPath'
 import './DetailPanel.css'
 
@@ -16,10 +18,13 @@ const TIME_ESTIMATE_PRESETS = [15, 30, 60, 90, 120, 240]
 // The terminal resume command is CLI-specific. Jobs recorded before the runtime field, and any
 // non-coding `raw` runtime, fall back to claude — which is what they were implicitly running.
 function resumeCommand(job: AgentJob, agentPath?: string | null): string {
+  if (!job.session_id) return ''
+  const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
+  const profile = job.claude_profile ? `CLAUDE_CONFIG_DIR="$HOME"/${quote(job.claude_profile)} ` : ''
   const cmd = job.runtime === 'codex'
-    ? `codex resume ${job.session_id}`
-    : `claude --resume ${job.session_id}`
-  return agentPath ? `cd "${agentPath}" && ${cmd}\r` : `${cmd}\r`
+    ? `codex resume ${quote(job.session_id)}`
+    : `${profile}claude --resume ${quote(job.session_id)}`
+  return agentPath ? `cd ${quote(agentPath)} && ${cmd}\r` : `${cmd}\r`
 }
 
 const RUNTIME_LABELS: Record<string, string> = { claude: 'Claude', codex: 'Codex', raw: 'raw' }
@@ -28,7 +33,7 @@ function RuntimeBadge({ job }: { job: AgentJob }) {
   if (!job.runtime) return null
   return (
     <span className={`detail-job-runtime detail-job-runtime--${job.runtime}`} title={`Ran on ${RUNTIME_LABELS[job.runtime] ?? job.runtime}`}>
-      {RUNTIME_LABELS[job.runtime] ?? job.runtime}
+      {RUNTIME_LABELS[job.runtime] ?? job.runtime}{job.claude_profile && ` · ${profileLabel(job.claude_profile)}`}
     </span>
   )
 }
@@ -143,6 +148,8 @@ export default function DetailPanel({ taskId, onClose, onMutate, onDelete, onSel
   const [description, setDescription] = useState('')
   const [descDirty, setDescDirty] = useState(false)
   const [descSaved, setDescSaved] = useState(false)
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [profileError, setProfileError] = useState<string | null>(null)
   const [latestJob, setLatestJob] = useState<AgentJob | null>(null)
   const [notes, setNotes] = useState<Note[]>([])
   const [noteInput, setNoteInput] = useState('')
@@ -168,8 +175,16 @@ export default function DetailPanel({ taskId, onClose, onMutate, onDelete, onSel
   async function patch(fields: Record<string, unknown>) {
     if (!task) return
     await updateTask(task.id, fields)
-    setTask(t => t ? { ...t, ...fields } : t)
+    setTask(t => t?.id === task.id ? { ...t, ...fields } : t)
     onMutate?.()
+  }
+
+  async function changeProfile(profile: string | null) {
+    setSavingProfile(true)
+    setProfileError(null)
+    try { await patch({ claude_profile: profile }) }
+    catch (err) { setProfileError(err instanceof Error ? err.message : String(err)) }
+    finally { setSavingProfile(false) }
   }
 
   async function handleDelete() {
@@ -193,6 +208,7 @@ export default function DetailPanel({ taskId, onClose, onMutate, onDelete, onSel
 
   const load = useCallback(async (id: string) => {
     setLoading(true)
+    setProfileError(null)
     setLatestJob(null)
     try {
       const [t, s, atts, notesList] = await Promise.all([
@@ -283,12 +299,13 @@ export default function DetailPanel({ taskId, onClose, onMutate, onDelete, onSel
       const assignedAgent = agents.find(a => a.path === task.agent_path)
       if (assignedAgent?.coding) await patch({ task_type: 'coding' })
     }
-    const job = await queueAgentJob(task.id, userMessage)
-    setLatestJob(job)
+    setProfileError(null)
+    try { setLatestJob(await queueAgentJob(task.id, userMessage)) }
+    catch (err) { setProfileError(err instanceof Error ? err.message : String(err)) }
   }
 
   async function sendNote() {
-    if (!task || !noteInput.trim()) return
+    if (!task || !noteInput.trim() || sendingNote || (sendToAgent && jobBusy)) return
     setSendingNote(true)
     const text = noteInput.trim()
     setNoteInput('')
@@ -383,14 +400,18 @@ export default function DetailPanel({ taskId, onClose, onMutate, onDelete, onSel
   const hardDeadline = task?.hard_deadline === true || task?.hard_deadline === 1
   const activeBlockers = task?.blocked_by?.filter(t => t.status !== 'done') ?? []
 
+  const assigned = agents.find(a => a.path === task?.agent_path)
+  const agentName = assigned?.name ?? null
+  const showProfiles = !!task?.agent_path && (assigned?.taskRuntime === 'claude' || !!task.claude_profile)
+  const profiles = useServerAgents(undefined, showProfiles)?.find(a => a.id === 'claude')?.profiles
+
   if (!taskId) return null
 
   const doneSubtasks = subtasks.filter(s => s.status === 'done').length
   const history = task ? buildHistory(task.ai_context, notes) : []
   const due = task ? dueInfo(task.due_date) : null
-  const jobBusy = latestJob?.status === 'queued' || latestJob?.status === 'running'
+  const jobBusy = savingProfile || latestJob?.status === 'queued' || latestJob?.status === 'running'
   const contextColor = task ? getColor(task.context ?? '') : undefined
-  const agentName = task?.agent_path ? (agents.find(a => a.path === task.agent_path)?.name ?? null) : null
   const serviceLinks = links.filter(l => detectPlatform(l.url).key !== 'link' && !previewType(l.url))
   const docLinks = links.filter(l => detectPlatform(l.url).key === 'link' || !!previewType(l.url))
 
@@ -603,6 +624,7 @@ export default function DetailPanel({ taskId, onClose, onMutate, onDelete, onSel
                       </div>
                     </div>
                   ))}
+                  {profileError && <div role="alert" className="detail-agent-error">{profileError}</div>}
                   {latestJob && <JobStatus job={latestJob} agentPath={task.agent_path} onRunInTerminal={onRunInTerminal} />}
                 </div>
                 <div ref={threadEndRef} />
@@ -739,7 +761,8 @@ export default function DetailPanel({ taskId, onClose, onMutate, onDelete, onSel
                       <select
                         className="detail-select"
                         value={task.agent_path ?? ''}
-                        onChange={e => { patch({ agent_path: e.target.value || null }); setLatestJob(null) }}
+                        disabled={savingProfile}
+                        onChange={e => { patch({ agent_path: e.target.value || null, claude_profile: null }); setProfileError(null); setLatestJob(null) }}
                       >
                         <option value="">None</option>
                         {(() => {
@@ -772,6 +795,9 @@ export default function DetailPanel({ taskId, onClose, onMutate, onDelete, onSel
                     </div>
                   </div>
                 )}
+                {showProfiles && <ClaudeProfileSelect layout="task" profiles={profiles} value={task.claude_profile}
+                  onChange={changeProfile} disabled={savingProfile} />}
+                {profileError && <div role="alert" className="detail-agent-error">{profileError}</div>}
                 {task.agent_path && (
                   <div className="detail-field-row">
                     <span className="detail-field-label">Mode</span>

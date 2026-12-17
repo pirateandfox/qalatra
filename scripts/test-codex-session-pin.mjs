@@ -65,11 +65,11 @@ function rollout(id, { convId = null, parent = null, cwd = agent, text = 'hello'
   fs.utimesSync(file, new Date(clock), new Date(clock))
   return file
 }
-const MAIN_A = '01a26f46-9fb8-79b3-8c66-c86318d3fbd6'
-const MAIN_B = '01a27031-c4f1-7930-8b3d-ac44b8ce7238'
-const SUB_B = '01a27051-1927-7883-a02a-ab5532be3393'
-const SUB_A1 = '01a2721b-879c-7da0-b0c2-315f2e14e649'
-const SUB_A2 = '01a2721c-f9f0-7fa2-8554-da84ef53f3b9'
+const MAIN_A = '0199eee1-0000-7000-8000-000000000001'
+const MAIN_B = '0199eee2-0000-7000-8000-000000000002'
+const SUB_B = '0199eee3-0000-7000-8000-000000000003'
+const SUB_A1 = '0199eee4-0000-7000-8000-000000000004'
+const SUB_A2 = '0199eee5-0000-7000-8000-000000000005'
 const PLAIN = '01a2730a-0000-7000-8000-000000000001'
 const LONE = '01a2730b-0000-7000-8000-000000000002'
 const LONE_SUB = '01a2730c-0000-7000-8000-000000000003'

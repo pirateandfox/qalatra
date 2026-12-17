@@ -1,5 +1,8 @@
 # Fleet handoff — Qalatra v1.9.45 (FlightDesk integration)
 
+> Historical handoff. Host and project names are fictional. Use the current fleet inventory
+> and the matching project playbook to identify live targets before running commands.
+
 > **Corrected 2026-09-18.** The fleet built this as `roles/flightdesk_binding` before this
 > handoff was read, and two things below were wrong: (1) there is **no vault** — keys are seeded
 > once on each box with `secret set flightdesk <NAME>` into `~/.config/qalatra/secrets.d/`, and
@@ -45,11 +48,11 @@ polled first).
 - Mode `0600`, owned by the service user. The key is a bearer token with that agent user's rights.
 - **Which folders:** one *management* folder per repo (D24) — the folder that holds the checkout,
   `gh`, claude-bridge access and the canonical prompt; today's `plan/`, `execute-plan/`,
-  `pipeline/` split collapses onto it over time. Initially: only the folders Justin names for the
-  Shi canary. Do not template it into every discovered agent folder.
+  `pipeline/` split collapses onto it over time. Initially: only the folders the operator selects for the
+  Ivy canary. Do not template it into every discovered agent folder.
 - **Key source:** FlightDesk issues one API key per agent user (`ApiToken`, per user). They come
   from FlightDesk, not from Qalatra; the role needs them as vault variables, e.g.
-  `flightdesk_folder_keys: { "/home/shi/projects/foo/pipeline": "fd_…" }`.
+  `flightdesk_folder_keys: { "/home/ivy/projects/foo/pipeline": "fd_…" }`.
 - Add `.flightdeskrc` and `.flightdesk-outbox/` to each agent folder's `.gitignore` (agent folders
   live inside git repos). Qalatra's attachment denylist already refuses to upload `.flightdeskrc`
   (`/^\.[^/]*rc$/`), but the gitignore is still the fleet's to keep.
@@ -79,7 +82,7 @@ Optional, same role or `mcp_hygiene`:
 - `settings.flightdeskEnabled: false` in the Qalatra settings file as a kill switch that leaves
   the files in place.
 
-## After the role: register the binding with FlightDesk (learned on the Shi canary)
+## After the role: register the binding with FlightDesk (learned on the Ivy canary)
 
 The role binds the folder on Qalatra's side only. FlightDesk's own `AgentBinding` must be created
 *as the agent*, from inside the folder so the cwd-first rc supplies that agent's key:
@@ -93,8 +96,8 @@ Worth adding to the role as a post-task (idempotent — the agent owns its bindi
 
 ## Rollout order (8.17/D19)
 
-Per box, not fleet-wide: **Shi (P&F/Linear) first**, watcher left running as a cross-check until
-N tasks complete end to end; then Moceanic (Drift), Biz to Biz (Bizzy), Monroe (Wisp/Loom/Forge)
+Per box, not fleet-wide: **Ivy (Studio/Linear) first**, watcher left running as a cross-check until
+N tasks complete end to end; then AcmeLabs (Delta), Wholesale (Orbit), Northwind (Nova/Coda/Piper)
 last. No box retires its watcher until FlightDesk's gate list is live (intake sync, `end_turn`,
 rendered prompts, webhook→dispatch). When it does, the watcher heartbeat becomes a **daily hygiene**
 heartbeat (8.13), not deleted.

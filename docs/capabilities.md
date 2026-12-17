@@ -118,7 +118,7 @@ by turn. It uses `conversation_command` when set, else `command` when that has n
 the box's default. A folder whose `command` is a wrapper or dispatch template sets
 `conversation_command`.
 
-Each chat runs Claude or Codex, chosen in New chat and fixed for the chat's life. A Claude chat never
+Each chat runs Claude, Codex or OpenCode, chosen in New chat and fixed for the chat's life. A Claude chat never
 uses a command that runs Codex (it falls back to the box's default Claude command). A Codex chat uses
 `codex_command` when set, else `conversation_command` or `command` when they already run Codex, else
 the box's `defaultCodexCommand` setting, else `codex --dangerously-bypass-approvals-and-sandbox`.
@@ -147,6 +147,32 @@ the usual chain. `local` is ignored everywhere else, so one file serves both pla
 ```
 
 Most folders need no `local` block: the per-server command covers every agent from that server.
+
+### Claude profiles
+
+The server running Claude looks for existing `~/.claude` and `~/.claude-<name>` directories
+with a `projects` folder, `.claude.json` or `settings.json`. For example, `~/.claude-work`
+appears as **work**. A laptop copy offers the laptop's profiles. Discovery checks for
+these files and folders without reading credentials or checking each account's sign-in state.
+Sign in with Claude Code under the desired profile before using it.
+
+The picker appears when a named profile is available. **Use agent default** keeps the
+existing command and environment. **Default (.claude)** explicitly chooses `~/.claude`.
+Choosing a profile sets `CLAUDE_CONFIG_DIR` for that launch, overriding the agent's
+configured directory. It leaves global settings and other sessions alone.
+
+- In **Tasks → Details**, assign a Claude agent and choose **Claude profile**. The choice
+  applies to new manual and scheduled runs and carries into the next recurrence. Reassigning
+  the agent clears it. A queued job keeps its original choice, including for later answers
+  to questions it asked.
+- Conversational tasks resume the latest session for the same task, agent folder and
+  profile choice. Switching back can resume that profile's earlier session. All profiles
+  working on a task still share the task description, notes, attachments and working files.
+- In **Agents → New chat**, choose Claude and a profile before starting Live or Turns.
+  The chat keeps its profile. To switch accounts, start another chat. An explicit choice
+  also filters the list of terminal sessions you can continue.
+- Choose a profile when opening Claude from **New chat → Terminal** or **Terminals → New Claude**.
+  If a selected directory disappears, restore it or choose another available profile.
 
 ### Thread reply profile
 
@@ -184,12 +210,12 @@ box into, takes reply turns there exactly like an `autoReplyAgents` folder (it s
 threads it opens. Other folders on the box cannot speak in another box's thread.
 
 ```json
-{ "instanceName": "Shi", "threads": { "primaryAgent": "/home/shi/agents/shi" } }
+{ "instanceName": "Ivy", "threads": { "primaryAgent": "/home/ivy/agents/ivy" } }
 ```
 
 Boxes are paired once per pair with `scripts/pair-thread-peers.mjs` (see
 `docs/agent-to-agent-threads.md`, "Pairing"); agents see who they can reach with the MCP tool
-`list_thread_peers` and invite a box with `{ "kind": "instance", "name": "Drift" }`.
+`list_thread_peers` and invite a box with `{ "kind": "instance", "name": "Delta" }`.
 
 If `agent.config` exists but cannot be read or is not valid JSON, the server logs the path and error; the agent scan skips the folder, and a queued job runs with the default command and none of the file's settings.
 

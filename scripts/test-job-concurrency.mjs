@@ -27,6 +27,8 @@ const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'qalatra-jobs-
 // mcp/db.js reads these at import time, so they are set before its dynamic import below.
 process.env.TASKOS_DB_DIR = dir
 process.env.TASKOS_SETTINGS_FILE = path.join(dir, 'settings.json')
+process.env.HOME = dir
+process.env.USERPROFILE = dir
 const worker = new Worker(path.join(ROOT, 'db-worker.js'), { workerData: { dbPath: path.join(dir, 'tasks.db') } })
 
 let seq = 0
@@ -56,6 +58,22 @@ function check(name, got, want) {
 const ids = jobs => jobs.map(j => j.id).sort()
 
 try {
+  // A profile change only applies to jobs queued after it. Reassignment clears the choice.
+  fs.mkdirSync(path.join(dir, '.claude-work', 'projects'), { recursive: true })
+  const profiled = await call('createTask', { title: 'Review', agent_path: '/agents/review', claude_profile: '.claude-work' })
+  const queued = await call('createAgentJob', profiled.id, 'Review')
+  await call('updateTask', profiled.id, { claude_profile: null })
+  check('queued profile is a snapshot', (await call('getQueuedJobs', 1))[0].claude_profile, '.claude-work')
+  await call('startAgentJob', queued.id)
+  await call('finishAgentJob', queued.id, 'done', 'ok', 'session-work')
+  const auto = await call('createAgentJob', profiled.id, 'Review with default')
+  check('automatic never resumes a named session', (await call('getQueuedJobs', 1))[0].prevSessionId, null)
+  await call('startAgentJob', auto.id)
+  await call('finishAgentJob', auto.id, 'done', 'ok', 'session-auto')
+  await call('updateTask', profiled.id, { claude_profile: '.claude-work' })
+  await call('updateTask', profiled.id, { agent_path: '/agents/other' })
+  check('changing the agent clears the profile', (await call('getTask', profiled.id)).claude_profile, null)
+
   // Three agent folders. A and B share a key (one repo split into plan/ and execute/ folders);
   // C has no key and so is serialized on its own folder path.
   await call('upsertAgents', [

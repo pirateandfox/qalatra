@@ -91,6 +91,24 @@ export interface ApprovalMessage {
 
 export interface QuestionOption { id: string; label: string; description?: string }
 
+export interface QuestionAnswer {
+  choices: string[]
+  labels: string[]
+  text: string | null
+  message_text?: string | null
+  relayed_from?: string | null
+  delegate_reason?: string
+  revised_by?: 'human'
+}
+
+export interface QuestionHistoryEntry {
+  answered_by: string
+  answered_at: string
+  delivered_at: string | null
+  overruled_at: string
+  answer: QuestionAnswer
+}
+
 export interface Question {
   id: string
   agent_path: string
@@ -108,13 +126,14 @@ export interface Question {
   default_if_unanswered: string | null
   blocking: boolean
   status: QuestionStatus
-  /** relayed_from: the human's words, verbatim, when an agent relayed the answer (answered_by `relay:<agent>`). */
-  answer: { choices: string[]; labels: string[]; text: string | null; message_text?: string | null; relayed_from?: string | null } | null
+  answer: QuestionAnswer | null
+  answer_history?: QuestionHistoryEntry[]
+  revised_by?: 'human'
   /** Only the human may answer it: answer_question refuses to relay one. */
   requires_human?: boolean
   /** message_approval only. */
   message?: ApprovalMessage | null
-  /** How many drafts a message_approval has had (1 for the first). */
+  /** Starts at 1. Increments on a redraft or overrule. */
   revision?: number
   answered_at: string | null
   answered_by: string | null
@@ -146,6 +165,7 @@ export interface Conversation {
   mode: ConversationMode
   /** Which CLI the chat runs; older servers don't send it (Claude). */
   runtime?: ConversationRuntime
+  claude_profile?: string | null
   /** The model an OpenCode chat runs (provider/model); null leaves it to OpenCode's default. */
   model?: string | null
   status: 'open' | 'closed'
@@ -248,6 +268,7 @@ export interface ResumeChoice {
 }
 
 export interface FolderSession {
+  account?: string
   session_id: string
   size: number
   last_activity_at: string

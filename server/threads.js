@@ -276,7 +276,7 @@ export function validateThreadSettings(value) {
 // The MCP port carries no caller identity, so a thread tool takes the job id Qalatra injected into
 // the agent's environment (QALATRA_JOB_ID) and resolves it here. A job id must name a RUNNING job;
 // the folder comes from the row Qalatra wrote at launch. No job id means the owner's own session
-// (Justin at a terminal or in the app) — which, on a local-bypass MCP, any loopback caller also
+// (the owner at a terminal or in the app) — which, on a local-bypass MCP, any loopback caller also
 // gets. The design note states that limit; it is not something this function can close.
 
 export function resolveThreadCaller(db, jobId) {
@@ -737,7 +737,7 @@ export function validatePeerName(name) {
 
 function normalizePeerUrl(raw) {
   let u
-  try { u = new URL(String(raw ?? '').trim()) } catch { throw fail(400, 'Peer url must be an absolute http(s) URL, e.g. https://api-drift.example.com') }
+  try { u = new URL(String(raw ?? '').trim()) } catch { throw fail(400, 'Peer url must be an absolute http(s) URL, e.g. https://api-peer.example.com') }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') throw fail(400, 'Peer url must be http(s)')
   if (u.username || u.password) throw fail(400, 'Peer url must not carry credentials')
   return `${u.origin}${u.pathname.replace(/\/+$/, '')}`

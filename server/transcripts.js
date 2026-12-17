@@ -3,7 +3,7 @@
 // file is the record of the whole conversation — turns Qalatra ran, turns typed into a terminal on
 // the same session, compactions. This module finds that file and turns it into chat items:
 //
-//   { kind: 'user' | 'assistant', text, at }       what Justin said / what the agent said
+//   { kind: 'user' | 'assistant', text, at }       user or agent message
 //   { kind: 'tools', calls: [{ name, summary, ok }], at }   a run of tool calls, one compact line each
 //   { kind: 'compact', at }                         Claude compacted the session here
 //
@@ -86,7 +86,7 @@ export function findTranscript(sessionId, { cwd = null, configDirs = null } = {}
 
 /**
  * Recent sessions started in a folder (any config dir), newest first — the "continue a terminal
- * session" picker. Title comes from Claude's own ai-title, else the first thing Justin typed.
+ * session" picker. Title comes from Claude's own ai-title, else the first thing the user typed.
  */
 export function listFolderSessions(cwd, { limit = 15, configDirs = null, preview = false } = {}) {
   const dirs = configDirs ?? claudeConfigDirs()
@@ -114,7 +114,7 @@ export function listFolderSessions(cwd, { limit = 15, configDirs = null, preview
 }
 
 // Claude rewrites its ai-title record as the session goes, so the newest one is near the end; the
-// first thing Justin typed is near the start. Read 256 KB from each end, never the whole file.
+// first thing the user typed is near the start. Read 256 KB from each end, never the whole file.
 function readSlice(fd, size, fromEnd) {
   const len = Math.min(size, 256 * 1024)
   const buf = Buffer.alloc(len)
@@ -149,7 +149,7 @@ function peekTitle(file) {
   }
 }
 
-// Text Justin typed, minus harness wrappers (slash-command echoes, system reminders, tool output).
+// Text the user typed, minus harness wrappers (slash-command echoes, system reminders, tool output).
 /**
  * Claude Code wraps text pasted into its terminal in `<pasted_content id="…">` … `</pasted_content
  * id="…">` so the model knows it was pasted; a paste that itself held those markers keeps them

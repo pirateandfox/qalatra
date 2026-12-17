@@ -57,7 +57,7 @@ Iroh handles **all peer-to-peer communication between instances** (task pushing,
 ## Federated Architecture
 
 ```
-[Justin's Mac]              [Edgar's Mac]         [Build Agent Server]
+[Morgan's Mac]              [Casey's Mac]         [Build Agent Server]
  Electron UI                 Electron UI            Headless Linux
  SQLite DB                   SQLite DB              SQLite DB
  MCP server (3457)           MCP server (3457)      MCP server (3457)
@@ -66,7 +66,7 @@ Iroh handles **all peer-to-peer communication between instances** (task pushing,
       └──── Iroh P2P (task push, status) ────────────────┘
                     (direct when possible, n0 relay when not)
 
-[Justin's Mac Electron UI]  ←──── Cloudflare Tunnel HTTPS ────→  [Headless Backend]
+[Morgan's Mac Electron UI]  ←──── Cloudflare Tunnel HTTPS ────→  [Headless Backend]
   (management/remote UI)                                          (api + mcp server)
 ```
 
@@ -77,7 +77,7 @@ Iroh handles **all peer-to-peer communication between instances** (task pushing,
 Every instance has:
 - **NodeId** — ed25519 public key, generated on first run, globally unique, permanent. This IS the instance's address.
 - **Private key** — stored securely in the local settings DB, never shared
-- **Display name** — human-readable ("Justin's Mac", "Build Agent Alpha")
+- **Display name** — human-readable ("Morgan's Mac", "Build Agent Alpha")
 - **Avatar** — URL or initials + color
 
 When you share a capability token with someone, you also share your NodeId and display identity. They see your name and avatar in their Contacts list and on tasks you push to them.
@@ -103,24 +103,24 @@ The token is validated at the **application layer**. Iroh handles transport encr
 ## Peer-to-Peer Task Passing
 
 **Pairing:**
-1. Justin opens Settings → Identity, copies his NodeId + generates an `inbox_write` token
-2. Edgar adds Justin as a contact: pastes NodeId + token → Qalatra pings Justin's node, fetches display identity, stores the contact
+1. Morgan opens Settings → Identity, copies his NodeId + generates an `inbox_write` token
+2. Casey adds Morgan as a contact: pastes NodeId + token → Qalatra pings Morgan's node, fetches display identity, stores the contact
 3. Done — no accounts, no servers, no approval flow
 
 **Sending a task:**
-1. Justin assigns a task to "Edgar" (a registered contact)
-2. Qalatra opens an Iroh connection to Edgar's NodeId using the stored capability token
+1. Morgan assigns a task to "Casey" (a registered contact)
+2. Qalatra opens an Iroh connection to Casey's NodeId using the stored capability token
 3. Sends task payload over the Iroh `task-push` protocol
-4. Edgar's Iroh node validates the token scope, creates an inbox task, returns a remote task ID
-5. Justin's task records `assigned_to_contact_id` and `remote_task_id`
+4. Casey's Iroh node validates the token scope, creates an inbox task, returns a remote task ID
+5. Morgan's task records `assigned_to_contact_id` and `remote_task_id`
 
 **Status tracking:**
-- Edgar's instance pushes status updates back to Justin's NodeId when the task progresses
-- Justin's task row shows Edgar's avatar and last-known status
+- Casey's instance pushes status updates back to Morgan's NodeId when the task progresses
+- Morgan's task row shows Casey's avatar and last-known status
 
 **MCP tool:**
 ```
-assign_to_peer({ task_id: "...", contact: "Edgar" })
+assign_to_peer({ task_id: "...", contact: "Casey" })
 ```
 
 ---

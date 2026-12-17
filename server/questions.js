@@ -83,12 +83,27 @@ export function ensureQuestionSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_questions_status ON questions(status, blocking, created_at);
     CREATE INDEX IF NOT EXISTS idx_questions_agent ON questions(agent_path, status);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_questions_idem ON questions(agent_path, idempotency_key) WHERE idempotency_key IS NOT NULL;
+    -- An overruled question becomes human-only, so there is at most one delegate decision.
+    -- Keep its original answer (including the reason) and key fingerprint out of general logs.
+    CREATE TABLE IF NOT EXISTS question_delegate_answers (
+      question_id   TEXT PRIMARY KEY,
+      token_id      TEXT NOT NULL,
+      principal     TEXT NOT NULL,
+      answered_by   TEXT NOT NULL,
+      answered_at   TEXT NOT NULL,
+      answer        TEXT NOT NULL,
+      delivery_job_id TEXT,
+      delivered_at  TEXT,
+      overruled_at  TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_question_delegate_date ON question_delegate_answers(answered_by, answered_at);
   `)
   // message_approval: the message being approved (JSON), and how many drafts it has had.
   try { db.exec('ALTER TABLE questions ADD COLUMN message TEXT') } catch { /* already there */ }
   try { db.exec('ALTER TABLE questions ADD COLUMN revision INTEGER NOT NULL DEFAULT 1') } catch { /* already there */ }
-  // Only the human may answer it: answer_question (an agent relaying the human's words) refuses it.
+  // Neither a relay nor a delegate may answer a human-only question.
   try { db.exec('ALTER TABLE questions ADD COLUMN requires_human INTEGER NOT NULL DEFAULT 0') } catch { /* already there */ }
+  try { db.exec('ALTER TABLE questions ADD COLUMN asked_by_delegate TEXT') } catch { /* already there */ }
 }
 
 // ── Identity ─────────────────────────────────────────────────────────────────
@@ -202,16 +217,23 @@ function matchOption(options, ref) {
 
 function hydrate(row) {
   if (!row) return null
+  const { prior_by, prior_at, prior_answer, prior_delivery, overruled_at, ...question } = row
+  const answer = row.answer ? JSON.parse(row.answer) : null
   let message = null
   try { message = row.message ? JSON.parse(row.message) : null } catch { message = null }
   return {
-    ...row,
+    ...question,
     message,
     verified: !!row.verified,
     blocking: !!row.blocking,
     requires_human: !!row.requires_human,
     options: row.options ? JSON.parse(row.options) : [],
-    answer: row.answer ? JSON.parse(row.answer) : null,
+    answer,
+    ...(answer?.revised_by ? { revised_by: answer.revised_by } : {}),
+    ...(overruled_at ? { answer_history: [{
+      answered_by: prior_by, answered_at: prior_at, answer: JSON.parse(prior_answer),
+      delivered_at: prior_delivery, overruled_at,
+    }] } : {}),
   }
 }
 
@@ -257,8 +279,12 @@ export function normalizeMessage(message) {
   return { message: out, redacted_count: redacted }
 }
 
+const QUESTION_SELECT = `SELECT q.*, d.answered_by AS prior_by, d.answered_at AS prior_at,
+  d.answer AS prior_answer, d.delivered_at AS prior_delivery, d.overruled_at
+  FROM questions q LEFT JOIN question_delegate_answers d ON d.question_id = q.id`
+
 function getRow(db, id) {
-  const row = db.prepare('SELECT * FROM questions WHERE id = ?').get(String(id))
+  const row = db.prepare(`${QUESTION_SELECT} WHERE q.id = ?`).get(String(id))
   if (!row) throw fail(404, `Question ${id} not found`)
   return row
 }
@@ -267,7 +293,7 @@ function getRow(db, id) {
 
 export function askQuestion(db, { asker, title, context = null, answer_type = 'free_text', options = [],
   recommendation = null, default_if_unanswered = null, blocking = true, task_id = null, idempotency_key = null,
-  message = null, replaces = null, requires_human = false }) {
+  message = null, replaces = null, requires_human = false, delegate = null }) {
   if (!asker?.agent_path) throw fail(400, 'asker is required')
   if (message && answer_type === 'free_text') answer_type = 'message_approval'
   if (!ANSWER_TYPES.includes(answer_type)) throw fail(400, `answer_type must be one of ${ANSWER_TYPES.join(', ')}`)
@@ -291,7 +317,7 @@ export function askQuestion(db, { asker, title, context = null, answer_type = 'f
   }
 
   if (idempotency_key) {
-    const existing = db.prepare('SELECT * FROM questions WHERE agent_path = ? AND idempotency_key = ?').get(asker.agent_path, String(idempotency_key))
+    const existing = db.prepare(`${QUESTION_SELECT} WHERE agent_path = ? AND idempotency_key = ?`).get(asker.agent_path, String(idempotency_key))
     if (existing) return hydrate(existing)
   }
 
@@ -304,13 +330,13 @@ export function askQuestion(db, { asker, title, context = null, answer_type = 'f
   const ts = now()
   db.prepare(`INSERT INTO questions (id, agent_path, agent_name, verified, job_id, session_id, conversation_id, task_id,
       title, context, answer_type, options, recommendation, default_if_unanswered, blocking, status,
-      idempotency_key, redacted_count, message, requires_human, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)`).run(
+      idempotency_key, redacted_count, message, requires_human, asked_by_delegate, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)`).run(
     id, asker.agent_path, asker.agent_name ?? null, asker.verified ? 1 : 0, asker.job_id ?? null,
     asker.session_id ?? null, asker.conversation_id ?? null, task_id ?? asker.task_id ?? null,
     t.body, c.body, answer_type, opts.length ? JSON.stringify(opts) : null, rec, d.body, blocking ? 1 : 0,
     idempotency_key ? String(idempotency_key) : null, t.redacted_count + c.redacted_count + d.redacted_count + m.redacted_count,
-    m.message ? JSON.stringify(m.message) : null, requires_human ? 1 : 0, ts, ts,
+    m.message ? JSON.stringify(m.message) : null, requires_human ? 1 : 0, delegate?.name ?? null, ts, ts,
   )
   return hydrate(getRow(db, id))
 }
@@ -338,7 +364,8 @@ function reviseApproval(db, { asker, id, title, context, fallback, message, bloc
 }
 
 /** Inbox order: open before answered, blocking first, oldest first. */
-export function listQuestions(db, { status = 'open', agent_path = null, task_id = null, session_id = null, limit = 100 } = {}) {
+export function listQuestions(db, { status = 'open', agent_path = null, task_id = null, session_id = null, limit = 100,
+  decided_by = null, decided_from = null, decided_before = null } = {}) {
   const where = []
   const args = []
   if (status && status !== 'all') {
@@ -350,9 +377,15 @@ export function listQuestions(db, { status = 'open', agent_path = null, task_id 
   if (agent_path) { where.push('agent_path = ?'); args.push(agent_path) }
   if (task_id) { where.push('task_id = ?'); args.push(task_id) }
   if (session_id) { where.push('session_id = ?'); args.push(session_id) }
+  if (decided_by) {
+    where.push('d.answered_by = ?')
+    args.push(DELEGATE_PREFIX + decided_by)
+    if (decided_from) { where.push('d.answered_at >= ?'); args.push(decided_from) }
+    if (decided_before) { where.push('d.answered_at < ?'); args.push(decided_before) }
+  }
   const n = Math.max(1, Math.min(MAX_LIST, parseInt(limit, 10) || 100))
-  const rows = db.prepare(`SELECT * FROM questions ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-    ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, blocking DESC,
+  const rows = db.prepare(`${QUESTION_SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY ${decided_by ? 'd.answered_at DESC,' : ''} CASE status WHEN 'open' THEN 0 ELSE 1 END, blocking DESC,
              CASE status WHEN 'open' THEN created_at END ASC, updated_at DESC
     LIMIT ?`).all(...args, n)
   return rows.map(hydrate)
@@ -368,8 +401,11 @@ export function countOpenQuestions(db) {
 }
 
 /** The human answers. choices: option ids (labels accepted); text: free text or a note on a choice. */
-export function answerQuestion(db, id, { choices = [], text = null, answered_by = 'human', relayed_from = null } = {}) {
-  const row = getRow(db, id)
+export function answerQuestion(db, id, { choices = [], text = null } = {}) {
+  return db.transaction(() => recordAnswer(db, getRow(db, id), { choices, text, answered_by: 'human' })).immediate()
+}
+
+function recordAnswer(db, row, { choices, text, answered_by, relayed_from, delegate_reason }) {
   if (row.status !== 'open') throw fail(409, `Question is ${row.status}; only open questions can be answered`)
   const q = hydrate(row)
   const picked = []
@@ -389,6 +425,8 @@ export function answerQuestion(db, id, { choices = [], text = null, answered_by 
     labels: picked.map(pid => q.options.find(o => o.id === pid)?.label ?? pid),
     text: note,
     ...(relayed_from ? { relayed_from } : {}),
+    ...(delegate_reason ? { delegate_reason } : {}),
+    ...(row.overruled_at && answered_by === 'human' ? { revised_by: 'human' } : {}),
   }
   const ts = now()
   db.prepare(`UPDATE questions SET status = 'answered', answer = ?, answered_at = ?, answered_by = ?, updated_at = ? WHERE id = ?`)
@@ -398,6 +436,22 @@ export function answerQuestion(db, id, { choices = [], text = null, answered_by 
 
 /** answered_by prefix for an answer an agent relayed from the human (answer_question). */
 export const RELAY_PREFIX = 'relay:'
+const DELEGATE_PREFIX = 'delegate:'
+
+function checkAgentAnswer(row, actor, delegate = null) {
+  if (row.answer_type === 'message_approval') throw fail(403, 'Message approvals are answered by the human only: their Send is the go-ahead to send. Ask them to answer it in the Qalatra inbox.')
+  if (row.requires_human) throw fail(403, 'This question is marked as needing the human; only they can answer it, in the Qalatra inbox.')
+  if (row.status !== 'open') throw fail(409, `Question is ${row.status}; only open questions can be answered`)
+  // A verified ask keeps its identity even if the next call supplies a different path.
+  // Also cover older cards, other connections and aliases on other boxes.
+  const own = row.agent_path === actor?.agent_path
+    || (row.job_id && row.job_id === actor?.job_id)
+    || (row.conversation_id && row.conversation_id === actor?.conversation_id)
+    || (delegate && (delegate.agent_paths?.includes(row.agent_path)
+      || [row.asked_by_delegate, row.agent_name, path.basename(row.agent_path)]
+        .some(name => name?.toLowerCase() === delegate.name.toLowerCase())))
+  if (own) throw fail(403, 'You asked this question; you cannot answer it yourself. The human answers it, or withdraw it with withdraw_question.')
+}
 
 /**
  * An agent answers someone else's open question with words the human gave it in chat. Same
@@ -415,16 +469,10 @@ export function relayAnswer(db, id, { relayer, choices = [], text = null, relaye
   if (words.length > MAX_ANSWER_TEXT) throw fail(400, `relayed_from is ${words.length} characters; the limit is ${MAX_ANSWER_TEXT}`)
   return db.transaction(() => {
     const row = getRow(db, id)
-    if (row.answer_type === 'message_approval') throw fail(403, 'Message approvals are answered by the human only: their Send is the go-ahead to send. Ask them to answer it in the Qalatra inbox.')
-    if (row.requires_human) throw fail(403, 'This question is marked as needing the human; only they can answer it, in the Qalatra inbox.')
-    if (row.status !== 'open') throw fail(409, `Question is ${row.status}; only open questions can be answered`)
-    const sameAgent = row.agent_path === relayer.agent_path
-      || (row.job_id && relayer.job_id && row.job_id === relayer.job_id)
-      || (row.conversation_id && relayer.conversation_id && row.conversation_id === relayer.conversation_id)
-    if (sameAgent) throw fail(403, 'You asked this question; you cannot answer it yourself. The human answers it, or withdraw it with withdraw_question.')
+    checkAgentAnswer(row, relayer)
     const who = String(relayer.agent_name || relayer.agent_path)
-    return answerQuestion(db, row.id, { choices, text, relayed_from: words, answered_by: `${RELAY_PREFIX}${who}`.slice(0, 100) })
-  })()
+    return recordAnswer(db, row, { choices, text, relayed_from: words, answered_by: `${RELAY_PREFIX}${who}`.slice(0, 100) })
+  }).immediate()
 }
 
 /** The agent that relayed an answer, or null when the human answered it themselves. */
@@ -433,13 +481,71 @@ export function relayedBy(q) {
   return typeof by === 'string' && by.startsWith(RELAY_PREFIX) ? by.slice(RELAY_PREFIX.length) || 'an agent' : null
 }
 
+export function delegateBy(q) {
+  const by = q?.answered_by
+  return typeof by === 'string' && by.startsWith(DELEGATE_PREFIX) ? by.slice(DELEGATE_PREFIX.length) || null : null
+}
+
+/** The delegate comes exclusively from the verified request header. Actor ids can only restrict it. */
+export function checkDelegateAnswer(db, id, delegate, actor) {
+  if (!delegate?.token_id || !delegate.name || !delegate.principal) throw fail(403, 'A valid delegate key is required')
+  const row = getRow(db, id)
+  checkAgentAnswer(row, actor, delegate)
+  // Two different jobs or chats can still belong to the same folder. Headers from another
+  // server may name unknown ids here, so a missing local record does not identify the caller.
+  const job = actor?.job_id && db.prepare('SELECT agent_path FROM agent_jobs WHERE id = ?').get(String(actor.job_id))
+  const chat = actor?.conversation_id && conversationRow(db, actor.conversation_id)
+  if (job?.agent_path === row.agent_path || chat?.agent_path === row.agent_path) {
+    throw fail(403, 'You asked this question and cannot answer it yourself.')
+  }
+  return row
+}
+
+export function delegateAnswer(db, id, { delegate, actor, choices = [], text = null, reason } = {}) {
+  return db.transaction(() => {
+    const row = checkDelegateAnswer(db, id, delegate, actor)
+    const why = field(reason, 600, 'reason').body
+    if (!why || why.split(/\r\n?|\n/).length > 2) throw fail(400, 'A reason of one or two lines is required')
+    const q = recordAnswer(db, row, { choices, text, delegate_reason: why, answered_by: DELEGATE_PREFIX + delegate.name })
+    db.prepare(`INSERT INTO question_delegate_answers (question_id, token_id, principal, answered_by, answered_at, answer)
+      VALUES (?, ?, ?, ?, ?, ?)`).run(q.id, delegate.token_id, delegate.principal, q.answered_by, q.answered_at, JSON.stringify(q.answer))
+    return q
+  }).immediate()
+}
+
+/** Owner only. No correction is delivered until the owner supplies a replacement answer. */
+export function overruleQuestion(db, id) {
+  return db.transaction(() => {
+    const row = getRow(db, id)
+    if (row.status !== 'answered' || !delegateBy(row) || !row.prior_answer || row.overruled_at) {
+      throw fail(409, 'Only a current delegate answer can be overruled')
+    }
+    const ts = now()
+    const prior = db.prepare('SELECT delivery_job_id FROM question_delegate_answers WHERE question_id = ?').get(row.id)
+    let deliveredAt = row.delivered_at
+    // A queued turn has not seen the decision yet. Cancel only that delivery, never a running
+    // job or another turn. The scheduler's atomic claim uses the same status check.
+    if (prior.delivery_job_id) {
+      const cancelled = db.prepare(`UPDATE agent_jobs SET status = 'cancelled', result = 'Delegate answer overruled before delivery.',
+        terminated_by = 'user', completed_at = datetime('now') WHERE id = ? AND status = 'queued'`).run(prior.delivery_job_id)
+      if (cancelled.changes) deliveredAt = null
+    }
+    db.prepare('UPDATE question_delegate_answers SET overruled_at = ?, delivered_at = ? WHERE question_id = ?')
+      .run(ts, deliveredAt, row.id)
+    db.prepare(`UPDATE questions SET status = 'open', requires_human = 1, answer = NULL, answered_by = NULL,
+      answered_at = NULL, delivered_at = NULL, revision = revision + 1, updated_at = ? WHERE id = ?`).run(ts, row.id)
+    return getQuestion(db, row.id)
+  }).immediate()
+}
+
 /**
  * Whether answering this question should wake its task. An agent working a task can ask a blocking
  * question and end its run before anyone answers; a chat gets the answer typed back in, and a task
  * gets it as a follow-up job that resumes the asking agent's session. Only for an answered,
  * undelivered, blocking question an agent job asked about its task, while the task is active, has
  * an agent, isn't run by an outside orchestrator (FlightDesk owns its stages), and has no job queued
- * or running (a run still waiting reads the answer with get_answers).
+ * or running (a run still waiting reads the answer with get_answers). If a wake is already acting
+ * on a delegate answer, queue the correction behind that run. The two jobs serialize as usual.
  * Returns { task_id, question } to wake, or { reason } not to.
  */
 export function taskToWake(db, questionId) {
@@ -448,7 +554,9 @@ export function taskToWake(db, questionId) {
   const task = db.prepare('SELECT id, status, agent_path, orchestrator FROM tasks WHERE id = ?').get(q.task_id)
   if (!task || task.status !== 'active' || !task.agent_path) return { reason: 'the task is not active with an agent' }
   if (task.orchestrator) return { reason: `the task is run by ${task.orchestrator}` }
-  if (db.prepare(`SELECT 1 FROM agent_jobs WHERE task_id = ? AND status IN ('queued','running') LIMIT 1`).get(task.id)) {
+  if (db.prepare(`SELECT 1 FROM agent_jobs j WHERE task_id = ? AND status IN ('queued','running')
+      AND NOT EXISTS (SELECT 1 FROM question_delegate_answers d WHERE d.question_id = ?
+        AND d.overruled_at IS NOT NULL AND d.delivery_job_id = j.id) LIMIT 1`).get(task.id, q.id)) {
     return { reason: 'the task has a job queued or running' }
   }
   return { task_id: task.id, question: q }
@@ -490,8 +598,9 @@ export function withdrawQuestion(db, id, { asker = null, reason = null } = {}) {
   if (row.status !== 'open') throw fail(409, `Question is ${row.status}`)
   const ts = now()
   const note = clean(reason, MAX_OPTION_LABEL, 'reason').body
-  db.prepare(`UPDATE questions SET status = 'withdrawn', answer = ?, updated_at = ? WHERE id = ?`)
-    .run(note ? JSON.stringify({ choices: [], labels: [], text: null, withdrawn_reason: note }) : null, ts, row.id)
+  const result = db.prepare(`UPDATE questions SET status = 'withdrawn', answer = ?, updated_at = ? WHERE id = ? AND status = 'open' AND revision = ?`)
+    .run(note ? JSON.stringify({ choices: [], labels: [], text: null, withdrawn_reason: note }) : null, ts, row.id, row.revision)
+  if (!result.changes) throw fail(409, 'Question changed before withdrawal')
   return getQuestion(db, row.id)
 }
 
@@ -538,8 +647,8 @@ export function getAnswers(db, { asker, question_ids = null, include_delivered =
   const rows = db.prepare(`SELECT * FROM questions WHERE ${where.join(' AND ')} ORDER BY answered_at ASC LIMIT ${MAX_LIST}`).all(...args)
   if (ack && rows.length) {
     const ts = now()
-    const mark = db.prepare('UPDATE questions SET delivered_at = COALESCE(delivered_at, ?), updated_at = ? WHERE id = ?')
-    db.transaction(() => { for (const r of rows) mark.run(ts, ts, r.id) })()
+    const mark = db.prepare(`UPDATE questions SET delivered_at = COALESCE(delivered_at, ?), updated_at = ? WHERE id = ? AND revision = ? AND status = 'answered'`)
+    db.transaction(() => { for (const r of rows) mark.run(ts, ts, r.id, r.revision) })()
   }
   const openScope = askerScope(asker)
   const open = db.prepare(`SELECT COUNT(*) AS n FROM questions WHERE agent_path = ? AND status = 'open' AND ${openScope.sql}`).get(asker.agent_path, ...openScope.args).n
@@ -548,6 +657,8 @@ export function getAnswers(db, { asker, question_ids = null, include_delivered =
       const q = hydrate(r)
       return {
         id: q.id, title: q.title, task_id: q.task_id, answer_type: q.answer_type, options: q.options, answer: q.answer, answered_at: q.answered_at,
+        answered_by: q.answered_by,
+        ...(q.revised_by ? { revised_by: q.revised_by } : {}),
         ...(relayedBy(q) ? { relayed_by: relayedBy(q) } : {}),
         ...(q.answer_type === 'message_approval' ? { next: approvalInstruction(q) } : {}),
       }

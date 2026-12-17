@@ -66,7 +66,7 @@ export const toolDefs = [
     inputSchema: {
       type: 'object',
       properties: {
-        query:           { type: 'string', description: 'Search text, e.g. "Monroe billing decision". Optional when date range is provided.' },
+        query:           { type: 'string', description: 'Search text, e.g. "Northwind billing decision". Optional when date range is provided.' },
         date_from:       { type: 'string', description: 'YYYY-MM-DD inclusive lower bound' },
         date_to:         { type: 'string', description: 'YYYY-MM-DD inclusive upper bound' },
         limit:           { type: 'integer', description: 'Default 20, max 100' },

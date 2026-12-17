@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from 'react'
-import { answerQuestion, withdrawQuestion, type Question } from '../../api'
+import { answerQuestion, answerText, delegateBy, overruleQuestion, withdrawQuestion, type Question } from '../../api'
 import AgentAvatar from './AgentAvatar'
 import MessageApprovalCard from './MessageApprovalCard'
 import ChatMarkdown from './ChatMarkdown'
@@ -16,6 +16,7 @@ interface Props {
   /** Hide the agent header (the card already sits on that agent's screen). */
   compact?: boolean
   onChanged?: () => void
+  onOverruled?: (question: Question) => void
   /** Shown as "Open conversation" when the question came from one. */
   onOpenConversation?: () => void
   /** The server the question is on, shown beside the agent's name (All questions). */
@@ -24,12 +25,14 @@ interface Props {
 
 export default function QuestionCard(props: Props) {
   if (props.question.answer_type === 'message_approval' && props.question.message) return <MessageApprovalCard {...props} />
-  return <ChoiceQuestionCard {...props} />
+  return <ChoiceQuestionCard key={props.question.revision} {...props} />
 }
 
-function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours, compact, onChanged, onOpenConversation, server }: Props) {
+function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours, compact, onChanged, onOverruled, onOpenConversation, server }: Props) {
   const recommended = q.recommendation && q.options.some(o => o.id === q.recommendation) ? q.recommendation : null
-  const [picks, setPicks] = useState<string[]>(q.answer_type === 'single_choice' && recommended ? [recommended] : [])
+  const previous = q.answer_history?.[0]
+  const delegate = delegateBy(q)
+  const [picks, setPicks] = useState<string[]>(q.status === 'open' && !previous && q.answer_type === 'single_choice' && recommended ? [recommended] : [])
   const [text, setText] = useState('')
   const [showNote, setShowNote] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -74,6 +77,20 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
     }
   }
 
+  async function overrule() {
+    if (busy) return
+    setBusy(true); setError(null)
+    try {
+      const reopened = await overruleQuestion(q.id)
+      onOverruled?.(reopened)
+      onChanged?.()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const cls = `aw-tile aw-question${open ? '' : ' is-done'}${late ? ' is-late' : open ? ' is-attention' : ''}`
   return (
     <article className={cls} style={{ '--hue': hue } as CSSProperties} aria-label={`Question from ${agentName}`}>
@@ -88,6 +105,14 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
         </div>
       )}
       <h3 className="aw-question-title">{q.title}</h3>
+      {previous && (
+        <div className="aw-decision is-overruled">
+          <strong>You overruled {delegateBy(previous)}</strong>
+          <span>{answerText(previous.answer)}</span>
+          <span className="aw-dim">{previous.answer.delegate_reason}</span>
+          {open && previous.delivered_at && <span>The agent received this answer. Send your correction below.</span>}
+        </div>
+      )}
 
       {open ? (
         <>
@@ -136,7 +161,7 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
           {q.default_if_unanswered && <div className="aw-dim aw-small">If nobody answers: {q.default_if_unanswered}</div>}
           <div className="aw-question-actions">
             <button type="button" className="aw-btn primary" disabled={!canSend || busy} onClick={() => void send()}>
-              {busy ? 'Sending…' : 'Answer'}
+              {busy ? 'Sending…' : previous ? 'Send correction' : 'Answer'}
             </button>
             {q.answer_type !== 'free_text' && !showNote && (
               <button type="button" className="aw-btn ghost" onClick={() => setShowNote(true)}>Add a note</button>
@@ -146,8 +171,19 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
             )}
             <button type="button" className="aw-btn ghost aw-push-right" disabled={busy} onClick={() => void dismiss()}>Dismiss</button>
           </div>
-          {error && <div className="aw-error" role="alert">{error}</div>}
         </>
+      ) : delegate && q.status === 'answered' ? (
+        <div className="aw-decision">
+          <div className="aw-question-actions">
+            <span className="aw-badge">Answered by {delegate}</span>
+            <span className="aw-dim aw-small">{q.delivered_at ? 'Delivered' : 'Waiting for pickup'}</span>
+            <button type="button" className="aw-btn aw-push-right" disabled={busy} onClick={() => void overrule()}>
+              {busy ? 'Reopening…' : 'Overrule'}
+            </button>
+          </div>
+          <strong>{answerText(q.answer)}</strong>
+          <span>{q.answer?.delegate_reason}</span>
+        </div>
       ) : (
         <div className={`aw-answered${q.status === 'withdrawn' ? ' is-withdrawn' : ''}`}>
           {q.status === 'withdrawn'
@@ -158,6 +194,7 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
           )}
         </div>
       )}
+      {error && <div className="aw-error" role="alert">{error}</div>}
     </article>
   )
 }

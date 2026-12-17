@@ -4,13 +4,16 @@
 // Run: node scripts/test-questions.mjs   (needs better-sqlite3 built for the running Node)
 
 import assert from 'node:assert/strict'
+import { createHash, randomBytes } from 'node:crypto'
 import Database from 'better-sqlite3'
 import {
   ensureQuestionSchema, resolveQuestionAsker, askQuestion, listQuestions, getQuestion,
   countOpenQuestions, answerQuestion, withdrawQuestion, getAnswers, taskToWake, relayAnswer,
+  delegateAnswer, delegateBy, overruleQuestion,
 } from '../server/questions.js'
 import { answerDeliveryMessage } from '../server/conversations.js'
 import { callerFromHeaders, withCaller } from '../mcp/caller.js'
+import { delegateVerifier } from '../mcp/delegates.js'
 
 function freshDb() {
   const db = new Database(':memory:')
@@ -37,8 +40,8 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
     ['/w/flightdesk-pm', 'FlightDesk PM', 1, 't1', 'sess-job'])
   throwsStatus(() => resolveQuestionAsker(db, { job_id: 'nope' }), 403)
 
-  const viaCwd = resolveQuestionAsker(db, { agent: '/w/monroe-ops/', session_id: 's1' })
-  assert.deepEqual([viaCwd.agent_path, viaCwd.agent_name, viaCwd.verified, viaCwd.session_id], ['/w/monroe-ops', 'monroe-ops', 0, 's1'])
+  const viaCwd = resolveQuestionAsker(db, { agent: '/w/northwind-ops/', session_id: 's1' })
+  assert.deepEqual([viaCwd.agent_path, viaCwd.agent_name, viaCwd.verified, viaCwd.session_id], ['/w/northwind-ops', 'northwind-ops', 0, 's1'])
   throwsStatus(() => resolveQuestionAsker(db, {}), 400, /job_id .* or agent/)
   throwsStatus(() => resolveQuestionAsker(db, { agent: 'relative/dir' }), 400, /absolute/)
 }
@@ -55,7 +58,7 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   throwsStatus(() => askQuestion(db, { asker, title: 'x', task_id: 'missing' }), 404)
 
   const q = askQuestion(db, {
-    asker, title: 'Ship PIR-12 before PIR-9?', context: 'Both touch billing.',
+    asker, title: 'Ship DEMO-12 before DEMO-9?', context: 'Both touch billing.',
     answer_type: 'single_choice', options: ['Ship 12 first', { id: 'wait', label: 'Wait for 9', description: 'Slips a day' }],
     recommendation: 'ship 12 first', default_if_unanswered: 'Ship 12 first', blocking: true,
   })
@@ -66,10 +69,10 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   assert.equal(q.verified, true)
 
   // Text is stored as written: paths, ids and links stay usable (the agent already has them).
-  const specPath = '/Users/justinhandley/IdeaProjects/projects/qalatra/specs/2026-12-14-codex-conversation-resume-after-crash.md'
-  const s = askQuestion(db, { asker, title: 'Read the spec?', context: `Spec: ${specPath}\nSession 01a26f46-9fb8-79b3-8c66-c86318d3fbd6\nAPI_TOKEN=supersecretvalue`, answer_type: 'single_choice', options: [{ label: `Open ${specPath}` }, { label: 'Later' }] })
+  const specPath = '/Users/morgan/Projects/portal/specs/session-resume.md'
+  const s = askQuestion(db, { asker, title: 'Read the spec?', context: `Spec: ${specPath}\nSession 0199eee1-0000-7000-8000-000000000001\nAPI_TOKEN=supersecretvalue`, answer_type: 'single_choice', options: [{ label: `Open ${specPath}` }, { label: 'Later' }] })
   assert.ok(getQuestion(db, s.id).context.includes(specPath), 'an absolute path survives')
-  assert.ok(getQuestion(db, s.id).context.includes('01a26f46-9fb8-79b3-8c66-c86318d3fbd6'))
+  assert.ok(getQuestion(db, s.id).context.includes('0199eee1-0000-7000-8000-000000000001'))
   assert.ok(getQuestion(db, s.id).context.includes('supersecretvalue'), 'no redaction in the local inbox')
   assert.equal(getQuestion(db, s.id).options[0].label, `Open ${specPath}`)
   assert.equal(s.redacted_count, 0)
@@ -122,12 +125,12 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
 // 2026-12-08: chat B's get_answers took every answer chat A was owed).
 {
   const db = freshDb()
-  const chatA = resolveQuestionAsker(db, { agent: '/w/wisp', conversation_id: 'conv-a' })
-  const chatB = resolveQuestionAsker(db, { agent: '/w/wisp', conversation_id: 'conv-b' })
+  const chatA = resolveQuestionAsker(db, { agent: '/w/nova', conversation_id: 'conv-a' })
+  const chatB = resolveQuestionAsker(db, { agent: '/w/nova', conversation_id: 'conv-b' })
   const qa1 = askQuestion(db, { asker: chatA, title: 'A one' })
   const qa2 = askQuestion(db, { asker: chatA, title: 'A two' })
   const qb = askQuestion(db, { asker: chatB, title: 'B one' })
-  const loose = askQuestion(db, { asker: resolveQuestionAsker(db, { agent: '/w/wisp' }), title: 'asked from a plain terminal' })
+  const loose = askQuestion(db, { asker: resolveQuestionAsker(db, { agent: '/w/nova' }), title: 'asked from a plain terminal' })
   for (const q of [qa1, qa2, qb, loose]) answerQuestion(db, q.id, { text: 'yes' })
 
   // Chat B, even passing a session id that matches nothing recorded, gets only its own + the unowned one.
@@ -137,14 +140,14 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   assert.deepEqual(getAnswers(db, { asker: chatA }).answers.map(a => a.id), [qa1.id, qa2.id])
   // A terminal Qalatra did not start (no conversation, no session) never takes a chat's answers.
   const db2 = freshDb()
-  const c = resolveQuestionAsker(db2, { agent: '/w/wisp', conversation_id: 'conv-c' })
+  const c = resolveQuestionAsker(db2, { agent: '/w/nova', conversation_id: 'conv-c' })
   const cq = askQuestion(db2, { asker: c, title: 'C' })
   answerQuestion(db2, cq.id, { text: 'ok' })
-  assert.equal(getAnswers(db2, { asker: resolveQuestionAsker(db2, { agent: '/w/wisp' }) }).answers.length, 0)
-  assert.equal(getAnswers(db2, { asker: resolveQuestionAsker(db2, { agent: '/w/wisp', session_id: 'other' }) }).answers.length, 0)
+  assert.equal(getAnswers(db2, { asker: resolveQuestionAsker(db2, { agent: '/w/nova' }) }).answers.length, 0)
+  assert.equal(getAnswers(db2, { asker: resolveQuestionAsker(db2, { agent: '/w/nova', session_id: 'other' }) }).answers.length, 0)
   // Still open counts are per chat too.
   const open = askQuestion(db2, { asker: c, title: 'C open' })
-  assert.equal(getAnswers(db2, { asker: resolveQuestionAsker(db2, { agent: '/w/wisp', conversation_id: 'conv-d' }) }).still_open, 0)
+  assert.equal(getAnswers(db2, { asker: resolveQuestionAsker(db2, { agent: '/w/nova', conversation_id: 'conv-d' }) }).still_open, 0)
   assert.equal(getAnswers(db2, { asker: c }).still_open, 1, `open: ${open.id}`)
 }
 
@@ -193,11 +196,11 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
 // ── Message approvals ────────────────────────────────────────────────────────
 {
   const db = freshDb()
-  const a = resolveQuestionAsker(db, { agent: '/w/wisp', session_id: 's1' })
+  const a = resolveQuestionAsker(db, { agent: '/w/nova', session_id: 's1' })
   const other = resolveQuestionAsker(db, { agent: '/w/other' })
   const message = {
-    channel: 'slack', channel_label: '#expand-release',
-    thread: [{ from: 'Marco', at: '10:48', text: 'Is the subtitle fix in this build?' }],
+    channel: 'slack', channel_label: '#release-qa',
+    thread: [{ from: 'Casey', at: '10:48', text: 'Is the search fix in this build?' }],
     draft: { body: 'Yes, it is on staging now.' },
   }
   throwsStatus(() => askQuestion(db, { asker: a, title: 'x', answer_type: 'message_approval' }), 400, /need a message/)
@@ -206,11 +209,11 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   throwsStatus(() => askQuestion(db, { asker: a, title: 'x', message: { ...message, thread: Array(11).fill({ from: 'a', text: 'b' }) } }), 400, /at most 10/)
 
   // `message` alone makes it an approval, with the fixed answers and a safe default.
-  const q = askQuestion(db, { asker: a, title: 'Answer Marco', message })
+  const q = askQuestion(db, { asker: a, title: 'Answer Casey', message })
   assert.equal(q.answer_type, 'message_approval')
   assert.deepEqual(q.options.map(o => o.id), ['send', 'send_edited', 'revise', 'dont_send'])
   assert.equal(q.default_if_unanswered, 'Nothing is sent.')
-  assert.equal(q.message.thread[0].from, 'Marco')
+  assert.equal(q.message.thread[0].from, 'Casey')
   assert.equal(q.message.draft.body, 'Yes, it is on staging now.')
   assert.equal(q.revision, 1)
 
@@ -226,7 +229,7 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   assert.match(back.answers[0].next, new RegExp(`replaces="${q.id}"`))
   assert.match(answerDeliveryMessage(sentBack), /What to change: Shorter, no promises/)
   throwsStatus(() => askQuestion(db, { asker: other, title: 'x', message, replaces: q.id }), 403)
-  const v2 = askQuestion(db, { asker: a, title: 'Answer Marco (shorter)', message: { ...message, draft: { body: 'On staging now.' } }, replaces: q.id })
+  const v2 = askQuestion(db, { asker: a, title: 'Answer Casey (shorter)', message: { ...message, draft: { body: 'On staging now.' } }, replaces: q.id })
   assert.equal(v2.id, q.id)
   assert.equal(v2.status, 'open')
   assert.equal(v2.answer, null)
@@ -239,7 +242,7 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   const edited = answerQuestion(db, q.id, { choices: ['send_edited'], text: 'On staging now <3, will confirm.' })
   assert.equal(edited.answer.message_text, 'On staging now <3, will confirm.')
   const delivery = answerDeliveryMessage(edited)
-  assert.match(delivery, /^Answer to your question “Answer Marco \(shorter\)” \(question [^)]+\): Send my edited version\. /)
+  assert.match(delivery, /^Answer to your question “Answer Casey \(shorter\)” \(question [^)]+\): Send my edited version\. /)
   assert.match(delivery, /<message_text>\nOn staging now <3, will confirm\.\n<\/message_text>$/)
   // An approval that was sent can't be redrafted.
   throwsStatus(() => askQuestion(db, { asker: a, title: 'x', message, replaces: q.id }), 409)
@@ -263,27 +266,27 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   assert.deepEqual(callerFromHeaders(req({ 'x-qalatra-conversation-id': 'a b; drop', 'x-qalatra-job-id': 'x'.repeat(129) })), { conversation_id: null, job_id: null })
   assert.deepEqual(callerFromHeaders(req({})), { conversation_id: null, job_id: null })
 
-  assert.deepEqual(withCaller({ agent: '/w/wisp', conversation_id: 'conv-b' }, { conversation_id: 'conv-a', job_id: null }),
-    { agent: '/w/wisp', conversation_id: 'conv-a' })
-  assert.deepEqual(withCaller({ agent: '/w/wisp' }, {}), { agent: '/w/wisp' })
+  assert.deepEqual(withCaller({ agent: '/w/nova', conversation_id: 'conv-b' }, { conversation_id: 'conv-a', job_id: null }),
+    { agent: '/w/nova', conversation_id: 'conv-a' })
+  assert.deepEqual(withCaller({ agent: '/w/nova' }, {}), { agent: '/w/nova' })
 
   // A chat on this server needs nothing but its conversation id: the folder comes from the chat.
   const db = freshDb()
   db.exec(`CREATE TABLE conversations (id TEXT PRIMARY KEY, agent_path TEXT NOT NULL, session_id TEXT NOT NULL)`)
-  db.prepare(`INSERT INTO conversations VALUES ('conv-a', '/w/wisp', 'sess-a')`).run()
+  db.prepare(`INSERT INTO conversations VALUES ('conv-a', '/w/nova', 'sess-a')`).run()
   const a = resolveQuestionAsker(db, { conversation_id: 'conv-a' })
-  assert.deepEqual([a.agent_path, a.conversation_id, a.session_id, a.verified], ['/w/wisp', 'conv-a', 'sess-a', 0])
-  assert.equal(resolveQuestionAsker(db, { agent: '/w/somewhere-else', conversation_id: 'conv-a' }).agent_path, '/w/wisp')
+  assert.deepEqual([a.agent_path, a.conversation_id, a.session_id, a.verified], ['/w/nova', 'conv-a', 'sess-a', 0])
+  assert.equal(resolveQuestionAsker(db, { agent: '/w/somewhere-else', conversation_id: 'conv-a' }).agent_path, '/w/nova')
   // An id this server doesn't know still needs a folder.
   throwsStatus(() => resolveQuestionAsker(db, { conversation_id: 'conv-elsewhere' }), 400)
-  assert.equal(resolveQuestionAsker(db, { agent: '/w/wisp', conversation_id: 'conv-elsewhere' }).conversation_id, 'conv-elsewhere')
+  assert.equal(resolveQuestionAsker(db, { agent: '/w/nova', conversation_id: 'conv-elsewhere' }).conversation_id, 'conv-elsewhere')
   // Without a conversations table (an old database) it falls back the same way.
   throwsStatus(() => resolveQuestionAsker(freshDb(), { conversation_id: 'conv-a' }), 400)
 
   // The answer to a question asked with the header goes only to that chat.
   const q = askQuestion(db, { asker: a, title: 'Which tag?' })
   answerQuestion(db, q.id, { text: 'v2' })
-  const other = resolveQuestionAsker(db, withCaller({ agent: '/w/wisp', conversation_id: 'conv-a' }, { conversation_id: 'conv-b' }))
+  const other = resolveQuestionAsker(db, withCaller({ agent: '/w/nova', conversation_id: 'conv-a' }, { conversation_id: 'conv-b' }))
   assert.equal(getAnswers(db, { asker: other }).answers.length, 0)
   assert.equal(getAnswers(db, { asker: resolveQuestionAsker(db, withCaller({}, { conversation_id: 'conv-a' })) }).answers.length, 1)
 }
@@ -297,8 +300,8 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
     CREATE TABLE agent_jobs (id TEXT PRIMARY KEY, agent_path TEXT NOT NULL, status TEXT NOT NULL, task_id TEXT, session_id TEXT);
   `)
   ensureQuestionSchema(db)
-  db.prepare(`INSERT INTO tasks VALUES ('t1', 'Draft follow-up', 'active', '/w/shi', NULL)`).run()
-  db.prepare(`INSERT INTO agent_jobs VALUES ('job1', '/w/shi', 'running', 't1', 'sess-1')`).run()
+  db.prepare(`INSERT INTO tasks VALUES ('t1', 'Draft follow-up', 'active', '/w/ivy', NULL)`).run()
+  db.prepare(`INSERT INTO agent_jobs VALUES ('job1', '/w/ivy', 'running', 't1', 'sess-1')`).run()
   const asker = resolveQuestionAsker(db, { job_id: 'job1' })
   const ask = (extra = {}) => askQuestion(db, { asker, title: 'Send it?', answer_type: 'single_choice', options: ['Yes', 'No'], ...extra })
 
@@ -322,13 +325,13 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   assert.ok(taskToWake(db, q3.id).reason)
 
   // Asked by a person or a session without a job: no task run to resume.
-  const human = askQuestion(db, { asker: resolveQuestionAsker(db, { agent: '/w/shi', session_id: 's9' }), title: 'Pick', answer_type: 'free_text', task_id: 't1' })
+  const human = askQuestion(db, { asker: resolveQuestionAsker(db, { agent: '/w/ivy', session_id: 's9' }), title: 'Pick', answer_type: 'free_text', task_id: 't1' })
   answerQuestion(db, human.id, { text: 'ok' })
   assert.ok(taskToWake(db, human.id).reason)
 
   // Finished, agentless and orchestrated tasks are left alone.
   for (const [col, val, re] of [['status', 'done', /not active/], ['agent_path', null, /not active/], ['orchestrator', 'flightdesk', /run by flightdesk/]]) {
-    db.prepare(`UPDATE tasks SET status = 'active', agent_path = '/w/shi', orchestrator = NULL`).run()
+    db.prepare(`UPDATE tasks SET status = 'active', agent_path = '/w/ivy', orchestrator = NULL`).run()
     db.prepare(`UPDATE tasks SET ${col} = ?`).run(val)
     const q = ask(); answerQuestion(db, q.id, { choices: ['Yes'] })
     assert.match(taskToWake(db, q.id).reason, re)
@@ -344,63 +347,133 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
     CREATE TABLE agent_jobs (id TEXT PRIMARY KEY, agent_path TEXT NOT NULL, status TEXT NOT NULL, task_id TEXT, session_id TEXT);
   `)
   ensureQuestionSchema(db)
-  db.prepare(`INSERT INTO agents VALUES ('/w/wisp', 'Wisp'), ('/home/me/shi', 'Shi')`).run()
-  db.prepare(`INSERT INTO tasks VALUES ('t1', 'Tidy Asana', 'active', '/w/wisp', NULL)`).run()
-  db.prepare(`INSERT INTO agent_jobs VALUES ('job1', '/w/wisp', 'running', 't1', 'sess-1')`).run()
-  const wisp = resolveQuestionAsker(db, { job_id: 'job1' })
-  const shi = resolveQuestionAsker(db, { agent: '/home/me/shi' })
+  db.prepare(`INSERT INTO agents VALUES ('/w/nova', 'Nova'), ('/home/me/ivy', 'Ivy')`).run()
+  db.prepare(`INSERT INTO tasks VALUES ('t1', 'Tidy Asana', 'active', '/w/nova', NULL)`).run()
+  db.prepare(`INSERT INTO agent_jobs VALUES ('job1', '/w/nova', 'running', 't1', 'sess-1')`).run()
+  const nova = resolveQuestionAsker(db, { job_id: 'job1' })
+  const ivy = resolveQuestionAsker(db, { agent: '/home/me/ivy' })
   const said = '1: approve … 2: yes … 3: clear the assignee'
-  const choice = () => askQuestion(db, { asker: wisp, title: 'Approve the cleanup?', answer_type: 'single_choice', options: [{ id: 'a', label: 'Approve' }, { id: 'b', label: 'Hold' }], task_id: 't1' })
+  const choice = () => askQuestion(db, { asker: nova, title: 'Approve the cleanup?', answer_type: 'single_choice', options: [{ id: 'a', label: 'Approve' }, { id: 'b', label: 'Hold' }], task_id: 't1' })
 
   // A choice relayed after the asking run ended: answered in the human's name, task woken, asker gets it.
   const q = choice()
   db.prepare(`UPDATE agent_jobs SET status = 'done'`).run()
-  const answered = relayAnswer(db, q.id, { relayer: shi, choices: ['a'], text: 'go ahead', relayed_from: `  ${said} ` })
+  const answered = relayAnswer(db, q.id, { relayer: ivy, choices: ['a'], text: 'go ahead', relayed_from: `  ${said} ` })
   assert.equal(answered.status, 'answered')
-  assert.equal(answered.answered_by, 'relay:Shi')
+  assert.equal(answered.answered_by, 'relay:Ivy')
   assert.deepEqual([answered.answer.choices, answered.answer.labels, answered.answer.text, answered.answer.relayed_from], [['a'], ['Approve'], 'go ahead', said])
   const wake = taskToWake(db, q.id)
   assert.equal(wake.task_id, 't1')
-  assert.match(answerDeliveryMessage(wake.question), /Approve — go ahead[\s\S]*Relayed by Shi for the human, who said: “1: approve/)
-  const got = getAnswers(db, { asker: wisp })
+  assert.match(answerDeliveryMessage(wake.question), /Approve — go ahead[\s\S]*Relayed by Ivy for the human, who said: “1: approve/)
+  const got = getAnswers(db, { asker: nova })
   assert.equal(got.answers.length, 1)
-  assert.equal(got.answers[0].relayed_by, 'Shi')
+  assert.equal(got.answers[0].relayed_by, 'Ivy')
   assert.equal(got.answers[0].answer.relayed_from, said)
   // The owner's own answers carry neither.
   const own = choice(); answerQuestion(db, own.id, { choices: ['b'] })
-  const ownGot = getAnswers(db, { asker: wisp }).answers.find(a => a.id === own.id)
+  const ownGot = getAnswers(db, { asker: nova }).answers.find(a => a.id === own.id)
   assert.equal(ownGot.relayed_by, undefined); assert.equal(ownGot.answer.relayed_from, undefined)
   assert.equal(getQuestion(db, own.id).answered_by, 'human')
 
   // The human's words are required, and the answer itself is still validated.
-  throwsStatus(() => relayAnswer(db, choice().id, { relayer: shi, choices: ['a'], relayed_from: '  ' }), 400, /relayed_from/)
-  throwsStatus(() => relayAnswer(db, choice().id, { relayer: shi, choices: ['z'], relayed_from: said }), 400, /not one of/)
+  throwsStatus(() => relayAnswer(db, choice().id, { relayer: ivy, choices: ['a'], relayed_from: '  ' }), 400, /relayed_from/)
+  throwsStatus(() => relayAnswer(db, choice().id, { relayer: ivy, choices: ['z'], relayed_from: said }), 400, /not one of/)
   throwsStatus(() => relayAnswer(db, choice().id, { relayer: null, choices: ['a'], relayed_from: said }), 400, /Identify/)
 
   // A message approval is the human's go-ahead to send: never relayed, stays open.
-  const approval = askQuestion(db, { asker: wisp, title: 'Reply to Marco?', message: { channel: 'email', draft: { body: 'Sounds good.' } } })
-  throwsStatus(() => relayAnswer(db, approval.id, { relayer: shi, choices: ['send'], relayed_from: 'send it' }), 403, /Message approvals/)
+  const approval = askQuestion(db, { asker: nova, title: 'Reply to Casey?', message: { channel: 'email', draft: { body: 'Sounds good.' } } })
+  throwsStatus(() => relayAnswer(db, approval.id, { relayer: ivy, choices: ['send'], relayed_from: 'send it' }), 403, /Message approvals/)
   assert.equal(getQuestion(db, approval.id).status, 'open')
 
   // Marked as needing the human: refused, stays open.
-  const gated = askQuestion(db, { asker: wisp, title: 'Run the deploy?', answer_type: 'single_choice', options: ['Yes', 'No'], requires_human: true })
+  const gated = askQuestion(db, { asker: nova, title: 'Run the deploy?', answer_type: 'single_choice', options: ['Yes', 'No'], requires_human: true })
   assert.equal(gated.requires_human, true)
   assert.equal(choice().requires_human, false)
-  throwsStatus(() => relayAnswer(db, gated.id, { relayer: shi, choices: ['Yes'], relayed_from: 'yes' }), 403, /needing the human/)
+  throwsStatus(() => relayAnswer(db, gated.id, { relayer: ivy, choices: ['Yes'], relayed_from: 'yes' }), 403, /needing the human/)
   assert.equal(getQuestion(db, gated.id).status, 'open')
 
   // Your own question: refused, by folder or by job.
   const mine = choice()
-  throwsStatus(() => relayAnswer(db, mine.id, { relayer: resolveQuestionAsker(db, { agent: '/w/wisp' }), choices: ['a'], relayed_from: said }), 403, /asked this question/)
-  throwsStatus(() => relayAnswer(db, mine.id, { relayer: { ...shi, job_id: 'job1' }, choices: ['a'], relayed_from: said }), 403, /asked this question/)
+  throwsStatus(() => relayAnswer(db, mine.id, { relayer: resolveQuestionAsker(db, { agent: '/w/nova' }), choices: ['a'], relayed_from: said }), 403, /asked this question/)
+  throwsStatus(() => relayAnswer(db, mine.id, { relayer: { ...ivy, job_id: 'job1' }, choices: ['a'], relayed_from: said }), 403, /asked this question/)
   assert.equal(getQuestion(db, mine.id).status, 'open')
 
   // Already answered (or withdrawn): refused, the answer unchanged.
-  throwsStatus(() => relayAnswer(db, q.id, { relayer: shi, choices: ['b'], relayed_from: 'actually hold' }), 409, /answered/)
+  throwsStatus(() => relayAnswer(db, q.id, { relayer: ivy, choices: ['b'], relayed_from: 'actually hold' }), 409, /answered/)
   assert.deepEqual(getQuestion(db, q.id).answer.choices, ['a'])
   const gone = choice(); withdrawQuestion(db, gone.id, {})
-  throwsStatus(() => relayAnswer(db, gone.id, { relayer: shi, choices: ['a'], relayed_from: said }), 409, /withdrawn/)
-  throwsStatus(() => relayAnswer(db, 'nope', { relayer: shi, choices: ['a'], relayed_from: said }), 404)
+  throwsStatus(() => relayAnswer(db, gone.id, { relayer: ivy, choices: ['a'], relayed_from: said }), 409, /withdrawn/)
+  throwsStatus(() => relayAnswer(db, 'nope', { relayer: ivy, choices: ['a'], relayed_from: said }), 404)
+}
+
+// Delegate authority, durable history and the exact attribution read by the human-only approval hook.
+{
+  const db = freshDb()
+  const key = randomBytes(32).toString('base64url')
+  const entry = { name: 'Ivy', principal: 'Morgan', sha256: createHash('sha256').update(key).digest('hex'), agent_paths: ['/work/coordinator'] }
+  const otherKey = randomBytes(32).toString('base64url')
+  const other = { name: 'Nova', principal: 'Casey', sha256: createHash('sha256').update(otherKey).digest('hex') }
+  const verify = delegateVerifier(JSON.stringify([entry, other]))
+  assert.equal(delegateVerifier('')(key), null)
+  assert.equal(verify(''), null)
+  assert.equal(verify(key + ',' + key), null)
+  assert.equal(verify(entry.sha256), null)
+  const delegate = verify(key)
+  const asker = resolveQuestionAsker(db, { agent: '/w/flightdesk-pm' })
+  const ask = (extra = {}) => askQuestion(db, { asker, title: 'Start?', answer_type: 'single_choice', options: ['Approve', 'Wait'], ...extra })
+  const decide = (q, extra = {}) => delegateAnswer(db, q.id, { delegate, choices: ['Approve'], reason: 'Ready.', ...extra })
+  const q = ask()
+  throwsStatus(() => decide(q, { delegate: null }), 403)
+  throwsStatus(() => decide(q, { actor: { job_id: 'job1' } }), 403)
+  throwsStatus(() => decide(ask({ asker: resolveQuestionAsker(db, { agent: '/work/coordinator' }) })), 403)
+  throwsStatus(() => decide(ask({ requires_human: true })), 403)
+  throwsStatus(() => decide(ask({ answer_type: 'message_approval', message: { draft: { body: 'Hi.' } } })), 403)
+  const gone = ask()
+  withdrawQuestion(db, gone.id)
+  throwsStatus(() => decide(gone), 409)
+
+  // A failed audit insert rolls the answer back too.
+  db.exec(`CREATE TRIGGER block_audit BEFORE INSERT ON question_delegate_answers BEGIN SELECT RAISE(ABORT, 'audit failed'); END`)
+  assert.throws(() => decide(q), /audit failed/)
+  assert.equal(getQuestion(db, q.id).status, 'open')
+  db.exec('DROP TRIGGER block_audit')
+
+  const decided = decide(q)
+  assert.equal(delegateBy(decided), 'Ivy')
+  assert.equal(decided.answered_by, 'delegate:Ivy')
+  assert.deepEqual(decided.answer.labels, ['Approve'])
+  const authoritative = () => db.prepare(`SELECT id FROM questions WHERE id = ? AND status = 'answered' AND answered_by = 'human'`).get(q.id)
+  assert.equal(authoritative(), undefined)
+  assert.equal(listQuestions(db, { status: 'all', decided_by: 'Ivy', decided_before: decided.answered_at }).length, 0)
+  assert.equal(listQuestions(db, { status: 'all', decided_by: 'Ivy', decided_from: decided.answered_at }).length, 1)
+  const reopened = overruleQuestion(db, q.id)
+  assert.equal(reopened.answer_history[0].delivered_at, null)
+  assert.equal(reopened.answered_by, null)
+  assert.equal(authoritative(), undefined)
+  throwsStatus(() => overruleQuestion(db, q.id), 409)
+  throwsStatus(() => relayAnswer(db, q.id, { relayer: { agent_path: '/w/other' }, choices: ['a'], relayed_from: 'yes' }), 403)
+  answerQuestion(db, q.id, { choices: ['Wait'] })
+  const answers = getAnswers(db, { asker }).answers
+  assert.equal(answers.length, 1)
+  assert.equal(answers[0].revised_by, 'human')
+  assert.deepEqual(answers[0].answer.labels, ['Wait'])
+  assert.equal(authoritative().id, q.id)
+  const free = ask({ answer_type: 'free_text', options: [] })
+  assert.equal(decide(free, { choices: [], text: 'Use the brief.' }).answer.text, 'Use the brief.')
+
+  // Two keys on one instance must give separate card labels, filters and audit records.
+  const another = ask()
+  const nova = verify(otherKey)
+  assert.equal(delegateBy(decide(another, { delegate: nova })), 'Nova')
+  assert.deepEqual(listQuestions(db, { status: 'all', decided_by: 'Nova' }).map(row => row.id), [another.id])
+  const audit = db.prepare('SELECT principal, answered_by, token_id FROM question_delegate_answers WHERE question_id = ?')
+  for (const [id, config] of [[free.id, entry], [another.id, other]]) {
+    assert.deepEqual(audit.get(id), {
+      principal: config.principal, answered_by: 'delegate:' + config.name, token_id: config.sha256.slice(0, 16),
+    })
+  }
+  throwsStatus(() => decide(ask({ requires_human: true }), { delegate: nova }), 403)
+  throwsStatus(() => decide(ask({ answer_type: 'message_approval', message: { draft: { body: 'Hi.' } } }), { delegate: nova }), 403)
 }
 
 console.log('test-questions: all passed')

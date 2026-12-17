@@ -8,9 +8,9 @@ Use two separate Cloudflare channels:
 
 | Channel | Example hostnames | Cloudflare Access | Auth owner |
 |---|---|---:|---|
-| Operator access | `agent-test.qalatra.com`, `desktop-test.qalatra.com` | On | Cloudflare Access + SSH keys |
-| Qalatra API | `api-test.qalatra.com` | Off | Qalatra bearer tokens |
-| Qalatra MCP | `mcp-test.qalatra.com` | Off | Qalatra bearer tokens (requires `QALATRA_MCP_AUTH=required`) |
+| Operator access | `agent-test.example.com`, `desktop-test.example.com` | On | Cloudflare Access + SSH keys |
+| Qalatra API | `api-test.example.com` | Off | Qalatra bearer tokens |
+| Qalatra MCP | `mcp-test.example.com` | Off | Qalatra bearer tokens (requires `QALATRA_MCP_AUTH=required`) |
 
 Do not add the Qalatra API or MCP hostnames to the operator Access app. Clients expect JSON/MCP responses from Qalatra and cannot handle a Cloudflare email/login wall.
 
@@ -35,12 +35,12 @@ The bootstrap script can install `git`, `curl`, and Node.js 22 on Debian/Ubuntu 
 Set the API hostname, then run the bootstrap script:
 
 ```bash
-export QALATRA_TUNNEL_HOSTNAME=api-test.qalatra.com
+export QALATRA_TUNNEL_HOSTNAME=api-test.example.com
 
 curl -fsSL https://raw.githubusercontent.com/pirateandfox/qalatra/develop/scripts/bootstrap-linux-server.sh | bash
 ```
 
-Replace `api-test.qalatra.com` with the hostname for this machine.
+Replace `api-test.example.com` with the hostname for this machine.
 
 The bootstrap script:
 
@@ -67,7 +67,7 @@ If you want to install the server first and add the tunnel later:
 curl -fsSL https://raw.githubusercontent.com/pirateandfox/qalatra/develop/scripts/bootstrap-linux-server.sh | bash
 
 cd ~/qalatra
-QALATRA_TUNNEL_HOSTNAME=api-test.qalatra.com ./scripts/install-cloudflare-tunnel.sh
+QALATRA_TUNNEL_HOSTNAME=api-test.example.com ./scripts/install-cloudflare-tunnel.sh
 ```
 
 ## Reboot Survival
@@ -215,7 +215,7 @@ Run the remote API test from the Linux server or another machine:
 ```bash
 curl -fsS \
   -H "Authorization: Bearer $TOKEN" \
-  https://api-test.qalatra.com/api/instance
+  https://api-test.example.com/api/instance
 ```
 
 Expected response:
@@ -231,7 +231,7 @@ On your desktop Electron app:
 ```text
 Settings -> Instances -> Add Server
 
-URL:   https://api-test.qalatra.com
+URL:   https://api-test.example.com
 Token: contents of ~/.local/share/qalatra/db/admin-token.txt from the Linux server
 ```
 
@@ -285,7 +285,7 @@ Expected response when the tools app is reachable:
 {"ok":true,"available":true,"target":"http://127.0.0.1:8080","statusCode":200}
 ```
 
-A public Cloudflare hostname for the same tools app, such as `tools-shi.qalatra.com`, remains optional. It is useful when you are away from a machine with Qalatra Desktop. It is not required for the in-app Box Web sidebar, which uses the existing authenticated Qalatra API connection.
+A public Cloudflare hostname for the same tools app, such as `tools-node.example.com`, remains optional. It is useful when you are away from a machine with Qalatra Desktop. It is not required for the in-app Box Web sidebar, which uses the existing authenticated Qalatra API connection.
 
 ## MCP Setup
 
@@ -346,9 +346,9 @@ systemctl --user restart qalatra-server.service
 
 ```yaml
 ingress:
-  - hostname: api-test.qalatra.com
+  - hostname: api-test.example.com
     service: http://127.0.0.1:3456
-  - hostname: mcp-test.qalatra.com
+  - hostname: mcp-test.example.com
     service: http://127.0.0.1:3457
   - service: http_status:404
 ```
@@ -362,11 +362,11 @@ Restart the tunnel: `systemctl --user restart qalatra-cloudflared.service`
 ```json
 {
   "mcpServers": {
-    "qalatra-shi": {
+    "qalatra-node": {
       "command": "npx",
       "args": [
         "-y", "mcp-remote",
-        "https://mcp-test.qalatra.com/mcp",
+        "https://mcp-test.example.com/mcp",
         "--header", "Authorization: Bearer ${QALATRA_MCP_TOKEN}"
       ]
     }
@@ -390,7 +390,7 @@ Tunnel returns `404`:
 ```bash
 cat ~/.config/qalatra/cloudflared/config.yml
 cloudflared tunnel info qalatra-api
-dig +short CNAME api-test.qalatra.com
+dig +short CNAME api-test.example.com
 ```
 
 The DNS route should point to the `qalatra-api` tunnel UUID. The installer uses `cloudflared tunnel route dns --overwrite-dns` to prevent an existing operator tunnel route from capturing the API hostname.

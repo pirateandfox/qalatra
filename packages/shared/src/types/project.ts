@@ -36,6 +36,7 @@ export interface AgentRecord {
 
 /** Agent definition as discovered on disk / normalized for the UI. */
 export interface Agent {
+  taskRuntime?: string
   name: string
   context: string | null
   project: string | null

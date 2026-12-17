@@ -3,11 +3,13 @@
 // asks a blocking question about its task and its run ends; another agent relays the human's answer
 // over MCP. The answer is recorded in the human's name with their words, and the server (reached over
 // the MCP child's IPC) wakes the task with a follow-up job, exactly as the owner's own answer does.
-// A message approval is refused over the same path and stays open.
+// Also exercises signed-in delegate decisions, gate refusals, audit and owner corrections.
 //
 // Run: node scripts/test-question-relay-e2e.mjs   (Electron's Node on a Mac, like the other tests)
 
 import { spawn } from 'child_process'
+import { createHash, randomBytes } from 'node:crypto'
+import assert from 'node:assert/strict'
 import fs from 'fs'
 import net from 'net'
 import os from 'os'
@@ -29,13 +31,16 @@ function freePort() {
 async function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qalatra-relay-e2e-'))
   const dataDir = path.join(tmp, 'data')
-  const agentDir = path.join(tmp, 'agents', 'wisp')
+  const agentDir = path.join(tmp, 'agents', 'nova')
   fs.mkdirSync(dataDir, { recursive: true })
   fs.mkdirSync(agentDir, { recursive: true })
+  fs.mkdirSync(path.join(tmp, '.claude-work', 'projects'), { recursive: true })
   // The woken job only needs to exist; a command that does nothing keeps the run harmless.
-  fs.writeFileSync(path.join(agentDir, 'agent.config'), JSON.stringify({ name: 'Wisp', runtime: 'raw', command: ['/usr/bin/true'] }))
+  fs.writeFileSync(path.join(agentDir, 'agent.config'), JSON.stringify({ name: 'Nova', runtime: 'raw', command: ['/usr/bin/true'] }))
   const apiPort = await freePort()
   const mcpPort = await freePort()
+  const delegateKey = randomBytes(32).toString('base64url')
+  const sha256 = createHash('sha256').update(delegateKey).digest('hex')
   const child = spawn(process.execPath, ['server/index.js'], {
     cwd: ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -49,6 +54,7 @@ async function main() {
       QALATRA_MCP_HOST: '127.0.0.1',
       QALATRA_MCP_PORT: String(mcpPort),
       QALATRA_MCP_AUTH: 'local-bypass',
+      QALATRA_DELEGATES: JSON.stringify([{ name: 'Ivy', principal: 'Morgan', sha256 }]),
       QALATRA_START_MCP: '1',
       QALATRA_START_WORKERS: '0',
       QALATRA_BACKUP_ON_SHUTDOWN: '0',
@@ -82,21 +88,22 @@ async function main() {
   const mcpUrl = `http://127.0.0.1:${mcpPort}/mcp`
   let sessionId = null
   let rpcId = 0
-  const rpc = async (method, params) => {
+  const rpc = async (method, params, key) => {
     const res = await fetch(mcpUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(sessionId ? { 'mcp-session-id': sessionId } : {}) },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(sessionId ? { 'mcp-session-id': sessionId } : {}),
+        ...(key ? { 'X-Qalatra-Delegate-Key': key } : {}) },
       body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }),
     })
     sessionId = res.headers.get('mcp-session-id') ?? sessionId
     const text = await res.text()
     const json = text.trim().startsWith('{') ? text : text.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5)).pop()
     const msg = JSON.parse(json)
-    if (msg.error) throw new Error(`${method}: ${JSON.stringify(msg.error)}`)
+    if (msg.error) throw Object.assign(new Error(`${method}: ${JSON.stringify(msg.error)}`), { status: res.status })
     return msg.result
   }
-  const callTool = async (name, args) => {
-    const result = await rpc('tools/call', { name, arguments: args })
+  const callTool = async (name, args, key) => {
+    const result = await rpc('tools/call', { name, arguments: args }, key)
     return { isError: !!result.isError, body: JSON.parse(result.content[0].text) }
   }
 
@@ -109,24 +116,24 @@ async function main() {
     const { tools } = await rpc('tools/list', {})
     check(tools.some(t => t.name === 'answer_question'), 'answer_question is listed')
 
-    // A task worked by Wisp, whose run asked a blocking question and then ended.
+    // A task worked by Nova, whose run asked a blocking question and then ended.
     const { task } = await api('/tasks', { method: 'POST', body: JSON.stringify({ title: 'Tidy Asana', agent_path: agentDir }) })
     const db = new Database(path.join(dataDir, 'tasks.db'))
     let question, approval
     try {
-      db.prepare(`INSERT INTO agent_jobs (id, task_id, agent_path, prompt, status) VALUES ('job-wisp', ?, ?, 'p', 'done')`).run(task.id, agentDir)
-      const wisp = resolveQuestionAsker(db, { job_id: 'job-wisp' })
-      question = askQuestion(db, { asker: wisp, title: 'Approve the cleanup?', answer_type: 'single_choice', options: [{ id: 'a', label: 'Approve' }, { id: 'b', label: 'Hold' }], task_id: task.id })
-      approval = askQuestion(db, { asker: wisp, title: 'Reply to Marco?', message: { channel: 'email', draft: { body: 'Sounds good.' } } })
+      db.prepare(`INSERT INTO agent_jobs (id, task_id, agent_path, prompt, status, claude_profile) VALUES ('job-nova', ?, ?, 'p', 'done', '.claude-work')`).run(task.id, agentDir)
+      const nova = resolveQuestionAsker(db, { job_id: 'job-nova' })
+      question = askQuestion(db, { asker: nova, title: 'Approve the cleanup?', answer_type: 'single_choice', options: [{ id: 'a', label: 'Approve' }, { id: 'b', label: 'Hold' }], task_id: task.id })
+      approval = askQuestion(db, { asker: nova, title: 'Reply to Casey?', message: { channel: 'email', draft: { body: 'Sounds good.' } } })
     } finally {
       db.close()
     }
 
-    const said = 'approve it, and tell Wisp to go ahead'
-    const relay = await callTool('answer_question', { agent: path.join(tmp, 'agents', 'shi'), question_id: question.id, choices: ['a'], relayed_from: said })
+    const said = 'approve it, and tell Nova to go ahead'
+    const relay = await callTool('answer_question', { agent: path.join(tmp, 'agents', 'ivy'), question_id: question.id, choices: ['a'], relayed_from: said })
     check(!relay.isError, `answer_question failed: ${JSON.stringify(relay.body)}`)
     check(relay.body.status === 'answered', 'answered')
-    check(relay.body.answered_by === 'relay:shi', `answered_by relay:shi, got ${relay.body.answered_by}`)
+    check(relay.body.answered_by === 'relay:ivy', `answered_by relay:ivy, got ${relay.body.answered_by}`)
     check(relay.body.answer.relayed_from === said, 'relayed_from stored')
     check(relay.body.woke_task === true, `woke the task (got ${JSON.stringify(relay.body)})`)
     check(relay.body.delivered === false, 'not delivered into a chat')
@@ -135,21 +142,138 @@ async function main() {
     check(stored.delivered_at, 'marked delivered once the task was woken')
     const woken = new Database(path.join(dataDir, 'tasks.db'), { readonly: true })
     try {
-      const job = woken.prepare(`SELECT * FROM agent_jobs WHERE task_id = ? AND id != 'job-wisp'`).get(task.id)
+      const job = woken.prepare(`SELECT * FROM agent_jobs WHERE task_id = ? AND id != 'job-nova'`).get(task.id)
       check(job, 'a follow-up job was queued for the task')
-      check(/Relayed by shi for the human, who said: “approve it/.test(job.user_message), `follow-up carries the human's words: ${job.user_message}`)
+      check(job.claude_profile === '.claude-work', 'answer follows the asking job even when the current task profile differs')
+      check(/Relayed by ivy for the human, who said: “approve it/.test(job.user_message), `follow-up carries the human's words: ${job.user_message}`)
     } finally {
       woken.close()
     }
 
     // Refusals come back as errors and change nothing.
-    const again = await callTool('answer_question', { agent: path.join(tmp, 'agents', 'shi'), question_id: question.id, choices: ['b'], relayed_from: 'hold' })
+    const again = await callTool('answer_question', { agent: path.join(tmp, 'agents', 'ivy'), question_id: question.id, choices: ['b'], relayed_from: 'hold' })
     check(again.isError && /answered/.test(again.body.error), 'already answered: refused')
-    const send = await callTool('answer_question', { agent: path.join(tmp, 'agents', 'shi'), question_id: approval.id, choices: ['send'], relayed_from: 'send it' })
+    const send = await callTool('answer_question', { agent: path.join(tmp, 'agents', 'ivy'), question_id: approval.id, choices: ['send'], relayed_from: 'send it' })
     check(send.isError && /Message approvals/.test(send.body.error), 'message approval: refused')
     check((await api(`/questions/${approval.id}`)).question.status === 'open', 'approval still open')
     const own = await callTool('answer_question', { agent: agentDir, question_id: approval.id, choices: ['send'], relayed_from: 'send it' })
     check(own.isError, 'own question: refused')
+
+    // A delegate can decide without a claimed folder. Neither an argument nor a past call on
+    // this very session proves the next request. The HTTP status itself must be 403.
+    const ask = async (args = {}, key) => {
+      const r = await callTool('ask_question', { agent: agentDir, title: 'Start?', answer_type: 'single_choice',
+        options: [{ label: 'Approve' }, { label: 'Wait' }], ...args }, key)
+      assert.equal(r.isError, false, JSON.stringify(r.body))
+      return r.body.question_id
+    }
+    const reason = 'Both drafts are ready for review.'
+    const decide = (id, key, args = {}) => callTool('answer_question', {
+      question_id: id, as_delegate: true, choices: ['a'], reason, ...args,
+    }, key)
+    const routine = await ask()
+    const gated = await ask({ requires_human: true })
+    const mine = await ask({ agent: '/other/folder' }, delegateKey)
+    const old = await ask({ agent: '/home/me/ivy' })
+    const spoof = { agent: '/home/me/ivy', delegate: { name: 'Ivy', principal: 'Morgan', token_id: 'fake' }, answered_by: 'delegate:Ivy' }
+    await assert.rejects(decide(routine, undefined, spoof), { status: 403 })
+    await assert.rejects(decide(routine, 'wrong', spoof), { status: 403 })
+    for (const id of [gated, approval.id, mine, old]) {
+      const before = await api(`/questions/${id}`)
+      await assert.rejects(decide(id, delegateKey, { agent: '/made/up', choices: [id === approval.id ? 'send' : 'a'] }), { status: 403 })
+      assert.deepEqual(await api(`/questions/${id}`), before)
+    }
+    for (const args of [{ reason: '  ' }, { reason: '1\n2\n3' }, { relayed_from: 'yes' }, { choices: ['z'] }]) {
+      assert.equal((await decide(routine, delegateKey, args)).body.status, 400)
+    }
+    const decision = await decide(routine, delegateKey, { answered_by: 'human' })
+    assert.equal(decision.body.answered_by, 'delegate:Ivy')
+    assert.equal(decision.body.answer.delegate_reason, reason)
+    assert.equal(decision.body.answer.relayed_from, undefined)
+    await assert.rejects(decide(gated, undefined, spoof), { status: 403 })
+    await assert.rejects(decide(await ask(), undefined, spoof), { status: 403 })
+    assert.equal((await decide(routine, delegateKey)).body.status, 409)
+    const collect = async () => (await callTool('get_answers', { agent: agentDir, question_ids: [routine] })).body.answers
+    assert.equal((await collect())[0].answered_by, 'delegate:Ivy')
+    assert.deepEqual(await collect(), [])
+    const post = (id, action, body = {}) => api(`/questions/${id}/${action}`, { method: 'POST', body: JSON.stringify(body) })
+    await assert.rejects(post(gated, 'answer', { choices: ['a'], as_delegate: true }), /403/)
+    await assert.rejects(post(routine, 'overrule', { as_delegate: true }), /403/)
+    await assert.rejects(post(question.id, 'overrule'), /409/)
+    const reopened = (await post(routine, 'overrule')).question
+    assert.equal(reopened.status, 'open')
+    assert.equal(reopened.answer, null)
+    assert.equal(reopened.delivered_at, null)
+    assert.equal(reopened.requires_human, true)
+    assert.ok(reopened.answer_history[0].delivered_at)
+    assert.deepEqual(reopened.answer_history[0].answer, decision.body.answer)
+    await assert.rejects(decide(routine, delegateKey), { status: 403 })
+    const correction = (await post(routine, 'answer', { choices: ['b'], answered_by: 'delegate:Ivy' })).question
+    assert.equal(correction.answered_by, 'human')
+    assert.equal(correction.answer.revised_by, 'human')
+    assert.equal(correction.answer_history[0].answered_by, 'delegate:Ivy')
+    await assert.rejects(post(routine, 'delivered', { revision: 1 }), /409/)
+    const [revised] = await collect()
+    assert.equal(revised.answered_by, 'human')
+    assert.equal(revised.revised_by, 'human')
+    assert.deepEqual(revised.answer.choices, ['b'])
+    assert.deepEqual(await collect(), [])
+    const filtered = await api('/questions?status=all&decided_by=Ivy&decided_from=2000-01-01&decided_before=2100-01-01')
+    assert.deepEqual(filtered.delegates, ['Ivy'])
+    assert.deepEqual(filtered.questions.map(q => q.id), [routine])
+    assert.deepEqual((await api('/questions?status=all&decided_by=Ivy&decided_before=2000-01-01')).questions, [])
+
+    const audit = new Database(path.join(dataDir, 'tasks.db'))
+    try {
+      const rows = audit.prepare('SELECT * FROM question_delegate_answers').all()
+      assert.equal(rows.length, 1)
+      assert.equal(rows[0].question_id, routine)
+      assert.equal(rows[0].token_id, sha256.slice(0, 16))
+      assert.equal(rows[0].principal, 'Morgan')
+      assert.deepEqual(JSON.parse(rows[0].answer), decision.body.answer)
+      assert.ok(rows[0].overruled_at)
+      assert.ok(!JSON.stringify(rows).includes(delegateKey) && !output.includes(delegateKey))
+
+      // A finished task gets two separate wakes with the original decision and the correction.
+      const finishJobs = () => audit.prepare("UPDATE agent_jobs SET status = 'done' WHERE task_id = ?").run(task.id)
+      finishJobs()
+      const follow = await ask({ job_id: 'job-nova' })
+      assert.equal((await decide(follow, delegateKey)).body.woke_task, true)
+      const latest = () => audit.prepare('SELECT user_message FROM agent_jobs WHERE task_id = ? ORDER BY rowid DESC LIMIT 1').get(task.id).user_message
+      assert.match(latest(), /answered_by: delegate:Ivy/)
+      assert.ok(latest().includes(reason))
+      finishJobs()
+      await post(follow, 'overrule')
+      assert.ok((await post(follow, 'answer', { choices: ['b'] })).question.delivered_at)
+      assert.match(latest(), /Wait[\s\S]*answered_by: human, revised_by: human/)
+
+      // An overrule can race the agent scheduler. Suppress an unclaimed delivery, leave a
+      // running job alone, and ensure both cases still get their correction.
+      for (const status of ['queued', 'running']) {
+        finishJobs()
+        const id = await ask({ job_id: 'job-nova' })
+        assert.equal((await decide(id, delegateKey)).body.woke_task, true)
+        const job = audit.prepare('SELECT delivery_job_id FROM question_delegate_answers WHERE question_id = ?').get(id)
+        audit.prepare('UPDATE agent_jobs SET status = ? WHERE id = ?').run(status, job.delivery_job_id)
+        await post(id, 'overrule')
+        assert.equal(audit.prepare('SELECT status FROM agent_jobs WHERE id = ?').get(job.delivery_job_id).status,
+          status === 'queued' ? 'cancelled' : 'running')
+        assert.ok((await post(id, 'answer', { choices: ['b'] })).question.delivered_at)
+        assert.match(latest(), /Wait[\s\S]*revised_by: human/)
+      }
+
+      const { conversation } = await api('/conversations', { method: 'POST', body: JSON.stringify({ agent_path: agentDir }) })
+      const chat = await ask({ conversation_id: conversation.id })
+      assert.equal((await decide(chat, delegateKey)).body.delivered, true)
+      await post(chat, 'overrule')
+      await post(chat, 'answer', { choices: ['b'] })
+      const turns = audit.prepare('SELECT status, user_message FROM agent_jobs WHERE conversation_id = ? ORDER BY rowid').all(conversation.id)
+      assert.deepEqual(turns.map(t => t.status), ['cancelled', 'queued'])
+      assert.match(turns[0].user_message, /answered_by: delegate:Ivy/)
+      assert.match(turns[1].user_message, /revised_by: human/)
+    } finally {
+      audit.close()
+    }
 
     console.log('test-question-relay-e2e: all passed')
   } catch (err) {

@@ -15,12 +15,12 @@ const claudeRuntime = getRuntime('claude')
 const parseBuffered = output => consume(claudeRuntime.createConsumer({ stream: false }), output)
 const parseStreamed = output => consume(claudeRuntime.createConsumer({ stream: true }), output)
 
-const qalatraTaskId = '56fe84b7-2630-4e92-b2fb-1e7bfde82097'
-const flightDeskTaskId = '6730ed6c-b772-49bc-a39c-d08d26070cd2'
+const qalatraTaskId = 'aaaa1111-0000-4000-8000-000000000001'
+const flightDeskTaskId = 'bbbb2222-0000-4000-8000-000000000002'
 const rule = {
   pattern: 'Task ID: ([a-f0-9-]{36})',
   action: 'add_link',
-  url: 'https://flightdesk.dev/app/tasks/{1}',
+  url: 'https://tasks.example.com/app/tasks/{1}',
 }
 
 const commandOutput = `Registered successfully\nTask ID: ${flightDeskTaskId}`
@@ -64,7 +64,7 @@ assert.deepEqual(calls.map(call => call[0]), ['finishAgentJob', 'insertAgentNote
 assert.deepEqual(calls[2], [
   'addTaskLink',
   qalatraTaskId,
-  `https://flightdesk.dev/app/tasks/${flightDeskTaskId}`,
+  `https://tasks.example.com/app/tasks/${flightDeskTaskId}`,
 ])
 assert.deepEqual(notifications, [{ type: 'agent-job:complete', taskId: qalatraTaskId, jobId: 'job-1' }])
 
@@ -79,7 +79,7 @@ await applyOutputRules({
 assert.deepEqual(commandCalls, [[
   'addTaskLink',
   qalatraTaskId,
-  `https://flightdesk.dev/app/tasks/${flightDeskTaskId}`,
+  `https://tasks.example.com/app/tasks/${flightDeskTaskId}`,
 ]])
 
 const recoveryCalls = []
@@ -134,7 +134,7 @@ await applyOutputRules({
 assert.deepEqual(streamedRuleCalls, [[
   'addTaskLink',
   qalatraTaskId,
-  `https://flightdesk.dev/app/tasks/${flightDeskTaskId}`,
+  `https://tasks.example.com/app/tasks/${flightDeskTaskId}`,
 ]])
 
 // The reason streaming exists: a run killed before it can report a result still yields a resumable

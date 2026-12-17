@@ -1,5 +1,8 @@
 # Fleet handoff — Qalatra v1.9.39
 
+> Historical handoff. Host and project names are fictional. Use the current fleet inventory
+> and the matching project playbook to identify live targets before running commands.
+
 > **Executed 2026-09-02. All four sections complete.** Three corrections were needed and are
 > marked **CORRECTED** inline below: the §2 rollout command does not work on already-provisioned
 > boxes, §3's target list left three boxes on a stale watcher, and §4's expected `MemoryMax` was
@@ -9,7 +12,7 @@
 ## Outcome
 
 Roll v1.9.39 to the Linux fleet, teach the independent fleet watcher to alert immediately on a
-`timed_out` pipeline job, and verify that Loom and Forge actually place Qalatra-spawned agents in
+`timed_out` pipeline job, and verify that Coda and Piper actually place Qalatra-spawned agents in
 their bounded slice. Do not replace these with hand-edits on individual boxes: make the alert change
 once in its canonical source and deploy it through `qalatra-fleet`.
 
@@ -26,18 +29,18 @@ gh release view v1.9.39 --repo pirateandfox/qalatra
 
 Do not roll while the release workflow is red or while the ancestry check fails.
 
-## 2. Canary Qalatra on Shi, then roll the fleet
+## 2. Canary Qalatra on Ivy, then roll the fleet
 
 > **CORRECTED — do not use `-e qalatra_run_bootstrap=true` on an already-provisioned box.**
 > The bootstrap script does not stop at Qalatra: it continues into
 > `install-cloudflare-tunnel.sh`, which runs `cloudflared tunnel login`, prints a browser URL
-> and blocks. On Shi it waited 8 minutes and died with "Failed to write the certificate",
+> and blocks. On Ivy it waited 8 minutes and died with "Failed to write the certificate",
 > producing `failed=1` and aborting the role before its post-bootstrap tasks (including a
 > credential-removal step). It is also redundant: these boxes are served by a Fleet-worker
 > managed *system* `cloudflared.service`, not the user tunnel bootstrap installs. Run
 > fleet-wide it would mean six failures and ~8 wasted minutes each.
 >
-> It also moved Shi from detached-at-tag onto the `develop` branch. Every box otherwise sits
+> It also moved Ivy from detached-at-tag onto the `develop` branch. Every box otherwise sits
 > detached at its release tag, because the `qalatra-updater` that actually maintains them
 > follows **published GitHub Releases** (`/releases/latest` → `git reset --hard v<version>`),
 > not `origin/develop`. The "fleet checks out origin/develop" note above describes the
@@ -54,7 +57,7 @@ Do not roll while the release workflow is red or while the ancestry check fails.
 >
 > Canary one box, verify, then the rest. The verification commands below are still correct and
 > the watchdog regression (`node scripts/test-agent-watchdog.mjs`) is still the right gate — it
-> passed on Shi.
+> passed on Ivy.
 
 Run every Ansible command through the fleet wrapper; bare `ansible-playbook` does not load the
 dedicated SSH agent or the live dynamic-inventory database.
@@ -63,13 +66,13 @@ dedicated SSH agent or the live dynamic-inventory database.
 cd ~/IdeaProjects/qalatra-fleet
 scripts/with_fleet_ssh_key.sh ansible-playbook playbooks/site.yml \
   --tags qalatra -e qalatra_run_bootstrap=true \
-  --limit agent-shi.qalatra.com
+  --limit agent-ivy.example.com
 
-curl -fsS https://api-shi.qalatra.com/health
-scripts/with_fleet_ssh_key.sh ansible agent-shi.qalatra.com \
+curl -fsS https://api-ivy.example.com/health
+scripts/with_fleet_ssh_key.sh ansible agent-ivy.example.com \
   -m ansible.builtin.shell \
   -a 'cd ~/qalatra && node -p "require(\"./package.json\").version"'
-scripts/with_fleet_ssh_key.sh ansible agent-shi.qalatra.com \
+scripts/with_fleet_ssh_key.sh ansible agent-ivy.example.com \
   -m ansible.builtin.shell \
   -a 'cd ~/qalatra && node scripts/test-agent-watchdog.mjs'
 ```
@@ -81,8 +84,8 @@ scripts/with_fleet_ssh_key.sh ansible-playbook playbooks/site.yml \
   --tags qalatra -e qalatra_run_bootstrap=true
 scripts/with_fleet_ssh_key.sh ansible-playbook playbooks/verify.yml
 
-for h in shi loom wisp forge; do
-  curl -fsS -o /dev/null -w "$h: %{http_code}\n" "https://api-$h.qalatra.com/health"
+for h in ivy coda nova piper; do
+  curl -fsS -o /dev/null -w "$h: %{http_code}\n" "https://api-$h.example.com/health"
 done
 ```
 
@@ -96,7 +99,7 @@ dead-man's switch: an alert emitted by the frozen service would share the failur
 The canonical external watcher is:
 
 ```text
-~/IdeaProjects/projects/shi/tools/fleet-alerting/fleet-pulse.py
+<watcher-checkout>/tools/fleet-alerting/fleet-pulse.py
 ```
 
 Its `assess()` function currently trips immediately only for `status == "failed"`. Add a separate
@@ -115,18 +118,18 @@ agent failure. Add fixture coverage proving a recent `timed_out` row alerts imme
 being reported healthy until `stale_minutes` elapses. Update the fleet-alerting README's “first fail”
 wording to include timeout, then commit and push the canonical workspace change.
 
-> **CORRECTED — the target list leaves three boxes on a stale watcher.** Bizzy and Drift also
-> run `fleet-pulse.timer`, active and enabled, so scoping the deploy to Wisp/Loom/Forge leaves
+> **CORRECTED — the target list leaves three boxes on a stale watcher.** Orbit and Delta also
+> run `fleet-pulse.timer`, active and enabled, so scoping the deploy to Nova/Coda/Piper leaves
 > them reporting a timed-out pipeline as healthy until `stale_minutes` — the exact bug this
-> change fixes. Shi runs the watcher straight from its own `~/workspaces/projects` checkout, so
-> it updates with a `git pull`, not a copy (use `--autostash`; Shi's checkout carries live agent
+> change fixes. Ivy runs the watcher straight from its own `~/workspaces/projects` checkout, so
+> it updates with a `git pull`, not a copy (use `--autostash`; Ivy's checkout carries live agent
 > output).
 >
-> **Bizzy and Drift must NOT be added to the monitoring playbook below.** It is Monroe-specific
-> despite taking a `fleet_target`: it copies Monroe MCP/Notion/FlightDesk config from Wisp, and
-> selects the heartbeat by the literal title `"Code Pipeline"`. Drift's is named
-> **"Moceanic Code Pipeline"**, so the `selectattr` matches nothing, a spurious "Code Pipeline"
-> heartbeat gets created, and Drift's watcher is repointed off the pipeline it guards.
+> **Orbit and Delta must NOT be added to the monitoring playbook below.** It is Northwind-specific
+> despite taking a `fleet_target`: it copies Northwind MCP/Notion/FlightDesk config from Nova, and
+> selects the heartbeat by the literal title `"Code Pipeline"`. Delta's is named
+> **"AcmeLabs Code Pipeline"**, so the `selectattr` matches nothing, a spurious "Code Pipeline"
+> heartbeat gets created, and Delta's watcher is repointed off the pipeline it guards.
 > `fleet-alerting/install-remote.sh` is no safer — it rewrites `config.json` outright.
 >
 > For a script-only change use the narrow vehicle added for this, which touches nothing but the
@@ -134,7 +137,7 @@ wording to include timeout, then commit and push the canonical workspace change.
 >
 > ```bash
 > scripts/with_fleet_ssh_key.sh ansible-playbook playbooks/sync_fleet_pulse_script.yml \
->   -e fleet_target='agent-bizzy.qalatra.com:agent-drift.qalatra.com'
+>   -e fleet_target='agent-orbit.example.com:agent-delta.example.com'
 > ```
 
 Deploy that one source through the existing monitoring playbook—no direct copies or per-box edits:
@@ -142,8 +145,8 @@ Deploy that one source through the existing monitoring playbook—no direct copi
 ```bash
 cd ~/IdeaProjects/qalatra-fleet
 scripts/with_fleet_ssh_key.sh ansible-playbook \
-  playbooks/configure_monroe_pipeline_monitoring.yml \
-  -e fleet_target='agent-wisp.qalatra.com:agent-loom.qalatra.com:agent-forge.qalatra.com'
+  "${PROJECT_MONITORING_PLAYBOOK:?Set the project-specific playbook path}" \
+  -e fleet_target='agent-nova.example.com:agent-coda.example.com:agent-piper.example.com'
 ```
 
 Run the watcher self-test/once path on each target and inspect
@@ -151,7 +154,7 @@ Run the watcher self-test/once path on each target and inspect
 production Qalatra database; exercise the new branch with the fixture test and use the watcher's
 existing notification self-test for delivery.
 
-## 4. Verify bounded agent placement on Loom and Forge
+## 4. Verify bounded agent placement on Coda and Piper
 
 The slice limits are committed in both host-var files, but that does not prove the unit was applied
 or that a Qalatra-spawned process entered it. First reapply the owning role:
@@ -160,7 +163,7 @@ or that a Qalatra-spawned process entered it. First reapply the owning role:
 cd ~/IdeaProjects/qalatra-fleet
 scripts/with_fleet_ssh_key.sh ansible-playbook playbooks/site.yml \
   --tags mcp_hygiene \
-  --limit 'agent-loom.qalatra.com:agent-forge.qalatra.com'
+  --limit 'agent-coda.example.com:agent-piper.example.com'
 ```
 
 On each box, require a finite ceiling:
@@ -179,12 +182,12 @@ sed 's/^/pid /' "/sys/fs/cgroup${cg}/cgroup.procs"
 ps -o pid,ppid,etime,cmd -p "$(paste -sd, "/sys/fs/cgroup${cg}/cgroup.procs")"
 ```
 
-Pass criteria on both Loom and Forge:
+Pass criteria on both Coda and Piper:
 
 - `FragmentPath` points at the installed `qalatra-agents.slice` unit.
 - `MemoryMax` is finite, not `infinity`. **CORRECTED:** `3584M` was the first-pass sizing. A
-  re-measure from 24h of observed peaks (qalatra-fleet `514b339`) set per-box values — Loom
-  `1792M`, Forge `2048M`, Wisp `2048M`, Bizzy/Drift `2560M`, Shi `4608M`. Check for *finite*,
+  re-measure from 24h of observed peaks (qalatra-fleet `514b339`) set per-box values — Coda
+  `1792M`, Piper `2048M`, Nova `2048M`, Orbit/Delta `2560M`, Ivy `4608M`. Check for *finite*,
   not for a specific number, and read the committed host_var rather than this document.
 - The live Qalatra-launched agent appears in that slice, not `qalatra-server.service`.
 - The supervised job completes normally and Qalatra/MCP health remains green.
@@ -198,13 +201,13 @@ the rollout investigation there; do not weaken or copy memory limits to make the
 
 ### §2 Rollout
 
-Shi canaried first: v1.9.39, health green, `node scripts/test-agent-watchdog.mjs` →
-`agent watchdog tests passed`. Remaining five rolled via `qalatra-updater`. Loom was held until
+Ivy canaried first: v1.9.39, health green, `node scripts/test-agent-watchdog.mjs` →
+`agent watchdog tests passed`. Remaining five rolled via `qalatra-updater`. Coda was held until
 its in-flight agent finished rather than killing it.
 
 All six on v1.9.39 (`1d7ba91`), detached at the tag, checkouts clean, zero server errors, and
-`api-{shi,wisp,loom,forge}.qalatra.com/health` all 200. MCP answered a real `initialize`
-handshake on every box (Shi correctly 401s headerless — it is the only box with a full-access
+`api-{ivy,nova,coda,piper}.example.com/health` all 200. MCP answered a real `initialize`
+handshake on every box (Ivy correctly 401s headerless — it is the only box with a full-access
 token provisioned).
 
 ### §3 Timeout alerting
@@ -219,17 +222,16 @@ document. Fixture coverage in `test_fleet_pulse_core.py` (7 tests, matching the 
 4 of 7 fail, and the recent-timeout case returns `down=False`, which is precisely the
 silent-healthy window. Canonical change is `projects` `f23a007`.
 
-Deployed to **all five** boxes that run the watcher (the three in scope, plus Bizzy and Drift via
-the new narrow playbook, plus Shi by `git pull`). Deployed sha `c71cb51e0ad6` matches the
+Deployed to **all five** boxes that run the watcher (the three in scope, plus Orbit and Delta via
+the new narrow playbook, plus Ivy by `git pull`). Deployed sha `c71cb51e0ad6` matches the
 canonical source on every box. `--once` exits 0 everywhere; `run.log` shows `healthy — no action`.
-Heartbeat bindings confirmed unchanged afterwards: Bizzy `Code Pipeline` 449d9a16, Drift
-`Moceanic Code Pipeline` 337a3b81, Shi `Code Pipeline` ac2c6e32.
+The heartbeat IDs and titles on Orbit, Delta and Ivy were unchanged after the rollout.
 
 ### §4 Bounded agent placement
 
 Both boxes verified with a **real live Qalatra-launched agent**, not an inferred result.
 
-| | Loom | Forge |
+| | Coda | Piper |
 | --- | --- | --- |
 | `FragmentPath` | installed unit | installed unit |
 | `MemoryMax` | `1792M` (finite) | `2048M` (finite) |
@@ -237,7 +239,7 @@ Both boxes verified with a **real live Qalatra-launched agent**, not an inferred
 | Agents in `qalatra-server.service` | 0 | 0 |
 | Supervised job | natural scheduled pipeline agent | `status: done`, `terminated_by: null` |
 
-Forge runs no heartbeats of its own, so its job was created through Forge's own MCP against a
+Piper runs no heartbeats of its own, so its job was created through Piper's own MCP against a
 real agent folder and deleted afterwards — no DB rows were written by hand.
 
 Note the slice nests as `user@1001.service/qalatra.slice/qalatra-agents.slice`, under a

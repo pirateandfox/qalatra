@@ -1,18 +1,18 @@
 ---
 name: publish-qalatra
-description: Cut a full Qalatra release end-to-end — commit code with good notes, bump version, tag, publish a GitHub release, move the cloud fleet's Qalatra pin, and sync the changelog + docs in ../qalatra.com. Use whenever Justin says "publish", "release", "deploy", "cut a release", or /publish-qalatra.
+description: Cut a full Qalatra release end-to-end — commit code with good notes, bump version, tag, publish a GitHub release, move the cloud fleet's Qalatra pin, and sync the changelog + docs in ../qalatra.com. Use whenever the user says "publish", "release", "deploy", "cut a release", or /publish-qalatra.
 ---
 
 # Publish Qalatra
 
-Run the complete release process. Justin does **not** do any of these steps manually — you own all of them, on whatever box you're running on. Do the work, then report what shipped. Don't explain the process back to Justin first — just run it.
+Run the complete release process. The user does **not** do any of these steps manually — you own all of them, on whatever box you're running on. Do the work, then report what shipped. Don't explain the process back to the user first — just run it.
 
 This skill is path-portable: it uses **relative paths only**. The qalatra repo and the website repo are always siblings, so the website is always at `../qalatra.com` regardless of the absolute checkout location (Mac, Linux, etc.).
 
 ## Preconditions
 
 - Run from the repo root (the directory containing `package.json` and `electron-builder.yml`).
-- Confirm the website sibling exists before relying on it: `ls ../qalatra.com >/dev/null` — if it's missing, do the qalatra release steps and the fleet pin (step 7), then tell Justin the website couldn't be synced and stop short of step 8.
+- Confirm the website sibling exists before relying on it: `ls ../qalatra.com >/dev/null` — if it's missing, do the qalatra release steps and the fleet pin (step 7), then tell the user the website couldn't be synced and stop short of step 8.
 - Both repos are on the `develop` branch.
 
 ## Steps
@@ -86,7 +86,7 @@ version, so moving it is part of the release, not a follow-up.
 - `QALATRA_REF` is a minimum: nodes run Qalatra's own updater and are never downgraded, so this
   only affects new nodes and the displayed version. `FLEET_PLAYBOOKS_REF` is not moved here; it
   moves when a `fleet-*` tag is cut in qalatra-fleet.
-- If the Railway CLI isn't available or logged in on this box, finish the release and tell Justin
+- If the Railway CLI isn't available or logged in on this box, finish the release and tell the user
   the pin still needs moving. Never leave it unmentioned.
 
 ### 8. Sync the website (../qalatra.com, also on develop)
@@ -106,11 +106,11 @@ The website is a pnpm + Nx monorepo. Update these, then commit + push to `origin
   ```
 
 ### 9. Report
-Tell Justin: the version shipped, the tag, the GitHub release URL, the fleet pin (moved, or why not), and which website pages were updated.
+Report the version shipped, the tag, the GitHub release URL, the fleet pin (moved, or why not), and which website pages were updated.
 
 ## Gotchas
 - **Commit signing is per-box, not part of this skill** — each box configures its own git identity + signing:
-  - **Interactive Mac (Justin's laptop):** signs via 1Password (`gpg.ssh.program = op-ssh-sign`). If a commit fails because the 1Password / GPG / SSH signer can't sign (e.g. the desktop prompt didn't appear), STOP immediately and ask Justin to signal when ready. Do **not** retry in a loop or disable signing as a workaround.
-  - **Headless box (agent account):** signs non-interactively with an on-disk SSH key under its own git identity (e.g. `shi@pirateandfox.com`); there is no prompt, so signing should just succeed. If `git commit` fails with a signing error here, report the exact error and stop — it means the box's git signing config is broken; do not silently fall back to unsigned commits.
+  - **Interactive Mac (developer laptop):** signs via 1Password (`gpg.ssh.program = op-ssh-sign`). If a commit fails because the 1Password / GPG / SSH signer can't sign (e.g. the desktop prompt didn't appear), STOP immediately and ask the user to signal when ready. Do **not** retry in a loop or disable signing as a workaround.
+  - **Headless box (agent account):** signs non-interactively with an on-disk SSH key under its own git identity (e.g. `agent@example.com`); there is no prompt, so signing should just succeed. If `git commit` fails with a signing error here, report the exact error and stop — it means the box's git signing config is broken; do not silently fall back to unsigned commits.
 - Verify `package.json` version == tag before pushing the tag (step 4).
 - Never publish the website without the changelog entry — the changelog page is the public record of the release.

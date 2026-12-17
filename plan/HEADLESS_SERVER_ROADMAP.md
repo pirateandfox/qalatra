@@ -142,13 +142,13 @@ If `~/.cloudflared/cert.pem` already exists from the operator setup, the Qalatra
 
 ### First Linux install verification
 
-Validated on `qalatra-dev-01` with:
+Validated on a Linux test server with:
 
 - Qalatra Server running as `qalatra-server.service`
 - Qalatra Cloudflare Tunnel running as `qalatra-cloudflared.service`
 - local health check passing at `http://127.0.0.1:3456/health`
 - local authenticated API check passing at `http://127.0.0.1:3456/api/instance`
-- remote authenticated API check passing through `https://api-test.qalatra.com/api/instance`
+- remote authenticated `/api/instance` check passing through the test tunnel
 
 Follow-up issues discovered during the first install and fixed on `develop`:
 

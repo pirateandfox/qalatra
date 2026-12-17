@@ -40,6 +40,7 @@ export interface Task {
   updated_at: string
   parent_id: string | null
   agent_path: string | null
+  claude_profile?: string | null
   agent_resume: 1 | 0
   agent_autorun: 1 | 0
   agent_autorun_time: string | null

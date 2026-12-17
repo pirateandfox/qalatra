@@ -112,7 +112,7 @@ when a Linux user manager is available and explicitly skip that part elsewhere.
 
 Fleet owns deployment and host policy. Release supporting code first; plan active-run
 handling before any server restart. An old server cannot use the new drain control.
-Then apply drift's `qalatra_max_concurrent_jobs: 2` with the `qalatra_worker` tag, which
+Then apply the target host's `qalatra_max_concurrent_jobs: 2` with the `qalatra_worker` tag, which
 requires running-server support and uses PATCH without restarting. Other hosts have no
 managed setting. See the [fleet rollout runbook](../../qalatra-fleet/docs/qalatra-worker-concurrency-rollout.md).
 

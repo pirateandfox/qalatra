@@ -18,6 +18,7 @@ import * as threads from './server/threads.js'
 import * as questions from './server/questions.js'
 import * as agentProfiles from './server/agent-profiles.js'
 import * as conversations from './server/conversations.js'
+import { profileDir, profileDirs } from './server/claude-profiles.js'
 import { transcriptExists } from './server/transcripts.js'
 import { codexTranscriptExists } from './server/codex-transcripts.js'
 import { opencodeSessionExists } from './server/opencode-transcripts.js'
@@ -250,6 +251,7 @@ function migrate() {
   tryAlter('ALTER TABLE tasks ADD COLUMN outcome TEXT')
   tryAlter('ALTER TABLE tasks ADD COLUMN end_time TEXT')
   tryAlter('ALTER TABLE tasks ADD COLUMN agent_path TEXT')
+  tryAlter('ALTER TABLE tasks ADD COLUMN claude_profile TEXT')
   tryAlter('ALTER TABLE tasks ADD COLUMN agent_resume INTEGER NOT NULL DEFAULT 1')
   tryAlter('ALTER TABLE tasks ADD COLUMN agent_autorun INTEGER NOT NULL DEFAULT 0')
   tryAlter("ALTER TABLE tasks ADD COLUMN agent_autorun_time TEXT DEFAULT '09:00'")
@@ -741,10 +743,11 @@ function createTask(body) {
   }
 
   // Passthrough columns: set only when provided (schema defaults handle the rest).
+  profileDir(body.claude_profile)
   const PASSTHROUGH = [
     'description', 'notes', 'my_priority', 'energy_required', 'project', 'tags',
     'source_id', 'source_url', 'source_priority', 'due_date', 'start_date', 'surface_after',
-    'event_time', 'end_time', 'parent_id', 'recurrence', 'agent_path', 'assigned_agent',
+    'event_time', 'end_time', 'parent_id', 'recurrence', 'agent_path', 'claude_profile', 'assigned_agent',
     'agent_resume', 'agent_autorun', 'agent_autorun_time', 'time_estimate', 'missed_occurrence',
   ]
   if (body.missed_occurrence !== undefined) body = { ...body, missed_occurrence: normalizeMissedOccurrence(body.missed_occurrence) }
@@ -767,7 +770,11 @@ function createTask(body) {
 function updateTask(id, body) {
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id)
   if (!existing) return { ok: false, reason: 'not_found' } // bug C16: 0-row PATCH must not report success
-  const MUTABLE = ['title','description','status','my_priority','energy_required','context','project','tags','source_url','due_date','hard_deadline','start_date','surface_after','task_type','event_time','end_time','recurrence','parent_id','agent_path','agent_resume','agent_autorun','agent_autorun_time','outcome','notes','inbox','time_estimate','missed_occurrence','transcript','recording_url']
+  if (body.agent_path !== undefined && body.agent_path !== existing.agent_path && body.claude_profile === undefined) {
+    body = { ...body, claude_profile: null }
+  }
+  profileDir(body.claude_profile)
+  const MUTABLE = ['title','description','status','my_priority','energy_required','context','project','tags','source_url','due_date','hard_deadline','start_date','surface_after','task_type','event_time','end_time','recurrence','parent_id','agent_path','claude_profile','agent_resume','agent_autorun','agent_autorun_time','outcome','notes','inbox','time_estimate','missed_occurrence','transcript','recording_url']
   if (body.missed_occurrence !== undefined) body = { ...body, missed_occurrence: normalizeMissedOccurrence(body.missed_occurrence) }
   const now = nowIso()
   if (body.links !== undefined) db.prepare("UPDATE tasks SET links = ?, updated_at = datetime('now'), last_reviewed_at = ? WHERE id = ?").run(JSON.stringify(body.links), now, id)
@@ -1061,7 +1068,7 @@ function getProjectSummaries() {
   // Fallback context from tasks for projects that predate the context column
   const ctxRows = db.prepare(`SELECT project, context FROM tasks WHERE project IS NOT NULL AND status NOT IN ('archived') GROUP BY project`).all()
   // Agent counts: explicit project match OR context-slug-equals-project-name match.
-  // This gives silvermouse its 6 context agents without flooding unrelated projects.
+  // This includes context-wide agents without listing them on unrelated projects.
   const agentCounts = db.prepare(`
     SELECT name_key, COUNT(*) as n FROM (
       SELECT project AS name_key FROM agents WHERE project IS NOT NULL
@@ -1094,7 +1101,7 @@ function getProjectDetail(name) {
   const doneRecent = attachSubtasks(db.prepare(`SELECT * FROM tasks WHERE project = ? AND status = 'done' AND parent_id IS NULL AND last_touched_human >= datetime('now','-14 days','localtime') ORDER BY last_touched_human DESC LIMIT 20`).all(name))
   stampAgentJobs(active, coding)
   // Show agents explicitly assigned to this project, OR whose context slug IS the project name
-  // (e.g. project "silvermouse" matches agents with context="silvermouse").
+  // (e.g. project "store" matches agents with context="store").
   // We intentionally do NOT use the tasks' context — that would flood projects like "ROI Solutions"
   // (whose tasks live in "internal") with unrelated internal-context agents.
   const agents = db.prepare(`
@@ -1260,7 +1267,7 @@ function getAgentJob(id) {
   if (!job) throw new Error('Job not found')
   return withTimestampZones(job, 'agent_jobs')
 }
-function createAgentJob(taskId, userMessage) {
+function createAgentJob(taskId, userMessage, replyTo = null) {
   const task = taskId ? db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) : null
   if (!task || !task.agent_path) throw new Error('task_id required and task must have agent_path')
   const notes = db.prepare(`SELECT author, body FROM notes WHERE task_id = ? ORDER BY created_at ASC`).all(taskId)
@@ -1272,7 +1279,11 @@ function createAgentJob(taskId, userMessage) {
     console.error(`[db-worker] job prompt for task ${taskId} trimmed to fit the launch limit (${omittedNotes} earlier notes omitted${truncatedDescription ? ', description truncated' : ''})`)
   }
   const id = crypto.randomUUID()
-  db.prepare(`INSERT INTO agent_jobs (id, task_id, agent_path, prompt, user_message) VALUES (?, ?, ?, ?, ?)`).run(id, taskId, task.agent_path, prompt, userMessage ?? null)
+  // A delayed answer belongs to the asking job, even after the task's profile changed.
+  const profile = replyTo ? replyTo.claude_profile : task.claude_profile
+  profileDir(profile)
+  db.prepare(`INSERT INTO agent_jobs (id, task_id, agent_path, prompt, user_message, claude_profile) VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(id, taskId, task.agent_path, prompt, userMessage ?? null, profile)
   return { id, status: 'queued' }
 }
 // One job at a time per concurrency key. Every job in an agent folder shares that folder's
@@ -1339,16 +1350,14 @@ function getQueuedJobs(limit, { which = 'tasks' } = {}) {
   }))
   return jobs.map(job => {
     if (job.conversation_id) {
-      const turn = conversations.conversationTurnSession(db, job, { transcriptExists: (sid, cwd, runtime) => (runtime === 'opencode' ? opencodeSessionExists(sid) : runtime === 'codex' ? codexTranscriptExists(sid) : transcriptExists(sid, { cwd })) })
+      const turn = conversations.conversationTurnSession(db, job, { transcriptExists: (sid, cwd, runtime, profile) => (runtime === 'opencode' ? opencodeSessionExists(sid) : runtime === 'codex' ? codexTranscriptExists(sid) : transcriptExists(sid, { cwd, configDirs: profileDirs(profile) })) })
       return { ...job, prevSessionId: turn?.prevSessionId ?? null, newSessionId: turn?.newSessionId ?? null }
     }
     const task = job.task_id ? db.prepare('SELECT agent_resume FROM tasks WHERE id = ?').get(job.task_id) : null
     const canResume = task?.agent_resume !== 0 && job.resume_session !== 0
-    // Only a session from this folder: two agents can work one task (a builder and a QA agent on
-    // one FlightDesk task), and a session belongs to the folder it ran in. Taking the other agent's
-    // would hand its conversation to this one, or fail to resume at all.
+    // Resume only within the same folder and profile. NULL matches prior automatic runs.
     const prev = canResume && job.task_id
-      ? db.prepare(`SELECT session_id FROM agent_jobs WHERE task_id = ? AND agent_path = ? AND session_id IS NOT NULL AND (status IN ('done', 'timed_out', 'orphaned') OR (status = 'failed' AND terminated_by IN ('oom', 'exited_with_children'))) ORDER BY completed_at DESC, rowid DESC LIMIT 1`).get(job.task_id, job.agent_path)
+      ? db.prepare(`SELECT session_id FROM agent_jobs WHERE task_id = ? AND agent_path = ? AND claude_profile IS ? AND session_id IS NOT NULL AND (status IN ('done', 'timed_out', 'orphaned') OR (status = 'failed' AND terminated_by IN ('oom', 'exited_with_children'))) ORDER BY completed_at DESC, rowid DESC LIMIT 1`).get(job.task_id, job.agent_path, job.claude_profile)
       : canResume ? threadReplySession(job) : null
     return { ...job, prevSessionId: prev?.session_id ?? null }
   })
@@ -1652,7 +1661,9 @@ function getAutorunTasks() {
 }
 function insertAutorunJob(taskId, agentPath, prompt) {
   const fullPrompt = `You are an agent running inside Qalatra. Task ID: ${taskId}\nIf you create any output files, save them to ${agentPath}/output/ and include their file paths in your response. Qalatra will auto-attach existing mentioned files back to this task.\n${prompt}`
-  db.prepare(`INSERT INTO agent_jobs (id, task_id, agent_path, prompt) VALUES (?, ?, ?, ?)`).run(crypto.randomUUID(), taskId, agentPath, fullPrompt)
+  db.prepare(`INSERT INTO agent_jobs (id, task_id, agent_path, prompt, claude_profile)
+    SELECT ?, id, agent_path, ?, claude_profile FROM tasks WHERE id = ? AND agent_path = ?`)
+    .run(crypto.randomUUID(), fullPrompt, taskId, agentPath)
   return { ok: true }
 }
 
@@ -1797,10 +1808,14 @@ function listHeartbeatJobs(heartbeatId, limit = 10) {
 // ── Threads ───────────────────────────────────────────────────────────────────
 // Questions inbox — thin wrappers over server/questions.js (shared with the MCP process). The owner
 // API acts as the human: it lists, answers and withdraws; agents ask through the MCP tools.
-function listQuestionsDb(filters) { return questions.listQuestions(db, filters ?? {}) }
+function listQuestionsDb(filters) {
+  const names = db.prepare('SELECT DISTINCT answered_by FROM question_delegate_answers ORDER BY answered_by').all()
+  return { questions: questions.listQuestions(db, filters ?? {}), delegates: names.map(questions.delegateBy).filter(Boolean) }
+}
 function getQuestionDb(id) { return questions.getQuestion(db, id) }
 function countOpenQuestionsDb() { return questions.countOpenQuestions(db) }
-function answerQuestionDb(id, args) { return questions.answerQuestion(db, id, { ...(args ?? {}), answered_by: 'human' }) }
+function answerQuestionDb(id, args) { return questions.answerQuestion(db, id, args) }
+function overruleQuestionDb(id) { return questions.overruleQuestion(db, id) }
 function withdrawQuestionDb(id, reason) { return questions.withdrawQuestion(db, id, { reason: reason ?? null }) }
 
 // Agent directory — thin wrappers over server/agent-profiles.js.
@@ -1815,7 +1830,14 @@ function listConversationsDb(opts) { return conversations.listConversations(db, 
 function getConversationDb(id) { return conversations.getConversation(db, id) }
 function createConversationDb(body) { return conversations.createConversation(db, body ?? {}) }
 function updateConversationDb(id, body) { return conversations.updateConversation(db, id, body ?? {}) }
-function queueConversationTurnDb(id, body) { return conversations.queueConversationTurn(db, id, body ?? {}) }
+function queueConversationTurnDb(id, body, receipt) {
+  if (!receipt) return conversations.queueConversationTurn(db, id, body ?? {})
+  return db.transaction(() => {
+    const turn = conversations.queueConversationTurn(db, id, body)
+    if (!markQuestionDeliveredDb(receipt.id, receipt.revision, turn.job_id).ok) throw new Error('The answer has changed')
+    return turn
+  }).immediate()
+}
 function noteLiveMessageDb(id, body) { return conversations.noteLiveMessage(db, id, body ?? {}) }
 function pauseConversationDb(id) {
   const { cancelled } = conversations.cancelQueuedTurns(db, id)
@@ -1830,8 +1852,9 @@ function conversationWrapUpPromptDb(agentPath) {
 }
 // The open conversation an answered question came from, if any: matched by conversation id, else
 // by the Claude session it was asked from.
-function conversationForQuestionDb(questionId) {
-  const q = db.prepare('SELECT conversation_id, session_id FROM questions WHERE id = ?').get(questionId)
+function conversationForQuestionDb(questionId, revision) {
+  const q = db.prepare(`SELECT conversation_id, session_id FROM questions WHERE id = ? AND revision = ?
+    AND status = 'answered' AND delivered_at IS NULL`).get(questionId, revision)
   if (!q) return null
   const row = (q.conversation_id && db.prepare(`SELECT id FROM conversations WHERE id = ? AND status = 'open'`).get(q.conversation_id))
     || (q.session_id && db.prepare(`SELECT id FROM conversations WHERE session_id = ? AND status = 'open'`).get(q.session_id))
@@ -1843,17 +1866,27 @@ function listAgentJobsForConversationDb(id) {
 }
 // A blocking question an agent asked while working a task, answered after its run ended: the
 // answer becomes a follow-up job that resumes the agent's session (rules in questions.taskToWake).
-function wakeTaskForAnswerDb(questionId) {
-  const wake = questions.taskToWake(db, questionId)
-  if (!wake.task_id) return { woke: false, reason: wake.reason }
-  const job = createAgentJob(wake.task_id, conversations.answerDeliveryMessage(wake.question))
-  markQuestionDeliveredDb(questionId)
-  return { woke: true, job_id: job.id }
+function wakeTaskForAnswerDb(questionId, revision) {
+  return db.transaction(() => {
+    const wake = questions.taskToWake(db, questionId)
+    if (!wake.task_id || wake.question.revision !== revision) return { woke: false, reason: wake.reason ?? 'answer changed' }
+    const asker = db.prepare(`SELECT j.claude_profile FROM agent_jobs j JOIN tasks t ON t.id = j.task_id
+      WHERE j.id = ? AND t.id = ? AND j.agent_path = t.agent_path`).get(wake.question.job_id, wake.task_id)
+    if (!asker) return { woke: false, reason: 'The asking agent is no longer assigned to this task.' }
+    const job = createAgentJob(wake.task_id, conversations.answerDeliveryMessage(wake.question), asker)
+    markQuestionDeliveredDb(questionId, revision, job.id)
+    return { woke: true, job_id: job.id }
+  }).immediate()
 }
-function markQuestionDeliveredDb(questionId) {
-  db.prepare(`UPDATE questions SET delivered_at = COALESCE(delivered_at, ?), updated_at = ? WHERE id = ?`)
-    .run(new Date().toISOString(), new Date().toISOString(), questionId)
-  return { ok: true }
+function markQuestionDeliveredDb(questionId, revision, jobId = null) {
+  const ts = new Date().toISOString()
+  const result = db.prepare(`UPDATE questions SET delivered_at = COALESCE(delivered_at, ?), updated_at = ?
+    WHERE id = ? AND revision = ? AND status = 'answered'`).run(ts, ts, questionId, revision)
+  if (result.changes && jobId) {
+    db.prepare(`UPDATE question_delegate_answers SET delivery_job_id = ? WHERE question_id = ? AND overruled_at IS NULL`)
+      .run(jobId, questionId)
+  }
+  return { ok: !!result.changes }
 }
 // A conversation this server doesn't have may run on another Qalatra whose agents report here
 // (MCP pointed at this server), so its tasks and questions are still listed by id. `sessionId`
@@ -1953,7 +1986,7 @@ const METHODS = {
   setAgentJobRunCwd, listActiveTaskRefs, lastJobActivityUnder, worktreeTasksFinished, listWorktreeAgents,
   listHeartbeats, createHeartbeat, updateHeartbeat, deleteHeartbeat, toggleHeartbeat,
   getDueHeartbeats, fireHeartbeat, listHeartbeatJobs,
-  listQuestionsDb, getQuestionDb, countOpenQuestionsDb, answerQuestionDb, withdrawQuestionDb, wakeTaskForAnswerDb,
+  listQuestionsDb, getQuestionDb, countOpenQuestionsDb, answerQuestionDb, overruleQuestionDb, withdrawQuestionDb, wakeTaskForAnswerDb,
   getAgentDirectoryDb, updateAgentProfileDb, createAgentCategoryDb, updateAgentCategoryDb, deleteAgentCategoryDb,
   listConversationsDb, getConversationDb, createConversationDb, updateConversationDb, queueConversationTurnDb,
   noteLiveMessageDb, pauseConversationDb, closeConversationDb, reopenConversationDb, clearClosedConversationsDb,

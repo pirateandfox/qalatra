@@ -31,7 +31,7 @@ function linkRoots(settings) {
   return [...new Set([...primary, ...configuredRoots(settings)])]
 }
 
-// Relative links (projects/shi/desk.md) resolve against the workspace roots; an absolute link that
+// Relative links (projects/research/notes.md) resolve against the workspace roots; an absolute link that
 // does not exist here is retried under each root by its path below the other machine's root. The
 // first candidate that exists wins; otherwise a relative link lands in the primary root (so a new
 // file can be written there) and an absolute one is left as written.

@@ -4,7 +4,7 @@
 //
 // Where a message goes:
 // - a Live terminal for the conversation is running → typed into it (also true for a Turns
-//   conversation whose terminal Justin opened with "Open terminal": one process per session, always)
+//   conversation opened with "Open terminal", so each session has only one process)
 // - mode 'live', nothing running → start Claude in tmux on the session with the message as its
 //   first prompt
 // - mode 'turns' → one queued job (the job runner resumes the session for a single turn)
@@ -14,6 +14,7 @@ import path from 'path'
 import { readTranscript, transcriptExists, listFolderSessions, sessionConfigDir, stripQalatraNotes } from './transcripts.js'
 import { stopAgentJob, isArgvCommand, commandHasPlaceholder, wakeAgentJobs } from './workers.js'
 import { inferRuntime } from './agent-runtimes.js'
+import { profileDir, profileDirs, withoutConfigDir } from './claude-profiles.js'
 import { claudeSessionInPane } from './live-session.js'
 import { readOpencodeTranscript, opencodeSessionExists } from './opencode-transcripts.js'
 import { cliPath, terminalCommandFor } from './cli-runtimes.js'
@@ -28,7 +29,7 @@ const agentName = conv => (isCodex(conv) ? 'Codex' : isOpencode(conv) ? 'OpenCod
 /** Whether the chat's session exists yet (its CLI has written it). */
 export function sessionExists(conv) {
   if (isOpencode(conv)) return opencodeSessionExists(conv.session_id)
-  return isCodex(conv) ? codexTranscriptExists(conv.session_id) : transcriptExists(conv.session_id, { cwd: conv.agent_path })
+  return isCodex(conv) ? codexTranscriptExists(conv.session_id) : transcriptExists(conv.session_id, { cwd: conv.agent_path, configDirs: profileDirs(conv.claude_profile) })
 }
 
 /**
@@ -47,14 +48,6 @@ function fail(status, message) {
   const err = new Error(message)
   err.status = status
   return err
-}
-
-// A command's own CLAUDE_CONFIG_DIR=… assignment (an instance's local command names its account).
-// Removed when a session must run under a different account: in `A=x A=y cmd` the later one wins,
-// so prefixing ours would otherwise lose to it.
-const CONFIG_DIR_ASSIGN = /(^|\s)CLAUDE_CONFIG_DIR=(?:'[^']*'|"[^"]*"|\S+)/g
-export function withoutConfigDir(command) {
-  return String(command).replace(CONFIG_DIR_ASSIGN, '$1').replace(/\s+/g, ' ').trim()
 }
 
 function shellQuote(value) {
@@ -85,18 +78,22 @@ export function liveCommandFor(agentPath, settings = {}, conv = null) {
     return /check_for_update_on_startup/.test(tui) ? tui : `${tui} -c check_for_update_on_startup=false`
   }
   if (runtime !== 'claude') throw fail(400, `Live mode runs Claude Code; this agent's conversation command (${source}) runs ${runtime}. Use Turns mode, or set conversation_command in agent.config.`)
-  const base = isArgvCommand(chosen) ? chosen.map(shellQuote).join(' ') : String(chosen).trim()
+  const dir = profileDir(conv?.claude_profile)
+  const command = dir ? withoutConfigDir(chosen) : chosen
+  const base = isArgvCommand(command) ? command.map(shellQuote).join(' ') : String(command).trim()
   // Prompt-mode flags make no sense in a TUI.
   const tui = base.replace(/\s(-p|--print)(?=\s|$)/g, ' ').replace(/\s--output-format\s+\S+/g, ' ').trim()
-  return withBypassPromptSkipped(tui)
+  const interactive = withBypassPromptSkipped(tui)
+  return dir ? `CLAUDE_CONFIG_DIR=${shellQuote(dir)} ${interactive}` : interactive
 }
 
 /**
  * What a new terminal's "start with" runs: Claude or Codex as a Live chat in that folder would,
  * OpenCode's own terminal app, or a command a person added in settings (`custom:<n>`).
  */
-export function terminalStartCommand(start, agentPath, settings = {}) {
-  if (start === 'claude' || start === 'codex') return liveCommandFor(agentPath, settings, { runtime: start })
+export function terminalStartCommand(start, agentPath, settings = {}, claudeProfile = null) {
+  if (claudeProfile != null && start !== 'claude') throw fail(400, 'Only Claude accepts a Claude profile.')
+  if (start === 'claude' || start === 'codex') return liveCommandFor(agentPath, settings, { runtime: start, claude_profile: claudeProfile })
   if (start === 'opencode') return shellQuote(cliPath('opencode'))
   const custom = terminalCommandFor(settings, start)
   if (custom) return custom
@@ -191,7 +188,7 @@ export function createConversationService(ctx) {
     if (!terminalManager?.panePids) return null
     try {
       const pids = terminalManager.panePids(conv.live_terminal_id)
-      if (!isCodex(conv)) return claudeSessionInPane(pids)
+      if (!isCodex(conv)) return claudeSessionInPane(pids, { configDirs: profileDirs(conv.claude_profile) })
       const since = liveLaunched.get(conv.id) ?? (Date.parse(conv.live_launched_at ?? '') || Date.parse(conv.last_activity_at) || Date.now())
       return codexSessionInPane(pids, { conversationId: conv.id, cwd: conv.agent_path, since, current: conv.session_id })
     } catch { return null }
@@ -217,7 +214,7 @@ export function createConversationService(ctx) {
   function transcriptFor(conv, opts = {}) {
     if (isCodex(conv)) return readCodexTranscript(conv.session_id, opts)
     if (isOpencode(conv)) return readOpencodeTranscript(conv.session_id, opts)
-    return readTranscript(conv.session_id, { cwd: conv.agent_path, ...opts })
+    return readTranscript(conv.session_id, { cwd: conv.agent_path, configDirs: profileDirs(conv.claude_profile), ...opts })
   }
 
   /**
@@ -359,9 +356,9 @@ export function createConversationService(ctx) {
       const resume = sessionExists(conv) ? ` resume ${shellQuote(conv.session_id)}` : ''
       return `${env} ${base}${resume}${message ? ` ${shellQuote(message)}` : ''}`
     }
-    const started = transcriptExists(conv.session_id, { cwd: conv.agent_path })
+    const started = transcriptExists(conv.session_id, { cwd: conv.agent_path, configDirs: profileDirs(conv.claude_profile) })
     const sessionFlag = started ? `--resume ${shellQuote(conv.session_id)}` : `--session-id ${shellQuote(conv.session_id)}`
-    const found = started ? sessionConfigDir(conv.session_id, { cwd: conv.agent_path, currentDir: '/nonexistent' }) : null
+    const found = started && !conv.claude_profile ? sessionConfigDir(conv.session_id, { cwd: conv.agent_path, currentDir: '/nonexistent' }) : null
     const named = /(?:^|\s)CLAUDE_CONFIG_DIR=('[^']*'|"[^"]*"|\S+)/.exec(base)?.[1]?.replace(/^['"]|['"]$/g, '')
     const expand = d => d && d.startsWith('~') ? path.join(process.env.HOME ?? '', d.slice(1)) : d
     const current = expand(named) || process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME ?? '', '.claude')
@@ -389,14 +386,16 @@ export function createConversationService(ctx) {
     return { terminalId: session.id, launchedAt: new Date(launchedAt).toISOString() }
   }
 
-  async function send(id, text, { kind = 'message' } = {}) {
+  async function send(id, text, { kind = 'message', receipt = null } = {}) {
     const body = typeof text === 'string' ? text.trim() : ''
     if (!body) throw fail(400, 'message text required')
     let conv = await dbCall('getConversationDb', id)
     assertFolder(conv.agent_path)
     // While closing, every message reminds the agent how to say it's done (hidden in the chat).
     const outgoing = withCodexNote(conv, conv.closing && kind !== 'wrap_up' ? withClosingReminder(body) : body)
-    if (liveRunning(conv)) {
+    const running = liveRunning(conv)
+    const live = running || conv.mode === 'live'
+    if (running) {
       // Claude exited back to the shell: typing the message there runs it as a shell command.
       if (terminalManager.panePids && !liveClaude(conv)) {
         throw fail(409, `${agentName(conv)} isn't running in this chat's terminal. Resume a session first.`)
@@ -414,10 +413,12 @@ export function createConversationService(ctx) {
       liveSent.set(conv.id, { text: body, kind, at: Date.now() })
       conv = await dbCall('noteLiveMessageDb', conv.id, { text: body, kind })
     } else {
-      conv = (await dbCall('queueConversationTurnDb', conv.id, { text: outgoing, kind })).conversation
+      conv = (await dbCall('queueConversationTurnDb', conv.id, { text: outgoing, kind }, receipt)).conversation
       // Someone is watching the chat: start the turn now rather than at the next admission tick.
       void wakeAgentJobs()
     }
+    // Turns record their receipt atomically with the queued job. Live chats have no job.
+    if (receipt && live) await dbCall('markQuestionDeliveredDb', receipt.id, receipt.revision)
     // A Turns chat closes when its turn finishes (conversations.js); a Live one is watched.
     if (conv.closing && liveRunning(conv)) watchClose(conv.id, liveSent.get(conv.id)?.at ?? Date.now())
     changed(conv.id)
@@ -530,7 +531,7 @@ export function createConversationService(ctx) {
     const key = `${conv.id}:${conv.session_id}:${folder}`
     const hit = resumeCache.get(key)
     if (hit && Date.now() - hit.at < 10_000) return hit.list
-    const found = isOpencode(conv) ? [] : isCodex(conv) ? listCodexFolderSessions(folder, { limit: 8, preview: true }) : listFolderSessions(folder, { limit: 5, preview: true })
+    const found = isOpencode(conv) ? [] : isCodex(conv) ? listCodexFolderSessions(folder, { limit: 8, preview: true }) : listFolderSessions(folder, { limit: 5, preview: true, configDirs: profileDirs(conv.claude_profile) })
     const list = markThisChat(conv, found)
     resumeCache.set(key, { at: Date.now(), list })
     while (resumeCache.size > 50) resumeCache.delete(resumeCache.keys().next().value)
@@ -634,7 +635,7 @@ export function createConversationService(ctx) {
   async function resumeLive(id, { session_id: sessionId } = {}) {
     let conv = await dbCall('getConversationDb', id)
     assertFolder(conv.agent_path)
-    const known = (isCodex(conv) ? listCodexFolderSessions(conv.agent_path, { limit: 50 }) : listFolderSessions(conv.agent_path, { limit: 50 })).find(s => s.session_id === sessionId)
+    const known = (isCodex(conv) ? listCodexFolderSessions(conv.agent_path, { limit: 50 }) : listFolderSessions(conv.agent_path, { limit: 50, configDirs: profileDirs(conv.claude_profile) })).find(s => s.session_id === sessionId)
     if (!known) throw fail(404, 'That session was not found for this folder.')
     if (liveRunning(conv) && liveClaude(conv)) throw fail(409, `${agentName(conv)} is already running in this chat's terminal.`)
     if (conv.running_turns > 0) throw fail(409, 'A turn is running on this chat. Pause it first.')
@@ -653,20 +654,20 @@ export function createConversationService(ctx) {
     return enrich(conv)
   }
 
-  async function sessionsForFolder(agentPath, runtime = 'claude') {
+  async function sessionsForFolder(agentPath, runtime = 'claude', claudeProfile = null) {
+    profileDir(claudeProfile, runtime)
     if (!agentPath) throw fail(400, 'agent_path required')
     const attached = new Map((await dbCall('listConversationsDb', { agent_path: agentPath, status: 'all', limit: 1000 })).map(c => [c.session_id, c.id]))
-    const found = runtime === 'opencode' ? [] : runtime === 'codex' ? listCodexFolderSessions(agentPath, { limit: 20 }) : listFolderSessions(agentPath, { limit: 20 })
+    const found = runtime === 'opencode' ? [] : runtime === 'codex' ? listCodexFolderSessions(agentPath, { limit: 20 }) : listFolderSessions(agentPath, { limit: 20, configDirs: profileDirs(claudeProfile) })
     return found.map(s => ({ ...s, conversation_id: attached.get(s.session_id) ?? null }))
   }
 
   /** An answered question goes straight into the conversation that asked it, if it's still open. */
   async function deliverAnswer(question) {
     if (!question || question.status !== 'answered') return null
-    const conv = await dbCall('conversationForQuestionDb', question.id)
+    const conv = await dbCall('conversationForQuestionDb', question.id, question.revision)
     if (!conv) return null
-    await send(conv.id, answerDeliveryMessage(question))
-    await dbCall('markQuestionDeliveredDb', question.id)
+    await send(conv.id, answerDeliveryMessage(question), { receipt: { id: question.id, revision: question.revision } })
     return conv.id
   }
 
@@ -692,6 +693,8 @@ export function createConversationService(ctx) {
         labels: Array.isArray(answer.labels) ? answer.labels.map(String).slice(0, 50) : [],
         text: typeof answer.text === 'string' ? answer.text : null,
         relayed_from: typeof answer.relayed_from === 'string' ? answer.relayed_from.slice(0, 8000) : null,
+        delegate_reason: typeof answer.delegate_reason === 'string' ? answer.delegate_reason.slice(0, 600) : null,
+        revised_by: answer.revised_by === 'human' ? 'human' : null,
       },
       answered_by: typeof question.answered_by === 'string' ? question.answered_by.slice(0, 100) : null,
     }))

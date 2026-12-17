@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
-import { answerQuestion, withdrawQuestion, type Question } from '@qalatra/shared'
+import { answerQuestion, answerText, delegateBy, overruleQuestion, withdrawQuestion, type Question } from '@qalatra/shared'
 import { colors, radius, space } from '../theme'
 import { Avatar, Badge, Icon, PillButton, SoftInput } from './ui'
 import { relativeTime } from '../lib/agentWorkspace'
@@ -9,12 +9,13 @@ import { relativeTime } from '../lib/agentWorkspace'
  * One question from an agent, answerable in place: pick options (single or multi), type an answer,
  * or approve a drafted message. Mirrors the desktop QuestionCard and MessageApprovalCard.
  */
-export function QuestionCard({ question: q, agentName, initials, hue, onChanged, onOpenChat }: {
+export function QuestionCard({ question: q, agentName, initials, hue, onChanged, onOverruled, onOpenChat }: {
   question: Question
   agentName: string
   initials: string
   hue: string
   onChanged?: () => void
+  onOverruled?: (reopened: Question) => void
   onOpenChat?: () => void
 }) {
   const [picks, setPicks] = useState<string[]>([])
@@ -23,6 +24,23 @@ export function QuestionCard({ question: q, agentName, initials, hue, onChanged,
   const [error, setError] = useState<string | null>(null)
   const open = q.status === 'open'
   const multi = q.answer_type === 'multi_choice'
+  const delegate = delegateBy(q)
+  const previous = q.answer_history?.[0]
+  const relay = q.answered_by?.startsWith('relay:') ? q.answered_by.slice(6) : null
+
+  async function overrule() {
+    if (busy) return
+    setBusy(true); setError(null)
+    try {
+      const reopened = await overruleQuestion(q.id)
+      if (onOverruled) onOverruled(reopened)
+      else onChanged?.()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function submit(choices: string[], answerText: string | null) {
     if (busy) return
@@ -53,11 +71,30 @@ export function QuestionCard({ question: q, agentName, initials, hue, onChanged,
       <Text style={styles.title}>{q.title}</Text>
       {q.context ? <Text style={styles.context}>{q.context}</Text> : null}
 
-      {!open ? (
+      {previous ? (
+        <View style={styles.quote}>
+          <Text style={styles.quoteFrom}>You overruled {delegateBy(previous)}</Text>
+          <Text style={styles.quoteText}>{answerText(previous.answer)}</Text>
+          <Text style={styles.quoteText}>{previous.answer.delegate_reason}</Text>
+          {open && previous.delivered_at ? <Text style={styles.quoteText}>The agent received this answer. Send your correction below.</Text> : null}
+        </View>
+      ) : null}
+      {delegate && q.status === 'answered' ? (
+        <View style={styles.approval}>
+          <View style={styles.actions}>
+            <Badge label={`Answered by ${delegate}`} color={colors.accent} soft={colors.accentSoft} />
+            <PillButton label={busy ? 'Reopening…' : 'Overrule'} disabled={busy} onPress={() => void overrule()} />
+          </View>
+          <Text style={styles.optionLabel}>{answerText(q.answer)}</Text>
+          <Text style={styles.context}>{q.answer?.delegate_reason}</Text>
+        </View>
+      ) : !open ? (
         <View style={styles.answered}>
           <Icon name={q.status === 'answered' ? 'checkmark-circle' : 'remove-circle-outline'} size={16} color={q.status === 'answered' ? colors.success : colors.muted2} />
-          <Text style={styles.answeredText} numberOfLines={3}>
-            {q.status === 'withdrawn' ? 'Withdrawn' : [q.answer?.labels?.join(', '), q.answer?.message_text ?? q.answer?.text].filter(Boolean).join(' — ') || 'Answered'}
+          <Text style={styles.answeredText}>
+            {relay ? `Answered by ${relay} for you\n` : ''}
+            {q.status === 'withdrawn' ? 'Withdrawn' : answerText(q.answer) || 'Answered'}
+            {relay && q.answer?.relayed_from ? `\n“${q.answer.relayed_from}”` : ''}
           </Text>
         </View>
       ) : q.answer_type === 'message_approval' && q.message ? (
@@ -92,7 +129,7 @@ export function QuestionCard({ question: q, agentName, initials, hue, onChanged,
           />
           <View style={styles.actions}>
             <PillButton
-              label={busy ? 'Sending…' : 'Answer'}
+              label={busy ? 'Sending…' : previous ? 'Send correction' : 'Answer'}
               variant="primary"
               disabled={busy || (q.answer_type === 'free_text' ? !text.trim() : !picks.length && !text.trim())}
               onPress={() => void submit(q.answer_type === 'free_text' ? [] : picks, text.trim() || null)}

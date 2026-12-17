@@ -2,7 +2,14 @@
 
 Shared source of truth for Codex and Claude agents working in this repository.
 
-Qalatra is Justin's personal task management system: a local SQLite database owned by Qalatra Server, an MCP server for Claude integration, and an Electron/React UI client.
+Qalatra is a task management system with a local SQLite database owned by Qalatra Server, an MCP server for agent integration, and desktop and mobile clients.
+
+## Portable code and examples
+
+- Take owner, agent, delegate, context and instance identities from configuration or stored records. Never give a particular name, folder or email special behavior. Use roles such as “the owner” and “the asking agent” in comments and product copy.
+- Use fictional people, agents and projects in tests, tool descriptions, UI examples and documentation. Use reserved example domains and synthetic data. Keep personal contact details, workstation paths and live fleet inventories out of the repository.
+- Resolve locations from the checkout, the current home directory or an environment setting. Keep credentials outside the checkout.
+- When a developer decision needs attribution, use the verified GitHub handle and link the relevant commit, issue or pull request when available. Preserve authorship, licenses, copyright, public repository URLs and shipped application identifiers.
 
 ---
 
@@ -31,6 +38,7 @@ Qalatra is Justin's personal task management system: a local SQLite database own
 ├── s3.js                   ← S3/R2 attachment helpers
 ├── docs/
 │   ├── agent-to-agent-threads.md ← Threads design note + build status (steps 1–3 built: single-box threads, reply turns, cross-box peers)
+│   ├── question-delegates.md ← Verified MCP delegate decisions, keys, audit and human corrections
 │   ├── capabilities.md     ← Capability registry guide: agent.config metadata, permissions, delegation, MCP/API usage
 │   ├── flightdesk-integration.md ← FlightDesk as orchestrator: per-folder .flightdeskrc, dispatch poller, lifecycle reporting, core/integration boundary
 │   ├── executive-agent-rollout.md ← Handoff guide for enriching real agents and using Qalatra as an executive-assistant layer
@@ -107,7 +115,7 @@ Set `QALATRA_TUNNEL_HOSTNAME=qalatra.example.com` on that command to install the
 
 Qalatra servers use two separate Cloudflare trust channels:
 
-- Operator access hostnames for SSH/noVNC belong behind Cloudflare Access, SSH keys, and any VPN/email policies needed for Justin or an ops user.
+- Operator access hostnames for SSH/noVNC belong behind Cloudflare Access, SSH keys, and any VPN/email policies needed for the owner or an operator.
 - The Qalatra API hostname must not be added to that Access application. It should be reachable through Cloudflare Tunnel without an Access login wall, because Qalatra's bearer tokens are the product auth layer used by Electron, web, and mobile clients.
 
 It is fine for `~/.cloudflared/cert.pem` to already exist from the operator setup. `install-cloudflare-tunnel.sh` reuses that account login, creates or reuses the separate `qalatra-api` tunnel, and writes separate Qalatra-only service/config files.
@@ -122,7 +130,7 @@ SQLite at `~/IdeaProjects/qalatra/db/tasks.db` in dev. Schema is managed via inl
 
 **Statuses:** `active`, `done`, `snoozed`, `archived`
 **Task types:** `task`, `event`, `reminder`
-**Contexts:** stored in the `contexts` table. Use `list_contexts` to see all registered contexts. Use `create_context` to register a new one. Default contexts: `monroe`, `biztobiz`, `pirateandfox`, `silvermouse`, `flightdesk`, `personal`, `internal`.
+**Contexts:** stored in the `contexts` table. Use `list_contexts` to see all registered contexts. Use `create_context` to register a new one. New databases start with `personal`. Discover any additional contexts from the instance.
 
 ---
 
@@ -177,7 +185,7 @@ never list its variables) while no fleet job is queued or running, and record th
 
 ## Development Autonomy
 
-**You have full autonomy to evolve this system** — add fields, add MCP tools, restructure queries, fix edge cases, improve the UI. You do not need to ask permission before making changes. If you spot something that would make the system work better, just do it and tell Justin what you changed and why.
+**You have full autonomy to evolve this system** — add fields, add MCP tools, restructure queries, fix edge cases, improve the UI. You do not need to ask permission before making changes. If you spot something that would make the system work better, just do it and tell the user what you changed and why.
 
 The only exception: **destructive schema changes** (dropping columns, renaming existing fields that have live data) — flag those briefly before running.
 
@@ -220,6 +228,13 @@ node assets/build-icon.mjs
 ---
 
 ## Agent Runtimes
+
+Claude profile selection is local to the server running the work. `server/claude-profiles.js`
+discovers and validates profile folder names. `GET /conversations/runtimes` returns them on
+the Claude entry. `claude_profile` on tasks and conversations is copied to each queued job.
+NULL preserves automatic selection. Match both agent folder and profile when resuming tasks,
+and restrict explicit chats' transcript and session lookups to that profile. An unavailable
+selection must fail without switching accounts. See [Claude profiles](docs/capabilities.md#claude-profiles).
 
 Agent jobs run in one of two modes, decided by whether `agent.config`'s `command` contains a
 placeholder (`{spec_file}`, `{description}`, `{title}`):
@@ -417,7 +432,7 @@ and only the oldest queued job per key appears in a batch. A backlog landing aft
 therefore drains one per key at a time. Covered by `npm run test:job-concurrency`.
 
 **Per-task worktrees (opt-in, `agent.config` `"worktrees": true`).** One key per folder serializes
-a repo's whole FlightDesk workload behind itself (on drift, four dispatches queued together started
+a repo's whole FlightDesk workload behind itself (on one server, four dispatches queued together started
 90–303 minutes later). With the opt-in, a job carrying a task identity (`external_meta.task_ref`)
 runs in its own checkout at `<repo-root>/.qalatra-worktrees/<task_ref>/<same subfolder>` and is keyed
 `<folder key>#<task_ref>`: different tasks run in parallel up to the configured `maxConcurrentJobs`, one task's
@@ -447,7 +462,7 @@ jobs still serialize. `server/worktrees.js` owns it:
   and removal share a per-worktree lock.
 - Docker: before removal, a Compose project that is the worktree's **own** (every compose file
   inside it, no container bind-mounting anything outside it) is brought down with `down -v`. A
-  project also run from elsewhere is left running: mi-core's stack is one project ("mi-core") with
+  project also run from elsewhere is left running: a shared project can have
   fixed container names and data in the main checkout, so stopping it would take down the shared dev
   database. Files a container left root-owned (rm fails EACCES/EPERM/ENOTEMPTY) are deleted through
   `docker run --rm -v <worktree>:/w alpine:3`, only for a real folder (not a symlink) directly under

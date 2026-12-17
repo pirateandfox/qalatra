@@ -3,7 +3,7 @@
 // authenticates to (docs/agent-to-agent-threads.md, "Pairing").
 //
 //   QALATRA_PAIR_A_TOKEN=… QALATRA_PAIR_B_TOKEN=… \
-//     node scripts/pair-thread-peers.mjs https://api-shi.example.com https://api-drift.example.com
+//     node scripts/pair-thread-peers.mjs https://api-a.example.com https://api-b.example.com
 //
 // The two tokens are each box's full_access (owner) token, read from the environment so they never
 // appear in shell history or `ps`. The peer keys this mints go from one box's API straight into

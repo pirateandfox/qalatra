@@ -1,13 +1,12 @@
 # Qalatra agent workspace — design brief (for Claude Design)
 
-_2026-12-02. Source: `projects/qalatra/docs/2026-12-02-agent-workspace-brief.md` and Justin's follow-ups
-in the Qalatra session the same day. Backend is being built alongside this design; data fields below
-are what the screens can rely on._
+_This [2026-12-02 brief](https://github.com/pirateandfox/qalatra/commit/e016a0f8cde4b6740ccabf803166c0e03b5265bc) incorporates follow-ups from @justinhandley that day.
+The screens can rely on the fields below as the backend takes shape._
 
 ## Goal
 
-Justin should work in Qalatra instead of Warp. Today he runs 8–10 long-lived Claude agents in Warp
-terminals, each launched by `cd`-ing into a folder under his projects directory and running `claude`.
+Support a user who runs 8–10 long-lived Claude agents in Warp terminals and wants to move
+that work into Qalatra. Today the user starts `claude` in each project folder.
 Questions those agents ask get buried in long streams; sessions are terminals, not conversations.
 
 This round makes **agents and conversations with them** a first-class part of Qalatra, next to tasks,
@@ -37,7 +36,7 @@ New order and naming:
 1. **Tasks** — replaces Priority. Tabs at the top of the screen: **Priority** (today's list, the
    current Priority view) and **Background** (what the "Code" item shows today: tasks being worked
    by agent jobs, grouped Running / Queued / Idle). "Code" leaves the sidebar.
-2. **Agents** — new top-level item, second. Badge: number of things waiting on Justin (open
+2. **Agents** — new top-level item, second. Badge: number of things waiting on the user (open
    questions + permission requests + stopped loops).
 3. **Questions** — or a badge/entry inside Agents; designer's call. It must be reachable in one click
    from anywhere, with a count.
@@ -45,13 +44,13 @@ New order and naming:
 
 ## 2. Agents (list)
 
-An **agent** is a folder under the projects directory (e.g. `pirateandfox/flightdesk-pm`) that has
-been registered with Qalatra. Fields: `name`, `path`, `project` (context such as `pirateandfox`,
-`monroe`, `biztobiz`, `personal`), `avatar` (uploaded image, or a generated icon/emoji + colour when
+An **agent** is a folder under the projects directory (e.g. `studio/flightdesk-pm`) that has
+been registered with Qalatra. Fields: `name`, `path`, `project` (context such as `studio`,
+`northwind`, `wholesale`, `personal`), `avatar` (uploaded image, or a generated icon/emoji + colour when
 none), `description` (one line), `runs_on` default (`laptop` 💻 or `cloud` ☁), `favorite` (bool),
 `hidden` (bool).
 
-Per agent, derived: count of live conversations, count waiting on Justin, last activity time, and
+Per agent, derived: count of live conversations, count waiting on the user, last activity time, and
 whether anything is currently working.
 
 Needs:
@@ -65,8 +64,8 @@ Needs:
 
 Header: avatar, name, project, path, default location, Favorite toggle.
 
-Body: **its conversations**. An agent can have several at once (Justin often does two things with
-one agent). Each row: title (auto from first message, editable), state, location badge, last
+Body: **its conversations**. An agent can have several at once (for example, two independent
+tasks with the same agent). Each row: title (auto from first message, editable), state, location badge, last
 activity, open-question count, optional linked task. Actions: **New conversation**, open,
 play/pause, close, archive. Archived/closed conversations collapsed under "Closed" with a
 **Clear** action.
@@ -81,7 +80,7 @@ Fields: `title`, `agent`, `session_id`, `location` (`laptop` / `cloud`), `mode`,
 `created_at`, `last_activity_at`, `linked_task` (optional).
 
 **Modes** (chosen at creation, changeable):
-- **Live** (default): a long-running Claude process. Justin's messages and answers are pushed into
+- **Live** (default): a long-running Claude process. The user's messages and answers are pushed into
   it immediately, even while it is mid-loop.
 - **Turns**: for slow conversations checked rarely. Each message resumes the session, runs one turn,
   and the process exits. Nothing held open on the server.
@@ -91,12 +90,12 @@ Fields: `title`, `agent`, `session_id`, `location` (`laptop` / `cloud`), `mode`,
 - **Waiting on you** — an open question or permission request, or the loop has stopped and wants
   input. The most important state to make visible.
 - **Paused** — no process running. Auto-pauses after a period with nothing running; also a manual
-  Pause button. Opening a paused conversation does **not** start it; it resumes only when Justin
+  Pause button. Opening a paused conversation does **not** start it; it resumes only when the user
   sends a message ("click through ten agents, nothing starts").
 - **Closed** — finished and archived.
 
 Transcript elements to design:
-- Justin's messages and the agent's replies (markdown, code blocks).
+- The user's messages and the agent's replies (markdown, code blocks).
 - **Tool activity** — collapsed by default into compact one-liners ("Edited 3 files", "Ran tests ✓",
   "Called FlightDesk: list_tasks"), expandable. Long loops produce thousands of these; they must not
   bury the conversation.
@@ -108,7 +107,7 @@ Transcript elements to design:
 Composer: text input, attach files, send. While Live and working, sending still works (message is
 delivered into the running loop).
 
-Header actions: Pause/Play, **Close** (runs Justin's wrap-up routine — a configurable per-agent
+Header actions: Pause/Play, **Close** (runs the user’s wrap-up routine — a configurable per-agent
 prompt, default: "Is anything left hanging we haven't discussed? If not, commit all your work and
 make sure everything is synced." The reply is shown; the conversation archives only if nothing is
 left open), **Open terminal** (the raw Claude TUI on the same session, as an escape hatch), link to
@@ -149,8 +148,8 @@ and cloud terminals sit side by side.
 
 ## Deliverables wanted
 
-Clickable HTML screens using realistic data (agents like "FlightDesk PM", "Monroe Ops", "Qalatra
-Dev", "Shi"; a conversation mid-loop clearing FlightDesk tasks with two open questions and one
+Clickable HTML screens using realistic data (agents like "FlightDesk PM", "Northwind Ops", "Qalatra
+Dev", "Ivy"; a conversation mid-loop clearing FlightDesk tasks with two open questions and one
 permission request). Desktop and phone layouts for Agents, one agent, a conversation, and the
 Questions inbox. A small set of visual tokens (colour, type, spacing, state colours) the
 implementation can adopt.

@@ -1,8 +1,7 @@
 // Conversations with agents (plan/AGENT_WORKSPACE_DESIGN_BRIEF.md §3–4). A conversation is one
-// long Claude Code session in an agent's folder — the thing Justin used to keep open in a terminal
-// for days — and is deliberately not a task: no due date, priority, notes or status, and nothing of
-// it appears under Tasks. The chat itself is read from Claude's transcript (server/transcripts.js);
-// this table only holds what Qalatra needs to drive the session.
+// long-running session in an agent's folder. It has no due date, priority or task status.
+// The chat comes from the session transcript (server/transcripts.js). This table only holds
+// what Qalatra needs to drive the session.
 //
 // Two modes:
 // - turns: each message is one agent_jobs row with conversation_id set and task_id NULL. The job
@@ -14,8 +13,11 @@
 // `--session-id` on the first turn, so the transcript can be found while that turn is still running.
 
 import crypto from 'crypto'
+import { profileDir, profileDirs } from './claude-profiles.js'
+import { transcriptExists } from './transcripts.js'
 
 import { inferRuntime } from './agent-runtimes.js'
+import { delegateBy, relayedBy } from './questions.js'
 
 export const CONVERSATION_MODES = ['turns', 'live']
 /** Which CLI a chat runs. Chosen when the chat starts and never changes (its session belongs to it). */
@@ -83,6 +85,8 @@ export function ensureConversationSchema(db) {
   tryAlter(db, 'ALTER TABLE conversations ADD COLUMN live_ended_at TEXT')
   // 'claude' or 'codex'. A Codex chat's session_id is a placeholder until Codex reports the id it
   // picked (Codex can't be handed one), then it is the Codex session id.
+  tryAlter(db, 'ALTER TABLE conversations ADD COLUMN claude_profile TEXT')
+  tryAlter(db, 'ALTER TABLE agent_jobs ADD COLUMN claude_profile TEXT')
   tryAlter(db, "ALTER TABLE conversations ADD COLUMN runtime TEXT NOT NULL DEFAULT 'claude'")
   // The model an OpenCode chat runs (provider/model); NULL leaves it to the CLI's own default.
   tryAlter(db, 'ALTER TABLE conversations ADD COLUMN model TEXT')
@@ -225,12 +229,13 @@ export function opencodeConversationCommand(cfg, conv, settings = {}) {
   return { command, source: picked.source, declaredRuntime: 'opencode' }
 }
 
-export function createConversation(db, { agent_path, title = null, mode = 'turns', session_id = null, linked_task_id = null, local_copy = false, local_command = null, runtime = 'claude', model = null } = {}) {
+export function createConversation(db, { agent_path, title = null, mode = 'turns', session_id = null, linked_task_id = null, local_copy = false, local_command = null, runtime = 'claude', model = null, claude_profile = null } = {}) {
   const agentPath = typeof agent_path === 'string' ? agent_path.trim() : ''
   if (!agentPath) throw fail(400, 'agent_path required')
   if (!CONVERSATION_MODES.includes(mode)) throw fail(400, `mode must be one of ${CONVERSATION_MODES.join(', ')}`)
   const rt = runtime ?? 'claude'
   if (!CONVERSATION_RUNTIMES.includes(rt)) throw fail(400, `runtime must be one of ${CONVERSATION_RUNTIMES.join(', ')}`)
+  profileDir(claude_profile, rt)
   if (session_id != null && !SESSION_RE.test(String(session_id))) throw fail(400, 'session_id is not a Claude session id')
   // OpenCode has no terminal chat here yet: its chats run one turn per message.
   if (rt === 'opencode' && mode === 'live') throw fail(400, 'OpenCode chats run in Turns mode')
@@ -238,7 +243,14 @@ export function createConversation(db, { agent_path, title = null, mode = 'turns
   if (chatModel && !MODEL_RE.test(chatModel)) throw fail(400, 'model must look like provider/model')
   if (session_id) {
     const taken = db.prepare(`SELECT id FROM conversations WHERE session_id = ? AND status = 'open'`).get(String(session_id))
-    if (taken) return getConversation(db, taken.id)
+    if (taken) {
+      const existing = getConversation(db, taken.id)
+      if (claude_profile && existing.claude_profile !== claude_profile) throw fail(409, 'This session already belongs to an open chat with another profile setting.')
+      return existing
+    }
+    if (claude_profile && !transcriptExists(session_id, { cwd: agentPath, configDirs: profileDirs(claude_profile) })) {
+      throw fail(409, 'That session is unavailable under the selected Claude profile.')
+    }
   }
   if (linked_task_id && !db.prepare('SELECT 1 FROM tasks WHERE id = ?').get(String(linked_task_id))) throw fail(400, 'linked task not found')
   const localCopy = local_copy === true || local_copy === 1
@@ -246,9 +258,9 @@ export function createConversation(db, { agent_path, title = null, mode = 'turns
   const id = crypto.randomUUID()
   const at = nowIso()
   const t = cleanTitle(title)
-  db.prepare(`INSERT INTO conversations (id, agent_path, title, title_chosen, session_id, session_started, mode, linked_task_id, local_copy, local_command, runtime, model, created_at, last_activity_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(id, agentPath, t, t ? 1 : 0, session_id ? String(session_id) : crypto.randomUUID(), session_id ? 1 : 0, mode, linked_task_id ?? null, localCopy ? 1 : 0, localCommand, rt, chatModel, at, at)
+  db.prepare(`INSERT INTO conversations (id, agent_path, title, title_chosen, session_id, session_started, mode, linked_task_id, local_copy, local_command, runtime, model, claude_profile, created_at, last_activity_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, agentPath, t, t ? 1 : 0, session_id ? String(session_id) : crypto.randomUUID(), session_id ? 1 : 0, mode, linked_task_id ?? null, localCopy ? 1 : 0, localCommand, rt, chatModel, claude_profile, at, at)
   return getConversation(db, id)
 }
 
@@ -320,11 +332,12 @@ export function queueConversationTurn(db, id, { text, kind = 'message' } = {}) {
   const body = typeof text === 'string' ? text.trim() : ''
   if (!body) throw fail(400, 'message text required')
   if (body.length > MESSAGE_MAX) throw fail(400, `message is ${body.length} characters; the limit is ${MESSAGE_MAX}`)
+  profileDir(conv.claude_profile, conv.runtime)
   const jobId = crypto.randomUUID()
   const at = nowIso()
   db.transaction(() => {
-    db.prepare(`INSERT INTO agent_jobs (id, task_id, agent_path, prompt, user_message, conversation_id, conversation_kind) VALUES (?, NULL, ?, ?, ?, ?, ?)`)
-      .run(jobId, conv.agent_path, body, body, conv.id, kind)
+    db.prepare(`INSERT INTO agent_jobs (id, task_id, agent_path, prompt, user_message, conversation_id, conversation_kind, claude_profile) VALUES (?, NULL, ?, ?, ?, ?, ?, ?)`)
+      .run(jobId, conv.agent_path, body, body, conv.id, kind, conv.claude_profile)
     db.prepare(`UPDATE conversations SET status = 'open', closed_at = NULL, closing = CASE WHEN ? THEN 1 ELSE closing END, last_activity_at = ?,
                   title = CASE WHEN title_chosen = 0 AND title IS NULL THEN ? ELSE title END WHERE id = ?`)
       .run(kind === 'wrap_up' ? 1 : 0, at, titleFromMessage(body), conv.id)
@@ -381,13 +394,13 @@ export function clearClosedConversations(db, { agent_path }) {
  */
 export function conversationTurnSession(db, job, { transcriptExists = () => false } = {}) {
   if (!job?.conversation_id) return null
-  const conv = db.prepare('SELECT session_id, session_started, agent_path, runtime FROM conversations WHERE id = ?').get(job.conversation_id)
+  const conv = db.prepare('SELECT session_id, session_started, agent_path, runtime, claude_profile FROM conversations WHERE id = ?').get(job.conversation_id)
   if (!conv) return { prevSessionId: null, newSessionId: null }
   const prior = db.prepare(`SELECT 1 FROM agent_jobs WHERE conversation_id = ? AND id != ? AND session_id IS NOT NULL LIMIT 1`).get(job.conversation_id, job.id)
   // Not `session_started` alone: a Live terminal sets it on launch, and if Claude never started there
   // (or exited before the first message) no session exists, so --resume would fail with "No
   // conversation found". A turn that ran (codex keeps no Claude transcript) or a transcript counts.
-  const started = prior || transcriptExists(conv.session_id, conv.agent_path, conv.runtime ?? 'claude')
+  const started = prior || transcriptExists(conv.session_id, conv.agent_path, conv.runtime ?? 'claude', conv.claude_profile)
   return started ? { prevSessionId: conv.session_id, newSessionId: null } : { prevSessionId: null, newSessionId: conv.session_id }
 }
 
@@ -473,7 +486,11 @@ export function answerDeliveryMessage(question) {
   if (a.labels?.length) parts.push(a.labels.join(', '))
   if (a.text) parts.push(a.text)
   const head = `Answer to your question “${question.title}” (question ${question.id}): ${parts.join(' — ') || '(no text)'}`
-  // Relayed by another agent (answer_question): say who, and quote the human's own words.
-  const by = typeof question.answered_by === 'string' && question.answered_by.startsWith('relay:') ? question.answered_by.slice(6) : null
+  const delegate = delegateBy(question)
+  if (delegate) return `${head}\n\nAnswered by ${delegate} (answered_by: ${question.answered_by}). ${a.delegate_reason ?? ''}`
+  if (a.revised_by === 'human' && question.answered_by === 'human') {
+    return `${head}\n\nThis replaces the earlier delegate decision (answered_by: human, revised_by: human).`
+  }
+  const by = relayedBy(question)
   return by && a.relayed_from ? `${head}\n\nRelayed by ${by} for the human, who said: “${a.relayed_from}”` : head
 }

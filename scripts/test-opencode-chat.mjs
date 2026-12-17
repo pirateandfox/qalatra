@@ -89,7 +89,7 @@ assert.match(String(conversationCommand({ command: 'opencode run --auto' }, { ru
 
 // ── Transcript ───────────────────────────────────────────────────────────────
 assert.equal(opencodeSessionExists('ses_d94e08d7bffeAbC'), true)
-assert.equal(opencodeSessionExists('4a5ac35a-1c7f-4b6d-86df-2195df0187cc'), false, 'the placeholder id is not a session')
+assert.equal(opencodeSessionExists('cccc3333-0000-4000-8000-000000000003'), false, 'the placeholder id is not a session')
 const t = parseOpencodeExport({
   info: { id: 'ses_x', title: 'Fig' },
   messages: [

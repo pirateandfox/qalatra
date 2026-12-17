@@ -58,7 +58,7 @@ FlightDesk sends preview QA (trigger `QA_PREVIEW_TRIGGER`, phase `CODE_REVIEW`) 
 `CUSTOM` dispatch to the task's QA assignee. When that assignee is an agent user bound to a folder
 on a box, Qalatra runs it like any other dispatch. Nothing QA-specific is built in. The folder needs:
 
-- **Its own `.flightdeskrc`** holding the QA agent user's key ("Wisp QA"), never the builder's.
+- **Its own `.flightdeskrc`** holding the QA agent user's key ("Nova QA"), never the builder's.
   Each folder with an rc is polled with its own credential, so a QA folder and the builder's folder
   on one box poll separately. The folder must sit inside the box's scan root and hold an
   `agent.config`, or the scan never finds it and it is never polled. Nesting under another agent's
@@ -89,9 +89,9 @@ Example `agent.config`:
 
 ```json
 {
-  "name": "Wisp QA",
-  "description": "Browser QA of mi-core changes on FlightDesk previews: checks spec, behaviour, visuals and staging data, then records a verdict in FlightDesk or hands off to human QA",
-  "context": "monroe",
+  "name": "Nova QA",
+  "description": "Browser QA of store-core changes on FlightDesk previews: checks spec, behaviour, visuals and staging data, then records a verdict in FlightDesk or hands off to human QA",
+  "context": "northwind",
   "command": "claude --dangerously-skip-permissions",
   "env": { "CLAUDE_MCP_FLIGHTDESK_AUTHORIZATION": "Bearer ${FLIGHTDESK_API_KEY}" },
   "memory_high": "2G",
@@ -226,7 +226,7 @@ the status endpoint and the Integrations settings panel.
 - `POST /api/v1/integrations/flightdesk/poll` — poll now. Bypasses the rejected-credential backoff, so
   a fixed key can be confirmed immediately.
 - A rejected credential (401) is retried every 5 minutes on the automatic tick so the attempt stays
-  visible; verified on Shi 2026-09-18 (rejected within one tick, recovered at the 5-minute retry).
+  visible; verified on a canary server on 2026-09-18 (rejected within one tick, recovered at the 5-minute retry).
 - `settings.flightdeskEnabled = false` turns the integration off without removing any file.
 - Settings → Integrations shows each bound folder's last poll, errors, and counts.
 - Tests: `npm run test:flightdesk-dispatch`, `npm run test:job-concurrency`.

@@ -4,7 +4,7 @@ Date: 2026-05-23
 
 ## Goal
 
-Build Qalatra into the agent operating layer for Justin's workspace.
+Build Qalatra into the agent operating layer for the user's workspace.
 
 Today, Qalatra is a task manager, MCP server, agent dispatcher, daily note store, and UI. The next step is to make it the system that helps a top-level assistant answer:
 
@@ -63,7 +63,7 @@ Do not make the capability registry "just a vector database." A vector index can
 
 Do not bake an agency/client worldview into Qalatra's core data model.
 
-Justin's workspace has many clients, so cross-client contamination is an important guardrail. But other Qalatra users may have no clients at all. An ecommerce operator might need stores, brands, suppliers, products, campaigns, channels, or fulfillment workflows. A personal user might need life areas, households, medical providers, insurance policies, or projects. A software team might need repos, products, customers, environments, or incidents.
+A workspace that serves many clients needs to keep their data separate. Other workspaces may have no clients at all. An ecommerce operator might need stores, brands, suppliers, products, campaigns, channels, or fulfillment workflows. A personal user might need life areas, households, medical providers, insurance policies, or projects. A software team might need repos, products, customers, environments, or incidents.
 
 The core product should use flexible scopes and relationships:
 
@@ -727,7 +727,7 @@ For `get_context_bundle(query)`:
    - load more files
    - create/update a task
    - delegate to a Qalatra agent
-   - ask Justin for confirmation
+   - ask the user for confirmation
 
 Return source citations as paths or DB IDs so agents can inspect details.
 
@@ -826,8 +826,8 @@ Scope:
 
 Acceptance:
 
-- Justin can see what Qalatra thinks exists.
-- Justin can fix bad metadata without editing SQLite manually.
+- The user can see what Qalatra thinks exists.
+- The user can fix bad metadata without editing SQLite manually.
 - Agents can still operate through MCP without the UI.
 
 ## Files Likely To Change

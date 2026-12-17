@@ -59,9 +59,9 @@ try {
   // An Inbox-flagged weekly series carrying every field C15 protects.
   function seed(id, due = t, extra = {}) {
     db.prepare(`INSERT INTO tasks (id, title, notes, links, status, context, start_date, due_date, task_type, recurrence,
-        time_estimate, inbox, agent_path, agent_resume, agent_autorun, agent_autorun_time, missed_occurrence)
+        time_estimate, inbox, agent_path, claude_profile, agent_resume, agent_autorun, agent_autorun_time, missed_occurrence)
       VALUES (@id, 'weekly review', 'standing notes', @links, 'active', 'personal', @start, @due, 'task', 'weekly',
-        45, 1, '/agents/review', 0, 1, '06:30', @missed)`)
+        45, 1, '/agents/review', '.claude-work', 0, 1, '06:30', @missed)`)
       .run({ id, links, start: offsetDate(due, -1), due, missed: extra.missed ?? null })
   }
   const spawnedFrom = id => db.prepare('SELECT * FROM tasks WHERE series_id = ? AND id != ?').get(id, id)
@@ -74,6 +74,7 @@ try {
     assert.equal(s.links, links, `${label}: links carried over`)
     assert.equal(s.time_estimate, 45, `${label}: time_estimate carried over`)
     assert.equal(s.agent_path, '/agents/review', `${label}: agent_path carried over`)
+    assert.equal(s.claude_profile, '.claude-work', `${label}: profile carried over`)
     assert.equal(s.agent_resume, 0, `${label}: agent_resume carried over`)
     assert.equal(s.agent_autorun, 1, `${label}: agent_autorun carried over`)
     assert.equal(s.agent_autorun_time, '06:30', `${label}: agent_autorun_time carried over`)

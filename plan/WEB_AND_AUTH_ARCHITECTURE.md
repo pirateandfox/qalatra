@@ -119,7 +119,7 @@ environment variables documented below.
 The current launch catalog lives in the project planning workspace:
 
 ```txt
-/Users/justinhandley/IdeaProjects/projects/qalatra/business-plan/sales-portal-catalog-v1.md
+<workspace>/projects/qalatra/business-plan/sales-portal-catalog-v1.md
 ```
 
 Implementation rules from that catalog:

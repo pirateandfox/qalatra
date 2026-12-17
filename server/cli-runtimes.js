@@ -10,6 +10,7 @@
 
 import { execFile } from 'node:child_process'
 import os from 'node:os'
+import { claudeProfiles } from './claude-profiles.js'
 
 const NAMES = ['claude', 'codex', 'opencode']
 const LABELS = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' }
@@ -143,5 +144,8 @@ export function agentsFrom(found, settings = {}) {
 
 /** The agents this machine offers for chats and terminals. */
 export async function availableAgents(settings = {}, opts = {}) {
-  return agentsFrom(await detected(opts), settings)
+  const agents = agentsFrom(await detected(opts), settings)
+  const claude = agents.find(a => a.id === 'claude')
+  if (claude) claude.profiles = claudeProfiles()
+  return agents
 }

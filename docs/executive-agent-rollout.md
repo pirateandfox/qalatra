@@ -1,6 +1,6 @@
 # Qalatra Executive Agent Rollout
 
-This document is the handoff for enriching the agents in Justin's Projects folder so Qalatra can support a single executive assistant: one normal chat surface that knows what agents exist, what context exists, where that context lives, and what to load or delegate at the right time.
+This document is the handoff for enriching the agents under the configured agent root so Qalatra can support a single executive assistant: one normal chat surface that knows what agents exist, what context exists, where that context lives, and what to load or delegate at the right time.
 
 The goal is not to build one giant prompt containing everything. The goal is to make Qalatra the operating layer that lets one executive agent discover the right capability and retrieve the right memory on demand.
 
@@ -8,10 +8,10 @@ The goal is not to build one giant prompt containing everything. The goal is to 
 
 The executive agent should be able to answer or route requests like:
 
-- "What do we know about this Monroe client issue?"
+- "What do we know about this Northwind client issue?"
 - "Which agent should handle this Missive thread?"
 - "File this invoice."
-- "What was I trying to do with Silvermouse last week?"
+- "What was I trying to do with Bluebird last week?"
 - "Spin up the right agent for this repo task."
 - "Do we already have context for this person or project?"
 
@@ -26,7 +26,7 @@ Use this first when the request is about who or what can do something.
 Examples:
 
 ```json
-{ "query": "file this invoice", "context": "monroe" }
+{ "query": "file this invoice", "context": "northwind" }
 ```
 
 ```json
@@ -39,7 +39,7 @@ Useful fields returned by capability search:
 
 - `name`: human-readable capability name
 - `description`: what it does
-- `context`: entity or operating area, such as `monroe`, `personal`, or `internal`
+- `context`: entity or operating area, such as `northwind`, `personal`, or `internal`
 - `project`: optional narrower project or repo
 - `kind`: usually `agent` for now
 - `delegation_mode`: how the executive should use it
@@ -56,11 +56,11 @@ Use this when the request depends on remembered context, past decisions, recent 
 Examples:
 
 ```json
-{ "query": "Monroe billing decision", "limit": 5 }
+{ "query": "Northwind billing decision", "limit": 5 }
 ```
 
 ```json
-{ "query": "Silvermouse", "date_from": "2026-05-01", "date_to": "2026-05-24" }
+{ "query": "Bluebird", "date_from": "2026-05-01", "date_to": "2026-05-24" }
 ```
 
 ```json
@@ -127,9 +127,9 @@ Top-level fields remain for Qalatra's runtime:
 
 ```json
 {
-  "name": "Monroe Invoice Filer",
-  "description": "Files Monroe invoice attachments into the correct folders and updates the task.",
-  "context": "monroe",
+  "name": "Northwind Invoice Filer",
+  "description": "Files Northwind invoice attachments into the correct folders and updates the task.",
+  "context": "northwind",
   "project": "billing",
   "command": "claude --dangerously-skip-permissions",
   "runtime": "claude",
@@ -147,19 +147,19 @@ Capability fields are for AI discovery and routing:
 
 ```json
 {
-  "name": "Monroe Invoice Filer",
-  "description": "Files Monroe invoice attachments into the correct folders and updates the task.",
-  "context": "monroe",
+  "name": "Northwind Invoice Filer",
+  "description": "Files Northwind invoice attachments into the correct folders and updates the task.",
+  "context": "northwind",
   "project": "billing",
   "command": "claude --dangerously-skip-permissions",
   "timeout_minutes": 30,
   "coding": false,
   "capability": {
     "kind": "agent",
-    "aliases": ["invoice filer", "Monroe AP filing", "billing document filing"],
+    "aliases": ["invoice filer", "Northwind AP filing", "billing document filing"],
     "triggers": [
       "file this invoice",
-      "save this Monroe invoice",
+      "save this Northwind invoice",
       "organize billing attachment",
       "attach invoice to the right client folder"
     ],
@@ -186,9 +186,9 @@ Capability fields are for AI discovery and routing:
       }
     ],
     "metadata": {
-      "owner": "justin",
+      "owner": "billing-team",
       "confidence": "production",
-      "notes": "Use only for Monroe billing/invoice workflows."
+      "notes": "Use only for Northwind billing/invoice workflows."
     }
   }
 }

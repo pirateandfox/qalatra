@@ -54,7 +54,7 @@ export interface MentionsPluginParams {
 }
 
 // Lexical's default punctuation set minus `-`, `_`, `/` and `.` so slugs like
-// `pirate-and-fox` or `v1.2` stay inside the query.
+// `project-alpha` or `v1.2` stay inside the query.
 const MENTION_PUNCTUATION = ",\\+\\*\\?\\$\\@\\|#{}\\(\\)\\^\\[\\]\\\\!%'\"~=<>:;"
 const DEFAULT_LIMIT = 6
 

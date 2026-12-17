@@ -14,7 +14,7 @@ import ChatQuestions from './ChatQuestions'
 import { listServers } from './servers'
 import ChatComposer from './ChatComposer'
 import LocationBadge from './LocationBadge'
-import { runtimeLabel } from './useServerRuntimes'
+import { profileLabel, runtimeLabel } from './useServerRuntimes'
 import { splitAttachments } from './chatAttachments'
 import { relativeTime } from './useAgentWorkspace'
 import FindBar from '../FindBar'
@@ -151,7 +151,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
     return () => { live = false; clearInterval(t); unsub() }
   }, [conversationId, home, sessionId])
 
-  // Keep the view pinned to the newest message unless Justin scrolled up to read.
+  // Keep the view pinned to the newest message unless the user scrolled up to read.
   useLayoutEffect(() => {
     const el = scroller.current
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight
@@ -277,6 +277,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
             <div className="aw-conv-head-meta">
               <ConversationBadge c={conv} />
               <LocationBadge on={home} />
+              {conv.claude_profile && <span className="aw-chip">Claude · {profileLabel(conv.claude_profile)}</span>}
               {conv.runtime && conv.runtime !== 'claude' && <span className="aw-chip" title={`This chat runs ${cli}${conv.model ? ` (${conv.model})` : ''}`}>{cli}{conv.model ? ` · ${conv.model.split('/').pop()}` : ''}</span>}
               {/* OpenCode chats run one turn per message; there is no Live terminal for them. */}
               {conv.runtime !== 'opencode' && <div className="aw-segmented small" role="radiogroup" aria-label="Mode">

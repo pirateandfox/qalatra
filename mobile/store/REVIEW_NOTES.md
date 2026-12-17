@@ -56,7 +56,7 @@ NOTES
 ## App Store Connect fields
 
 - Sign-in required: yes. Username `review@qalatra.com`, password `<PASSWORD>`.
-- Contact: Justin Handley, support@qalatra.com, phone (yours — Apple requires one).
+- Contact: the release contact’s full name, support@qalatra.com and a phone number for App Review.
 - App Review information is entered by hand in App Store Connect. `store.config.json` leaves it out
   (EAS requires a phone number there), so `eas metadata:push` never touches the notes, password or
   token.

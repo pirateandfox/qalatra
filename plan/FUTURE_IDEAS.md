@@ -14,7 +14,7 @@ The agent operating layer is no longer just a future idea. Personal vs agent-nod
 
 **The gap.** A chat running on one server (say the laptop's local server, using a local copy of a
 remote agent's folder) asks a question whose record lands on another server (wherever that agent's
-MCP points, e.g. shi). If the answer is given on the phone or another machine, nothing types it back
+MCP points, e.g. a remote server). If the answer is given on the phone or another machine, nothing types it back
 into the chat:
 
 - `forwardAnswer` in `packages/shared/src/agentWorkspace.ts` runs only in the client that answered,
@@ -90,7 +90,7 @@ Update: this should now feed the agent operating layer. Webhooks should normally
 - Each source has a stored HMAC secret; payloads are verified before any processing
 - Timestamp validation rejects replays older than ~5 minutes
 - The endpoint is **write-only** — it never returns task data, so there is nothing to exfiltrate even if the URL is discovered
-- A `webhooks` table stores source name, HMAC secret, and action rules (e.g. "GitHub PR opened → create task in context silvermouse")
+- A `webhooks` table stores source name, HMAC secret, and action rules (e.g. "GitHub PR opened → create task in context bluebird")
 
 **Public reachability:**
 - Run `cloudflared tunnel` as a launchd service (same mechanism as the MCP server)
@@ -139,7 +139,7 @@ For autonomous agent-node use, this is no longer just a convenience sync feature
 
 ## `defer_context` / bulk triage
 
-A single MCP call to snooze all active tasks in a context by N days (e.g. "Monroe is on hold for 2 weeks"). Currently solvable via chat — just say "snooze all active Monroe tasks until X" and Claude loops through them. Only worth building if the one-by-one approach becomes noticeably burdensome in practice.
+A single MCP call to snooze all active tasks in a context by N days (e.g. "Northwind is on hold for 2 weeks"). Currently solvable via chat — just say "snooze all active Northwind tasks until X" and Claude loops through them. Only worth building if the one-by-one approach becomes noticeably burdensome in practice.
 
 ---
 
