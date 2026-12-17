@@ -19,13 +19,16 @@ failed run or failed login check after upgrade.
 The optional server settings.json object has these defaults.
 
 ```json
-{"jobAlerts":{"questions":true,"loginProbe":true,"claudeBin":"claude","probeHours":6,"reminderRuns":3,"reminderHours":6,"push":true,"webhook":true,"sms":false}}
+{"jobAlerts":{"questions":true,"loginProbe":true,"probeHours":6,"reminderRuns":3,"reminderHours":6,"push":true,"webhook":true,"sms":false}}
 ```
 
 Keep credentials in the server service environment. Restart after changing it.
 
 * The probe runs `claude auth status --json` without a prompt. It can detect a reported
   logout or expiry. A local status alone cannot prove that a remote token works.
+  If the default command is absent from the service PATH, the probe also checks
+  `~/.local/bin/claude`. Omit `claudeBin` for automatic discovery. An explicit
+  executable always wins. An inconclusive probe logs a warning without opening an incident.
   Missing CLI, timeouts and unrecognized output are inconclusive. A real authentication
   failure needs a successful run with the matching login to recover.
 * CLAUDE_CODE_OAUTH_TOKEN is passed through to jobs. Set QALATRA_CLAUDE_TOKEN_EXPIRES_AT

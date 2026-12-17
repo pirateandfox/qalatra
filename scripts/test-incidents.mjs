@@ -46,6 +46,24 @@ assert.equal(
   }),
   null,
 )
+const attempted = []
+const missingOnPath = async (binary, args) => {
+  attempted.push(binary)
+  assert.deepEqual(args, ['auth', 'status', '--json'])
+  if (binary === join(folder, '.local', 'bin', 'claude')) return { stdout: '{"loggedIn":false}' }
+  throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+}
+assert.deepEqual(await probeLogin({}, { HOME: folder }, missingOnPath), { expired: true })
+assert.deepEqual(attempted, ['claude', join(folder, '.local', 'bin', 'claude')])
+attempted.length = 0
+assert.equal(await probeLogin({ claudeBin: 'custom' }, { HOME: folder }, missingOnPath), null)
+assert.deepEqual(attempted, ['custom'])
+attempted.length = 0
+assert.deepEqual(await probeLogin({}, { HOME: folder }, async binary => {
+  attempted.push(binary)
+  throw Object.assign(new Error('logged out'), { code: 1, stderr: 'Not logged in' })
+}), { expired: true })
+assert.deepEqual(attempted, ['claude'])
 await initDbWorker(folder)
 const db = new Database(join(folder, 'tasks.db'))
 try {

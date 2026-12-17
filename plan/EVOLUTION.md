@@ -3,6 +3,12 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## Login checks under user services (2026-12-17)
+
+Services can lack the shell path for a native Claude install. When the default
+command is missing, check the user's local installation. Preserve explicit paths
+and log inconclusive probes without exposing any command output.
+
 ## First-failure alerts and product privacy checks (2026-12-17)
 
 Failures create a local incident, one Questions card, one escalation and a recovery.

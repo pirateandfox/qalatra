@@ -1,20 +1,29 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createHmac } from 'node:crypto'
+import { isAbsolute, join } from 'node:path'
 
 const run = promisify(execFile)
 const HOUR = 3600000
+
+async function authStatus(config, env, execute) {
+  const args = ['auth', 'status', '--json']
+  const options = { env, timeout: 20000, maxBuffer: 65536, windowsHide: true }
+  try {
+    return await execute(config.claudeBin || 'claude', args, options)
+  } catch (error) {
+    // A user service usually does not inherit the login shell's ~/.local/bin.
+    // Honor explicit overrides and never retry an actual login failure.
+    if (error.code !== 'ENOENT' || config.claudeBin || !env.HOME || !isAbsolute(env.HOME)) throw error
+    return execute(join(env.HOME, '.local', 'bin', 'claude'), args, options)
+  }
+}
 
 // No prompt or model spend. A missing CLI, a timeout or an unfamiliar reply does not prove expiry.
 export async function probeLogin(config, env, execute = run, now = Date.now()) {
   let stdout
   try {
-    ;({ stdout } = await execute(config.claudeBin || 'claude', ['auth', 'status', '--json'], {
-      env,
-      timeout: 20000,
-      maxBuffer: 65536,
-      windowsHide: true,
-    }))
+    ;({ stdout } = await authStatus(config, env, execute))
   } catch (err) {
     if (/OAuth session expired|failed to authenticate|not logged in/i.test(err.stderr || ''))
       return { expired: true }
@@ -97,6 +106,7 @@ export function startIncidentMonitor({ dbCall, loadSettings, notify }, buildEnv)
         (await dbCall('claimLoginProbe', Math.max(0.1, Number(config.probeHours) || 6) * HOUR))
       ) {
         const check = await probeLogin(config, buildEnv(settings, {}, null))
+        if (!check) console.warn('[alerts] Claude status inconclusive. Check jobAlerts.claudeBin and the service environment.')
         if (check && !stopped) {
           await dbCall('incidentProbe', check)
           notify({ type: 'question:changed' })
