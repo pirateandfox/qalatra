@@ -3,6 +3,13 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## Release dependency checks (2026-12-16)
+
+The first v1.9.94 audit caught new advisories for semver and Vite. Before publication,
+updated the UI to Vite 8.3.7 and the affected semver copies to 6.3.2 and 7.8.6.
+The root override targets only 7.x because electron-updater and app-builder-lib
+request the 7.7 patch line. Existing packaging exceptions are unchanged.
+
 ## Choose a Claude profile per task, chat or terminal (2026-12-16)
 
 The server lists its existing Claude profiles. Desktop task details, New chat and terminal
