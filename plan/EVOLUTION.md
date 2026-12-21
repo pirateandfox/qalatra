@@ -3,6 +3,13 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## Quitting the desktop app kills only its server (2026-12-21)
+
+`clearPort` in `electron-main.js` force-killed every pid `lsof -ti :3456` returned. That
+list includes every client connected to the port: the app's own network helper, a dev
+app and any script. It now uses `tcp:<port> -sTCP:LISTEN`, so only the listening server
+is killed, both on quit and when clearing a stale server at startup.
+
 ## Mobile Tools tab setting survives a relaunch (2026-12-21)
 
 The phone stores navigation settings per server. At startup `App.tsx` loaded those

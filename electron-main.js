@@ -139,7 +139,10 @@ async function clearPort(port, label = 'port') {
   if (!taken) return
   console.log(`[${label}] port ${port} in use — killing stale process`)
   try {
-    const pids = execFileSync('lsof', ['-ti', `:${port}`], { encoding: 'utf8' }).trim()
+    // Only the process listening on the port. A bare `:${port}` also matches every client
+    // connected to it — this app's own network helper, a dev app, any script — and kill -9 took
+    // them all down on every quit.
+    const pids = execFileSync('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).trim()
     if (pids) execFileSync('kill', ['-9', ...pids.split('\n').filter(Boolean)])
   } catch {}
   await new Promise(r => setTimeout(r, 500))
