@@ -42,7 +42,8 @@ Qalatra is a task management system with a local SQLite database owned by Qalatr
 │   ├── capabilities.md     ← Capability registry guide: agent.config metadata, permissions, delegation, MCP/API usage
 │   ├── flightdesk-integration.md ← FlightDesk as orchestrator: per-folder .flightdeskrc, dispatch poller, lifecycle reporting, core/integration boundary
 │   ├── executive-agent-rollout.md ← Handoff guide for enriching real agents and using Qalatra as an executive-assistant layer
-│   └── linux-remote-install.md ← Verified Linux headless install, Cloudflare tunnel, smoke tests, and MCP setup
+│   ├── linux-remote-install.md ← Verified Linux headless install, Cloudflare tunnel, smoke tests, and MCP setup
+│   └── mac-remote-access.md ← Reaching a desktop Mac's Qalatra from a phone: login service, device token, `tailscale serve` into loopback
 ├── scripts/
 │   ├── install-linux-server.sh ← Installs Qalatra Server as a Linux user systemd service
 │   └── install-cloudflare-tunnel.sh ← Installs a Qalatra-only cloudflared user service for the API
