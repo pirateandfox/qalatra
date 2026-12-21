@@ -39,24 +39,25 @@ Use the **installed app**, not the dev checkout — for one reason: the start-at
 LaunchAgent, which keeps the server up whether or not the app window is open. In dev that
 path is switched off on purpose, because dev should run the checkout's server.
 
-**Both use the same database.** `ensureUserData()` in `electron-main.js` resolves
-`app.getPath('userData')/db` in both cases; dev takes that name from package.json
-(`qalatra`), the packaged app from `productName` (`Qalatra`), and on a case-insensitive
-macOS volume those are one directory. Confirm before relying on it:
+**They do not use the same database.** In dev, `electron-main.js` keeps the data in the
+checkout's `db/` folder. The installed app uses `ensureUserData()`, which resolves to
+`~/Library/Application Support/Qalatra/db`. Moving to the installed app therefore means
+copying the dev database across, with both servers stopped:
 
 ```bash
-ls -d ~/Library/Application\ Support/[Qq]alatra
+sqlite3 <checkout>/db/tasks.db "PRAGMA wal_checkpoint(TRUNCATE);"
+cp -p <checkout>/db/{tasks.db,settings.json,admin-token.txt,terminal-sessions.json} \
+  ~/Library/Application\ Support/Qalatra/db/
 ```
 
-One path means they share. Two means the volume is case-sensitive and the installed app
-will open its own database — in that case copy `tasks.db`, `tasks.db-wal`, `tasks.db-shm`
-and `settings.json` across with the server stopped, never while it is running.
+Back up the installed app's `db/` first. Remove its stale `tasks.db-wal` and `tasks.db-shm`
+before copying, so they are not replayed over the new file.
 
 ### Switching from dev: free port 3457 first
 
 Running both at once is destructive, not merely conflicting: `startLocalApiServer` calls
-`clearPort` on the **API** port, which `kill -9`s whatever holds 3456 — including a dev
-server. It never clears **3457**, so the new server's MCP child cannot bind, `/health`
+`clearPort` on the **API** port, which `kill -9`s whatever is listening on 3456, including a
+dev server. It never clears **3457**, so the new server's MCP child cannot bind, `/health`
 returns 503 (`ok` requires `mcp.ready`), `isLocalApiHealthy` rejects it, and after the
 six-second wait the UI reports *"Local Qalatra Server did not start"* even though the API
 itself is listening. Diagnose the two cases apart:
@@ -83,8 +84,13 @@ from `file://`. The installed app therefore opens showing only Local Server, and
 access tokens are displayed once at creation, re-adding servers by hand can mean minting a
 new token on every box.
 
-There is no export in the UI. Copy the keys through DevTools (View → Toggle Developer
-Tools, available in the packaged app too). In the old app:
+There is no export in the UI. Copy the keys through DevTools. View → Toggle Developer
+Tools works in the packaged app too. Do it while the old app is still running, and do not
+script it against the profile on disk. Both apps share one Chromium `Local Storage`
+database in `~/Library/Application Support/Qalatra`. A script that opened it once hit an
+IO error, and Chromium deleted and recreated the whole database, which lost every saved
+server. If you must touch it from outside the app, quit every Qalatra process and
+`cp -Rp` the `Local Storage` folder first. In the old app:
 
 ```js
 copy(JSON.stringify({
@@ -106,10 +112,10 @@ for (const [k, v] of Object.entries({
 location.reload()
 ```
 
-That blob is a list of bearer tokens in plaintext — move it clipboard-to-console and leave
-no copy behind. Quitting the old app does not erase its storage, so a botched paste is
-recoverable by reopening it. Failing that, each server's own
-`<dataDir>/admin-token.txt` holds a full-access token recoverable from a shell on that box.
+That blob is a list of bearer tokens in plaintext. Move it clipboard-to-console and leave
+no copy behind. If the list is lost, mint a new token on each server instead: create a
+secret locally and insert only its SHA-256 hash into that server's `auth_tokens`, so the
+secret never crosses the network.
 
 ---
 
