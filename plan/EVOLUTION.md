@@ -3,6 +3,16 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## Removing the selected server no longer strands the phone (2026-12-21)
+
+On mobile and web there is no local server to fall back to. Removing the selected
+server cleared both the active and default ids, so the app showed the first-run
+connect screen while other servers were still stored. `removeInstance` now makes
+the next stored server the default, and `getActiveInstanceId` falls back to the
+first stored server when nothing valid is selected. That second change also
+recovers a phone stranded by an older build. The desktop still falls back to Local
+Server. Covered by `npm run test:instance-selection`.
+
 ## Server PATH from the login shell (2026-12-21)
 
 A server started from Finder, the Dock or launchd had the bare macOS PATH, so the

@@ -106,10 +106,20 @@ export function getActiveInstanceId(): string | null {
   const sessionActive = session().getItem(ACTIVE_INSTANCE_KEY)
   if (sessionActive !== null) {
     const activeId = resolveStoredInstanceId(sessionActive, () => session().removeItem(ACTIVE_INSTANCE_KEY))
-    if (activeId || !sessionActive || sessionActive === LOCAL_INSTANCE_ID) return activeId
-    return getDefaultInstanceId()
+    if (activeId || !sessionActive || sessionActive === LOCAL_INSTANCE_ID) return activeId ?? remoteOnlyFallbackId()
+    return getDefaultInstanceId() ?? remoteOnlyFallbackId()
   }
-  return getDefaultInstanceId()
+  return getDefaultInstanceId() ?? remoteOnlyFallbackId()
+}
+
+/**
+ * Where there is no local server to fall back to (mobile, web), "nothing selected" must not mean
+ * "not connected" while servers are still stored: removing the selected server used to leave the
+ * app on the first-run connect screen with its other servers unreachable. Use the first one.
+ */
+function remoteOnlyFallbackId(): string | null {
+  if (canRunLocally()) return null
+  return getInstances()[0]?.id ?? null
 }
 
 export function getActiveInstance(): QalatraInstance | null {
@@ -201,9 +211,15 @@ export function updateInstance(id: string, patch: Partial<QalatraInstance>): Qal
 export function removeInstance(id: string) {
   const wasActive = session().getItem(ACTIVE_INSTANCE_KEY) === id
   const wasDefault = persistent().getItem(DEFAULT_INSTANCE_KEY) === id
-  saveInstances(getInstances().filter(i => i.id !== id))
+  const remaining = getInstances().filter(i => i.id !== id)
+  saveInstances(remaining)
   if (wasActive) session().removeItem(ACTIVE_INSTANCE_KEY)
-  if (wasDefault) persistent().removeItem(DEFAULT_INSTANCE_KEY)
+  if (wasDefault) {
+    // With no local server to fall back to, make the next stored server the default.
+    const next = canRunLocally() ? undefined : remaining[0]?.id
+    if (next) persistent().setItem(DEFAULT_INSTANCE_KEY, next)
+    else persistent().removeItem(DEFAULT_INSTANCE_KEY)
+  }
   notifyInstanceConfigChanged()
 }
 

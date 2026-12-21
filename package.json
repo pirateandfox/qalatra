@@ -26,6 +26,7 @@
     "check:mobile-runtime": "node scripts/check-mobile-runtime.mjs",
     "check:mobile-runtime:ci": "node scripts/check-mobile-runtime.mjs --base HEAD^1",
     "test:mobile-runtime": "node scripts/test-mobile-runtime.mjs",
+    "test:instance-selection": "node scripts/test-instance-selection.mjs",
     "shared:typecheck": "npm run typecheck -w @qalatra/shared",
     "audit:root": "node scripts/audit-deps.mjs root",
     "audit:mobile": "node scripts/audit-deps.mjs mobile",
