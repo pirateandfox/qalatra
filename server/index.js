@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// First, before any import that spawns: fills in PATH for a server started outside a terminal.
+import './login-path.js'
 import http from 'http'
 import fs from 'fs'
 import path from 'path'

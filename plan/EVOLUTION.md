@@ -3,6 +3,14 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## Server PATH from the login shell (2026-12-21)
+
+A server started from Finder, the Dock or launchd had the bare macOS PATH, so the
+installed app reported "tmux is not installed" while Homebrew's tmux was there.
+`server/login-path.js`, imported first by `server/index.js`, appends the login
+shell's PATH and well-known install folders before anything spawns. Entries that
+were already there keep their order. `QALATRA_SKIP_LOGIN_PATH=1` turns it off.
+
 ## Login checks under user services (2026-12-17)
 
 Services can lack the shell path for a native Claude install. When the default
