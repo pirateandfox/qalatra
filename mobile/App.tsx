@@ -76,7 +76,11 @@ export default function App() {
   const loadBackendState = useCallback(async () => {
     setBackendError('')
     try {
-      await Promise.all([hydrateInstances(), hydrateNavConfig()])
+      // Instances first: the nav config is stored per server and picks the active server's
+      // entry when it hydrates. In parallel it could read before the instance cache was warm,
+      // fall back to the local-server entry and show the Tools tab as off after every launch.
+      await hydrateInstances()
+      await hydrateNavConfig()
       await seedPreviewServer()
       setReady(true)
     } catch {

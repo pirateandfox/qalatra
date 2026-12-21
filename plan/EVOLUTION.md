@@ -3,6 +3,13 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## Mobile Tools tab setting survives a relaunch (2026-12-21)
+
+The phone stores navigation settings per server. At startup `App.tsx` loaded those
+settings at the same time as the server list, so they could be read before the
+active server was known. They then fell back to the local-server entry, and the
+Tools tab came back off after every launch. The server list now loads first.
+
 ## Removing the selected server no longer strands the phone (2026-12-21)
 
 On mobile and web there is no local server to fall back to. Removing the selected
