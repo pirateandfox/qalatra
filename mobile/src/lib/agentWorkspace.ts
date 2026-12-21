@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
-import { fetchAgentDirectory, type AgentDirectory, type ConversationState, type DirectoryAgent } from '@qalatra/shared'
+import { fetchAgentDirectory, type AgentDirectory, type ConversationState, type DirectoryAgent, type QalatraInstance } from '@qalatra/shared'
 import { colors } from '../theme'
 
 /** "2m", "3h", "Tue", "Mar 4" — compact ages for list rows. */
@@ -41,13 +41,15 @@ export function agentDisplay(dir: AgentDirectory | null, path: string, fallbackN
   return { name, initials: a?.initials ?? initialsOf(name), hue: a?.hue ?? colors.surface2, agent: a }
 }
 
-/** The agent directory, refreshed on focus. */
-export function useAgentDirectory() {
+/** The agent directory (of `server`, else the active one), refreshed on focus. */
+export function useAgentDirectory(server?: QalatraInstance | null) {
   const [directory, setDirectory] = useState<AgentDirectory | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const serverId = server?.id ?? null
   const load = useCallback(async () => {
-    try { setDirectory(await fetchAgentDirectory()); setError(null) } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
-  }, [])
+    try { setDirectory(await fetchAgentDirectory(undefined, server ?? undefined)); setError(null) } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverId])
   useFocusEffect(useCallback(() => { void load() }, [load]))
   return { directory, error, reload: load }
 }

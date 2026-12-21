@@ -14,6 +14,7 @@ import { Avatar, Badge, ErrorView, Icon, IconButton, Loading, PillButton } from 
 import { ChatMarkdown } from '../../components/ChatMarkdown'
 import { QuestionCard } from '../../components/QuestionCard'
 import { agentDisplay, CHAT_STATE, relativeTime, useAgentDirectory, usePolling } from '../../lib/agentWorkspace'
+import { rememberChatServer, serverById } from '../../lib/servers'
 import { colors, radius, space } from '../../theme'
 
 type Props = NativeStackScreenProps<TaskStackParamList, 'Chat'>
@@ -24,9 +25,13 @@ type Row =
 
 /** One conversation: the transcript, the agent's open questions, and a composer. */
 export function ChatScreen({ route, navigation }: Props) {
-  const { conversationId } = route.params
+  const { conversationId, serverId } = route.params
+  const server = serverById(serverId)
+  // Listed from All servers: every call for this chat goes to the server that runs it.
+  // Set during render, before the first load, so no request reaches the wrong server.
+  if (server) rememberChatServer(conversationId, server)
   const insets = useSafeAreaInsets()
-  const { directory } = useAgentDirectory()
+  const { directory } = useAgentDirectory(server)
   const [chat, setChat] = useState<ConversationChat | null>(null)
   const [questions, setQuestions] = useState<Question[]>([])
   const [error, setError] = useState<string | null>(null)

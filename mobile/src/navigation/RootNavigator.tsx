@@ -32,6 +32,7 @@ import { ChatScreen } from '../screens/agents/ChatScreen'
 import { NewChatScreen } from '../screens/agents/NewChatScreen'
 import { QuestionsScreen } from '../screens/agents/QuestionsScreen'
 import { isHidden, TAB_ROUTE, toolsLabelOrDefault, useNavConfig } from '../lib/navConfig'
+import { useScope } from '../lib/servers'
 import { useEffect } from 'react'
 
 const Stack = createNativeStackNavigator<TaskStackParamList>()
@@ -106,22 +107,29 @@ function tabIcon(name: IconName, active: IconName) {
   return ({ color, focused }: { color: string; focused: boolean }) => <Icon name={focused ? active : name} size={24} color={color} />
 }
 
-/** Open questions, for the tab badge. */
+/** Open questions, for the tab badge: every server's when the Questions tab shows all servers. */
 function useOpenQuestionCount(): number {
   const [n, setN] = useState(0)
-  const load = async () => { try { setN((await fetchQuestionCounts()).open) } catch { /* keep last */ } }
-  usePollingAlways(load, 20000)
-  useEffect(() => onQuestionsChanged(() => { void load() }), [])
+  const { all, servers } = useScope('questions')
+  const load = async () => {
+    try {
+      if (!all) { setN((await fetchQuestionCounts()).open); return }
+      const counts = await Promise.all(servers.map(s => fetchQuestionCounts(s).then(c => c.open).catch(() => 0)))
+      setN(counts.reduce((a, b) => a + b, 0))
+    } catch { /* keep last */ }
+  }
+  usePollingAlways(load, 20000, `${all}:${servers.map(s => s.id).join(',')}`)
+  useEffect(() => onQuestionsChanged(() => { void load() }), [all, servers]) // eslint-disable-line react-hooks/exhaustive-deps
   return n
 }
 
-function usePollingAlways(fn: () => Promise<void>, ms: number) {
+function usePollingAlways(fn: () => Promise<void>, ms: number, key = '') {
   useEffect(() => {
     void fn()
     const t = setInterval(() => { void fn() }, ms)
     return () => clearInterval(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ms])
+  }, [ms, key])
 }
 
 export function RootNavigator() {

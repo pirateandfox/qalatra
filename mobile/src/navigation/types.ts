@@ -22,7 +22,8 @@ export type TaskStackParamList = {
   CreateTerminal: undefined
   FileBrowser: { path?: string; title?: string } | undefined
   Chats: undefined
-  Chat: { conversationId: string; title?: string }
+  /** serverId: the stored server the chat runs on, when listed from All servers. */
+  Chat: { conversationId: string; title?: string; serverId?: string }
   NewChat: undefined
   Questions: undefined
   Projects: undefined

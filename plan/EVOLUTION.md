@@ -3,6 +3,18 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## Mobile All servers for Chats and Questions (2026-12-21)
+
+The phone's Chats and Questions tabs have an **All servers / This server** switch. It
+is shown when more than one server is stored, remembered per tab, and defaults to All.
+All fetches each server in parallel (`mobile/src/lib/servers.ts`), labels every chat
+and question with its server, and names servers that could not be reached. A chat
+opened from All carries `serverId` in its route, so its calls go to that server
+(`setConversationHome`) and it shows that server's agent names. Questions are answered
+on the server that listed them. The Questions badge totals every server while that tab
+is on All. Known gap: a question whose chat runs on a different server than the
+question does opens the chat on the question's server.
+
 ## Quitting the desktop app kills only its server (2026-12-21)
 
 `clearPort` in `electron-main.js` force-killed every pid `lsof -ti :3456` returned. That
