@@ -62,6 +62,9 @@ jobs:
       - name: Typecheck mobile client
         run: npm run typecheck --prefix mobile
 
+      - name: Test mobile chat rows
+        run: npm run test:mobile-chat-rows
+
       - name: Lint UI
         run: npm run lint --prefix ui
 

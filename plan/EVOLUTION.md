@@ -3689,3 +3689,27 @@ from `event_time`, the current block is marked Now); each subtask of a block is 
 "this meeting happened" can read everything from the id, and its description tells an agent how to
 set one up. Clicking an event's title opens the meeting, never the task panel. API:
 `GET /tasks/:id/meeting`, `POST /tasks/:id/meeting-finish`.
+
+### Mobile chat opens at the newest message and holds still (2026-12-24)
+
+A long conversation in the mobile app opened partway up its history, and the screen jumped while
+the agent was replying. Both came from `mobile/src/screens/agents/ChatScreen.tsx` drawing the chat
+top to bottom and pushing it down with `scrollToEnd`:
+
+- the one `scrollToEnd` after load ran when only the first few rows had been measured, so it went
+  to an estimated end, further off the longer the chat;
+- the "follow new messages" effect watched the item count, which is always 80 once a chat is past
+  the 80-item window, so it never ran again;
+- every poll replaced the window, dropping the oldest row (which shifts everything on screen) while
+  the last item and the block under it grew unfollowed.
+
+The list is now inverted: the newest row is first and drawn at the bottom, so the chat opens on it
+with no scroll call. `maintainVisibleContentPosition` leaves a reader who scrolled up where they
+are and takes a reader near the bottom back to it; a "Latest" button shows while reading back.
+`mobile/src/lib/chatRows.ts` folds each poll into the rows already held (older rows are kept, up to
+400, and an unchanged item keeps its object), and rows are memoized, so markdown is not parsed again
+every 3 seconds. Covered by `npm run test:mobile-chat-rows`.
+
+Checked by type check, that test and a bundle export only: the scroll behaviour itself has not been
+watched on a phone by the agent that built it. Still missing on mobile: loading messages older than
+the newest window.

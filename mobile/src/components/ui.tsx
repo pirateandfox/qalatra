@@ -90,8 +90,9 @@ export function Card({ children, onPress, style, tint }: { children: ReactNode; 
   )
 }
 
-export function PillButton({ label, onPress, variant = 'soft', icon, disabled, style, small }: {
+export function PillButton({ label, onPress, variant = 'soft', icon, disabled, style, small, accessibilityLabel }: {
   label: string
+  accessibilityLabel?: string
   onPress: () => void
   variant?: 'primary' | 'soft' | 'danger' | 'ghost'
   icon?: IconName
@@ -105,6 +106,7 @@ export function PillButton({ label, onPress, variant = 'soft', icon, disabled, s
       onPress={onPress}
       disabled={disabled}
       hitSlop={6}
+      accessibilityLabel={accessibilityLabel}
       style={({ pressed }) => [
         styles.pill,
         small && styles.pillSmall,
