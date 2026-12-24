@@ -289,7 +289,7 @@ const styles = StyleSheet.create({
   // flex-end is the top of the screen, where a chat shorter than the screen starts.
   list: { padding: space.lg, gap: space.md, paddingTop: space.xl, flexGrow: 1, justifyContent: 'flex-end' },
   latest: { position: 'absolute', left: 0, right: 0, bottom: space.md, alignItems: 'center' },
-  latestPill: { backgroundColor: colors.surface2, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.borderStrong },
+  latestPill: { alignSelf: 'center', backgroundColor: colors.surface2, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.borderStrong },
   headerTitle: { flexDirection: 'row', alignItems: 'center', gap: space.sm, maxWidth: 240 },
   headerName: { color: colors.text, fontSize: 16, fontWeight: '700' },
   headerState: { color: colors.muted2, fontSize: 12 },
