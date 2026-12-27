@@ -562,6 +562,7 @@ function AppInner() {
           </div>
         </div>
         {mdView}
+        <UpdateBanner fullWidth status={updateStatus} onDismiss={() => setUpdateStatus(null)} />
       </ContextsProvider>
     )
   }
@@ -740,7 +741,8 @@ function AppInner() {
   )
 }
 
-function UpdateBanner({ status, onDismiss }: { status: { status: string; version?: string; percent?: number; message?: string } | null; onDismiss: () => void }) {
+/** `fullWidth`: the all-servers views have no sidebar for the banner to sit beside. */
+function UpdateBanner({ status, onDismiss, fullWidth = false }: { fullWidth?: boolean; status: { status: string; version?: string; percent?: number; message?: string } | null; onDismiss: () => void }) {
   if (!status) return null
 
   const { status: s, version, percent, message } = status
@@ -768,7 +770,7 @@ function UpdateBanner({ status, onDismiss }: { status: { status: string; version
     <div style={{
       position: 'fixed',
       bottom: 0,
-      left: 160,
+      left: fullWidth ? 0 : 160,
       right: 0,
       height: 32,
       background: bg[s] ?? 'var(--surface2)',

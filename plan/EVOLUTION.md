@@ -3,6 +3,12 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## Update banner shows in the all-servers views (2026-12-21)
+
+All chats and All questions fill the window through their own early return in `App.tsx`,
+which left out `UpdateBanner`. With either open (the choice is remembered across launches),
+Check for Updates found a release and showed nothing. Both layouts now render the banner.
+
 ## Mobile All servers for Chats and Questions (2026-12-21)
 
 The phone's Chats and Questions tabs have an **All servers / This server** switch. It
