@@ -1834,6 +1834,33 @@ function answerQuestionDb(id, args) {
   }).immediate()
 }
 function setQuestionReasonDb(id, args) { return questions.setOverrideReason(db, id, args ?? {}) }
+// "Talk about this": the chat an open card is discussed in, opened or created in one step so two
+// presses make one chat. A closed chat is reopened; one that was cleared is replaced. The new
+// chat runs as the asker's does where that is known (its conversation, else its job), so the
+// same account and CLI see the card. `defaults.runtime` is what this server offers otherwise.
+function discussQuestionDb(id, defaults = {}) {
+  return db.transaction(() => {
+    const q = questions.getQuestion(db, id)
+    if (q.status !== 'open') { const e = new Error(`Question is ${q.status}; only an open question can be discussed`); e.status = 409; throw e }
+    if (!questions.discussable(q)) { const e = new Error('This card has no agent to talk to'); e.status = 400; throw e }
+    if (q.discussion_conversation_id) {
+      const row = db.prepare('SELECT id, status FROM conversations WHERE id = ?').get(q.discussion_conversation_id)
+      if (row) {
+        const conversation = row.status === 'open' ? conversations.getConversation(db, row.id) : conversations.reopenConversation(db, row.id)
+        return { question: q, conversation, created: false, needs_opening: !q.discussion_opened_at }
+      }
+    }
+    const from = (q.conversation_id && db.prepare('SELECT runtime, model, claude_profile FROM conversations WHERE id = ? AND local_copy = 0').get(q.conversation_id))
+      || (q.job_id && db.prepare(`SELECT 'claude' AS runtime, NULL AS model, claude_profile FROM agent_jobs WHERE id = ? AND claude_profile IS NOT NULL`).get(q.job_id))
+      || { runtime: defaults.runtime ?? 'claude', model: null, claude_profile: null }
+    const conversation = conversations.createConversation(db, {
+      agent_path: q.agent_path, title: `About: ${q.title}`, mode: 'turns',
+      runtime: from.runtime ?? 'claude', model: from.model ?? null, claude_profile: from.claude_profile ?? null,
+    })
+    return { question: questions.linkDiscussion(db, q.id, conversation.id), conversation, created: true, needs_opening: true }
+  }).immediate()
+}
+function markDiscussionOpenedDb(id) { return questions.markDiscussionOpened(db, id) }
 function overruleQuestionDb(id) { return questions.overruleQuestion(db, id) }
 function withdrawQuestionDb(id, reason) { return questions.withdrawQuestion(db, id, { reason: reason ?? null }) }
 
@@ -1925,8 +1952,9 @@ function listConversationTasksDb(id) {
 function listConversationQuestionsDb(id, { sessionId = null } = {}) {
   const c = foreignConversation(id, sessionId)
   return db.prepare(`SELECT id FROM questions WHERE status IN ('open', 'answered')
-                       AND (conversation_id = ? OR (session_id IS NOT NULL AND session_id = ?))
-                     ORDER BY created_at ASC LIMIT 200`).all(c.id, c.session_id).map(r => questions.getQuestion(db, r.id))
+                       AND (conversation_id = ? OR (session_id IS NOT NULL AND session_id = ?)
+                         OR (discussion_conversation_id = ? AND status = 'open'))
+                     ORDER BY created_at ASC LIMIT 200`).all(c.id, c.session_id, c.id).map(r => questions.getQuestion(db, r.id))
 }
 
 // Thin wrappers over server/threads.js (shared with the MCP process). Calls arriving through the
@@ -2016,7 +2044,7 @@ const METHODS = {
   finishIncidentDelivery: (id,ok)=>incidents.finishDelivery(db,id,ok),
   listHeartbeats, createHeartbeat, updateHeartbeat, deleteHeartbeat, toggleHeartbeat,
   getDueHeartbeats, fireHeartbeat, listHeartbeatJobs,
-  listQuestionsDb, getQuestionDb, countOpenQuestionsDb, answerQuestionDb, setQuestionReasonDb, overruleQuestionDb, withdrawQuestionDb, wakeTaskForAnswerDb,
+  listQuestionsDb, getQuestionDb, countOpenQuestionsDb, answerQuestionDb, setQuestionReasonDb, discussQuestionDb, markDiscussionOpenedDb, overruleQuestionDb, withdrawQuestionDb, wakeTaskForAnswerDb,
   getAgentDirectoryDb, updateAgentProfileDb, createAgentCategoryDb, updateAgentCategoryDb, deleteAgentCategoryDb,
   listConversationsDb, getConversationDb, createConversationDb, updateConversationDb, queueConversationTurnDb,
   noteLiveMessageDb, pauseConversationDb, closeConversationDb, reopenConversationDb, clearClosedConversationsDb,

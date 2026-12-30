@@ -8,8 +8,9 @@ import type {
 } from './types'
 import {
   canRunLocally, conversationHome, conversationPeer, currentServerInstance, getActiveInstanceId, enc, httpJson, jsonRequest,
-  localServerInstance, v1,
+  localServerInstance, setConversationHome, v1,
 } from './runtime'
+import { getPlatform } from './platform'
 import { createEmitter } from './emitter'
 
 // Answering or dismissing a question here changes the counts at once; badges listen so they
@@ -132,9 +133,16 @@ export async function fetchQuestionCounts(on?: QalatraInstance): Promise<Questio
   return data.counts
 }
 
-export async function answerQuestion(id: string, answer: { choices?: string[]; text?: string | null }): Promise<Question> {
+/**
+ * `revision` is the one the card was showing when the person answered. The server refuses the
+ * answer if the card has changed since (a new draft), so nobody approves words they have not seen.
+ */
+export async function answerQuestion(id: string, answer: { choices?: string[]; text?: string | null; revision?: number | null }): Promise<Question> {
   const on = questionHomes.get(id)
-  const data = await v1On(on, `/questions/${enc(id)}/answer`, jsonRequest('POST', { choices: answer.choices ?? [], text: answer.text ?? null }))
+  const data = await v1On(on, `/questions/${enc(id)}/answer`, jsonRequest('POST', {
+    choices: answer.choices ?? [], text: answer.text ?? null,
+    ...(answer.revision != null ? { revision: answer.revision } : {}),
+  }))
   const question: Question = data.question
   questionsChanged.emit()
   const final = (await forwardAnswer(question, on)) ?? question
@@ -194,6 +202,75 @@ async function forwardAnswer(q: Question, answeredOn: QalatraInstance | undefine
     // Tell the question's own server, so it stops showing as waiting to be picked up.
     return (await v1On(answeredOn, `/questions/${enc(q.id)}/delivered`, jsonRequest('POST', { revision: q.revision }))).question
   } catch { return null /* older server */ }
+}
+
+/** Whether "Talk about this" applies: an open card from an agent folder (not a system card). */
+export function canDiscussQuestion(q: Question): boolean {
+  return q.status === 'open' && /^(\/|[A-Za-z]:[\\/])/.test(q.agent_path)
+}
+
+/**
+ * "Talk about this": open the chat this card is discussed in, on the server that holds the card.
+ * The first call creates the chat and gives the agent the card; later calls return the same chat
+ * (reopened if it was closed). The card stays open, and its answer still goes to whoever asked.
+ */
+export async function discussQuestion(id: string): Promise<{ question: Question; conversation: Conversation; created: boolean; server: QalatraInstance | null }> {
+  const on = questionHomes.get(id)
+  let data
+  try {
+    data = await v1On(on, `/questions/${enc(id)}/discuss`, jsonRequest('POST', {}))
+  } catch (e) {
+    // A server from before this feature has no such route.
+    if (/^(HTTP 404|Not found)$/i.test(e instanceof Error ? e.message : String(e))) {
+      throw new Error('This server needs an update to start a discussion.')
+    }
+    throw e
+  }
+  if (!data?.conversation) throw new Error('This server needs an update to start a discussion.')
+  // The chat runs where the card is: its calls go there when that is not the server the app is on.
+  if (on && on.id !== getActiveInstanceId()) setConversationHome(data.conversation.id, on)
+  questionsChanged.emit()
+  return { question: data.question, conversation: data.conversation, created: !!data.created, server: on ?? null }
+}
+
+// The revision of each card the person has looked at, so a card whose text changed since can say
+// so. Kept across restarts where the platform's store is warm (the web and desktop apps); the
+// phone remembers for the session, and the server's `changed_open_at` covers the rest.
+const SEEN_KEY = 'qalatra.questions.seenRevisions'
+const SEEN_MAX = 200
+let seen: Map<string, number> | null = null
+function seenMap(): Map<string, number> {
+  if (seen) return seen
+  seen = new Map()
+  try {
+    const raw = JSON.parse(getPlatform().persistent.getItem(SEEN_KEY) ?? '[]')
+    if (Array.isArray(raw)) for (const [id, rev] of raw) if (typeof id === 'string' && Number.isInteger(rev)) seen.set(id, rev)
+  } catch { /* unreadable: start empty */ }
+  return seen
+}
+
+/** The revision of this card the person last saw, or null when they have not seen it here. */
+export function seenRevision(id: string): number | null {
+  return seenMap().get(id) ?? null
+}
+
+export function markRevisionSeen(id: string, revision: number): void {
+  const map = seenMap()
+  if (map.get(id) === revision) return
+  map.delete(id) // re-insert: newest last
+  map.set(id, revision)
+  while (map.size > SEEN_MAX) map.delete(map.keys().next().value as string)
+  try { getPlatform().persistent.setItem(SEEN_KEY, JSON.stringify([...map])) } catch { /* memory only */ }
+}
+
+/**
+ * Whether the card's text changed since the person last saw it: a newer revision than the one
+ * they looked at here, or (never seen here) a draft the agent replaced while the card was open.
+ */
+export function questionChangedSince(q: Question, lastSeen: number | null): boolean {
+  if (q.status !== 'open') return false
+  const revision = q.revision ?? 1
+  return lastSeen != null ? revision > lastSeen : !!q.changed_open_at
 }
 
 export async function withdrawQuestion(id: string, reason?: string): Promise<Question> {

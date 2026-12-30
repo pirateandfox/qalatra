@@ -7,8 +7,10 @@ import { getNudgeHours } from './agentIdentity'
  * The chat's open questions, pinned at the top like its tasks: one at a time, oldest first, so
  * the one being answered stays put when another arrives. Answering moves on to the next.
  */
-export default function ChatQuestions({ questions, agentName, initials, hue, onChanged }: {
+export default function ChatQuestions({ questions, conversationId, agentName, initials, hue, onChanged }: {
   questions: Question[]
+  /** This chat: a card being discussed here ("Talk about this") is headed as such. */
+  conversationId?: string
   agentName: string
   initials: string
   hue: string
@@ -42,7 +44,7 @@ export default function ChatQuestions({ questions, agentName, initials, hue, onC
       <div className="aw-chat-qbar-head">
         <span className="aw-chat-qbar-dot" aria-hidden="true" />
         {/* No "n of m": answered questions leave the list, so it always read "1 of" a shrinking count. */}
-        <span className="aw-h3">Question for you</span>
+        <span className="aw-h3">{conversationId && current.discussion_conversation_id === conversationId ? 'You are discussing this card' : 'Question for you'}</span>
         <span className="aw-chat-qbar-nav">
           {many && (
             <>
@@ -57,7 +59,7 @@ export default function ChatQuestions({ questions, agentName, initials, hue, onC
       </div>
       <div className="aw-chat-qbar-scroll">
         <QuestionCard key={current.id} question={current} agentName={agentName} initials={initials} hue={hue}
-          nudgeHours={getNudgeHours()} compact onChanged={onChanged} />
+          nudgeHours={getNudgeHours()} compact onChanged={onChanged} inConversationId={conversationId} />
       </div>
     </div>
   )

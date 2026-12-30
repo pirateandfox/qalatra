@@ -5,6 +5,8 @@ import { minutesSince, relativeTime } from './useAgentWorkspace'
 import OverrideReasonButtons from './OverrideReasonButtons'
 import ChatMarkdown from './ChatMarkdown'
 import { openQuestionPath } from './openChatPath'
+import { useQuestionDiscussion, useSeenRevision, type OpenDiscussion } from './useQuestionDiscussion'
+import { DiscussionButton, DiscussionPill } from './QuestionDiscussion'
 
 interface Props {
   question: Question
@@ -16,6 +18,8 @@ interface Props {
   compact?: boolean
   onChanged?: () => void
   onOpenConversation?: () => void
+  onOpenDiscussion?: OpenDiscussion
+  inConversationId?: string | null
   /** The server the question is on, shown beside the agent's name (All questions). */
   server?: string
 }
@@ -32,10 +36,17 @@ const KIND: Record<ApprovalMessage['channel'], { eyebrow: string; verb: string; 
  * A message_approval question (server/questions.js): what the agent is replying to, laid out like
  * the real thread, and its draft. Send / Send my edit / Ask for changes / Don't send; the agent
  * sends exactly the approved text, and a redraft comes back into this same card.
+ *
+ * Mount it with key={question.revision} (QuestionCard does): a new draft then starts a fresh card,
+ * so the edit box holds the new draft and nothing typed against the old one can be sent. A draft
+ * that changed since the person last saw it must be acknowledged before it can be answered, and
+ * every answer names the revision shown, which the server checks.
  */
-export default function MessageApprovalCard({ question: q, agentName, initials, hue, nudgeHours, compact, onChanged, onOpenConversation, server }: Props) {
+export default function MessageApprovalCard({ question: q, agentName, initials, hue, nudgeHours, compact, onChanged, onOpenConversation, onOpenDiscussion, inConversationId, server }: Props) {
   const m = q.message
   const kind = KIND[m?.channel ?? 'other']
+  const discussion = useQuestionDiscussion(q, onOpenDiscussion, inConversationId)
+  const { changed, acknowledge } = useSeenRevision(q)
   const [mode, setMode] = useState<Mode>('idle')
   const [full, setFull] = useState(!compact)
   const [earlier, setEarlier] = useState(false)
@@ -52,7 +63,7 @@ export default function MessageApprovalCard({ question: q, agentName, initials, 
     if (busy) return
     setBusy(true); setError(null)
     try {
-      await answerQuestion(q.id, { choices: [choice], text })
+      await answerQuestion(q.id, { choices: [choice], text, revision: q.revision ?? 1 })
       setMode('idle')
       onChanged?.()
     } catch (e) {
@@ -71,7 +82,7 @@ export default function MessageApprovalCard({ question: q, agentName, initials, 
     : mode === 'editing' ? `${kind.verb} my version`
     : mode === 'changes' ? `Ask ${agentName} to redo it`
     : kind.verb
-  const primaryOff = busy || (mode === 'editing' && !edited.trim()) || (mode === 'changes' && !changes.trim())
+  const primaryOff = busy || changed || (mode === 'editing' && !edited.trim()) || (mode === 'changes' && !changes.trim())
 
   const cls = `aw-tile aw-question aw-approval${open ? '' : ' is-done'}${late ? ' is-late' : open ? ' is-attention' : ''}`
   if (!m) return null
@@ -95,11 +106,19 @@ export default function MessageApprovalCard({ question: q, agentName, initials, 
         <span className="aw-approval-kind">{kind.eyebrow}</span>
         {m.channel_label && <span className="aw-dim">{m.channel_label}</span>}
         {(q.revision ?? 1) > 1 && <span className="aw-dim">· draft {q.revision}</span>}
+        {open && <DiscussionPill discussion={discussion} />}
       </div>
       <h3 className="aw-question-title">{q.title}</h3>
 
       {open && (
         <>
+          {changed && (
+            <div className="aw-changed" role="status">
+              <span><strong>This text changed since you last saw it.</strong> {agentName} posted a new draft. Read it before you answer.</span>
+              {/* Shown whole once asked for: it is what has to be read. */}
+              <button type="button" className="aw-btn" onClick={() => { setFull(true); acknowledge() }}>Show me the new text</button>
+            </div>
+          )}
           {thread.length > 0 && (
             <section className={`aw-approval-thread is-${m.channel}`} aria-label="Replying to">
               <div className="aw-approval-label">Replying to</div>
@@ -123,7 +142,7 @@ export default function MessageApprovalCard({ question: q, agentName, initials, 
             </section>
           )}
 
-          <section className="aw-approval-draft" aria-label={`${agentName}'s draft`}>
+          {!changed && <section className="aw-approval-draft" aria-label={`${agentName}'s draft`}>
             <div className="aw-approval-label is-accent">
               <span>{agentName}'s draft</span>
               {m.send_as && <span className="aw-dim">Sends as {m.send_as}</span>}
@@ -145,7 +164,7 @@ export default function MessageApprovalCard({ question: q, agentName, initials, 
               <div className={`aw-approval-body aw-pre${full ? '' : ' aw-clamp-3'}`}>{m.draft.body}</div>
             )}
             {!full && <button type="button" className="aw-link-btn" onClick={() => setFull(true)}>Show the whole thing</button>}
-          </section>
+          </section>}
 
           {full && q.context && <div className="aw-question-context is-md"><ChatMarkdown text={q.context} onOpenPath={openQuestionPath} /></div>}
           {mode === 'changes' && (
@@ -162,18 +181,19 @@ export default function MessageApprovalCard({ question: q, agentName, initials, 
           <div className="aw-dim aw-small">If you don't answer: {q.default_if_unanswered || 'nothing is sent.'}</div>
           <div className="aw-question-actions">
             <button type="button" className="aw-btn primary" disabled={primaryOff} onClick={primary}>{primaryLabel}</button>
-            <button type="button" className="aw-btn ghost" disabled={busy} onClick={() => { setFull(true); setMode(mode === 'editing' ? 'idle' : 'editing') }}>
+            <button type="button" className="aw-btn ghost" disabled={busy || changed} onClick={() => { setFull(true); setMode(mode === 'editing' ? 'idle' : 'editing') }}>
               {mode === 'editing' ? 'Cancel edit' : 'Edit'}
             </button>
-            <button type="button" className="aw-btn ghost" disabled={busy} onClick={() => setMode(mode === 'changes' ? 'idle' : 'changes')}>
+            <button type="button" className="aw-btn ghost" disabled={busy || changed} onClick={() => setMode(mode === 'changes' ? 'idle' : 'changes')}>
               {mode === 'changes' ? 'Cancel' : 'Ask for changes'}
             </button>
             {onOpenConversation && q.conversation_id && (
               <button type="button" className="aw-btn ghost" onClick={onOpenConversation}>Open conversation</button>
             )}
-            <button type="button" className="aw-btn ghost aw-push-right" disabled={busy} onClick={() => void answer('dont_send')}>{kind.skip}</button>
+            <DiscussionButton discussion={discussion} />
+            <button type="button" className="aw-btn ghost aw-push-right" disabled={busy || changed} onClick={() => void answer('dont_send')}>{kind.skip}</button>
           </div>
-          {error && <div className="aw-error" role="alert">{error}</div>}
+          {(error || discussion.error) && <div className="aw-error" role="alert">{error || discussion.error}</div>}
         </>
       )}
 

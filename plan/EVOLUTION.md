@@ -33,6 +33,41 @@ call, Wording, My preference.
 - Mobile change is JavaScript only: an over-the-air update, no store build.
 - Also fixed: the mobile Withdraw button could be tapped twice and then showed a raw error.
 
+## Talk about this: discuss a card without answering it (2026-12-30)
+
+Every open question card has **Talk about this** (web, desktop, phone; Questions, All
+questions, the project overview). It opens a Turns chat with the agent's folder, titled
+`About: <card title>`, whose first message gives the agent the card. The card stays open,
+shows **In discussion**, and is pinned inside that chat, where it can be answered. Pressing
+again opens the same chat (reopened if closed, replaced if cleared).
+
+- `POST /api/v1/questions/:id/discuss` → `{ question, conversation, created }`
+  (`discussQuestion` in `server/v1.js`, `discussQuestionDb` in `db-worker.js`). A
+  per-question lock makes a double press one chat and one opening message.
+- `questions.discussion_conversation_id` is the link. It is separate from
+  `conversation_id` (the asker), so `conversationForQuestionDb`, the task wake and the
+  app's `forwardAnswer` deliver exactly as before. The discussion chat is never told the
+  answer: `getAnswers` hides the card from that chat (also by id), and `answer_question`
+  is refused there. Only the person's tap records `answered_by = 'human'`.
+- The opening message (`discussionOpeningMessage`) shows the person one line; the rules
+  and the card ride in a `<qalatra-note>`. The card is JSON between `<question_card>`
+  tags with every `<` escaped, declared quoted data, and is shortened (thread and context,
+  never the draft) to stay inside one prompt.
+- Stale answers: `POST …/answer` takes `revision`, the one the card was showing; a
+  mismatch is a 409 and nothing is recorded. `changed_open_at` marks a draft replaced
+  while the card was open; a client that sends no revision (an older app) cannot `send`
+  or `send_edited` such a card. Cards show "This text changed since you last saw it" and
+  hide the new draft until **Show me the new text** (`seenRevision` in the shared client).
+- Fixed on the way: the message approval card kept the previous draft in its edit box
+  after a redraft. It now remounts per revision.
+- Schema: four nullable columns on `questions` and one index, all additive. Mobile is a
+  JavaScript-only change (no new runtime identifier).
+
+Known gaps: a card stored on a server where the agent's folder does not exist (the
+agent's MCP points elsewhere) answers 400 instead of starting the chat on another server.
+The phone remembers which revision was seen only for the session. Covered by
+`npm run test:questions` (`scripts/test-question-discussion.mjs`).
+
 ## Update banner shows in the all-servers views (2026-12-21)
 
 All chats and All questions fill the window through their own early return in `App.tsx`,

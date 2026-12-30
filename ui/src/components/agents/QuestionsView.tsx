@@ -50,6 +50,7 @@ export default function QuestionsView({ onOpenConversation }: { onOpenConversati
         nudgeHours={nudge}
         onChanged={refresh}
         onOpenConversation={onOpenConversation && q.conversation_id ? () => onOpenConversation(q.agent_path, q.conversation_id!) : undefined}
+        onOpenDiscussion={onOpenConversation ? c => onOpenConversation(c.agent_path, c.id) : undefined}
       />
     )
   }

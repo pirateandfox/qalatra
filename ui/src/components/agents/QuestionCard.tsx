@@ -6,6 +6,8 @@ import OverrideReasonButtons from './OverrideReasonButtons'
 import ChatMarkdown from './ChatMarkdown'
 import { openQuestionPath } from './openChatPath'
 import { minutesSince, relativeTime } from './useAgentWorkspace'
+import { useQuestionDiscussion, type OpenDiscussion } from './useQuestionDiscussion'
+import { DiscussionButton, DiscussionPill } from './QuestionDiscussion'
 
 interface Props {
   question: Question
@@ -20,16 +22,22 @@ interface Props {
   onOverruled?: (question: Question) => void
   /** Shown as "Open conversation" when the question came from one. */
   onOpenConversation?: () => void
+  /** Opens the chat a card is discussed in ("Talk about this"); without it the button is not offered. */
+  onOpenDiscussion?: OpenDiscussion
+  /** The chat this card is shown inside, so a card being discussed there doesn't offer its own chat. */
+  inConversationId?: string | null
   /** The server the question is on, shown beside the agent's name (All questions). */
   server?: string
 }
 
 export default function QuestionCard(props: Props) {
-  if (props.question.answer_type === 'message_approval' && props.question.message) return <MessageApprovalCard {...props} />
+  // Both remount on a new revision, so nothing typed against the old text survives into the new.
+  if (props.question.answer_type === 'message_approval' && props.question.message) return <MessageApprovalCard key={props.question.revision} {...props} />
   return <ChoiceQuestionCard key={props.question.revision} {...props} />
 }
 
-function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours, compact, onChanged, onOverruled, onOpenConversation, server }: Props) {
+function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours, compact, onChanged, onOverruled, onOpenConversation, onOpenDiscussion, inConversationId, server }: Props) {
+  const discussion = useQuestionDiscussion(q, onOpenDiscussion, inConversationId)
   const recommended = q.recommendation && q.options.some(o => o.id === q.recommendation) ? q.recommendation : null
   const previous = q.answer_history?.[0]
   const delegate = delegateBy(q)
@@ -57,7 +65,7 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
     if (!canSend || busy) return
     setBusy(true); setError(null)
     try {
-      await answerQuestion(q.id, { choices: q.answer_type === 'free_text' ? [] : picks, text: text.trim() || null })
+      await answerQuestion(q.id, { choices: q.answer_type === 'free_text' ? [] : picks, text: text.trim() || null, revision: q.revision ?? null })
       onChanged?.()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -106,6 +114,7 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
           {open && <span className={`aw-pill${late ? ' is-late' : ''}`}>{late ? `Waiting ${age}` : age}</span>}
         </div>
       )}
+      {open && <DiscussionPill discussion={discussion} />}
       <h3 className="aw-question-title">{q.title}</h3>
       {previous && (
         <div className="aw-decision is-overruled">
@@ -181,6 +190,7 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
             {onOpenConversation && q.conversation_id && (
               <button type="button" className="aw-btn ghost" onClick={onOpenConversation}>Open conversation</button>
             )}
+            <DiscussionButton discussion={discussion} />
             <button type="button" className="aw-btn ghost aw-push-right" disabled={busy} onClick={() => void dismiss()}>Dismiss</button>
           </div>
         </>
@@ -207,7 +217,7 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
         </div>
       )}
       {q.status === 'answered' && q.override_reason_allowed && <OverrideReasonButtons question={q} onSaved={() => onChanged?.()} />}
-      {error && <div className="aw-error" role="alert">{error}</div>}
+      {(error || discussion.error) && <div className="aw-error" role="alert">{error || discussion.error}</div>}
     </article>
   )
 }
