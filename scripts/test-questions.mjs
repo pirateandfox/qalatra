@@ -533,12 +533,15 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   assert.equal(listQuestions(db, { status: 'answered' }).find(q => q.id === edited.id).override_reason, 'wording')
   assert.deepEqual(history(edited.id), [{ revision: 1, choice: 'send_edited', reason: 'wording' }])
 
-  // It can be changed, and cleared.
+  // It can be changed, and cleared. (Snapshot again: the agent's re-read above touched updated_at.)
+  const beforeChange = stored(edited.id)
   assert.equal(setOverrideReason(db, edited.id, { reason: 'wrong_fact' }).override_reason, 'wrong_fact')
   assert.deepEqual(history(edited.id), [{ revision: 1, choice: 'send_edited', reason: 'wrong_fact' }])
+  assert.deepEqual(stored(edited.id), { ...beforeChange, override_reason: 'wrong_fact' })
   assert.equal(setOverrideReason(db, edited.id, { reason: null }).override_reason, null)
   assert.deepEqual(history(edited.id), [])
-  assert.deepEqual(stored(edited.id), delivered)
+  assert.deepEqual(stored(edited.id), { ...beforeChange, override_reason: null })
+  assert.equal(stored(edited.id).delivered_at, delivered.delivered_at)
   assert.equal(setOverrideReason(db, noteOnly.id, { reason: 'wrong_call' }).override_reason, 'wrong_call')
   assert.deepEqual(history(noteOnly.id), [{ revision: 1, choice: null, reason: 'wrong_call' }])
 
