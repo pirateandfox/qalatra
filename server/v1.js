@@ -563,11 +563,18 @@ export async function handleV1(req, url, ctx, { parseBody }) {
     if (id === 'counts' && !action && method === 'GET') return data('counts', await ctx.dbCall('countOpenQuestionsDb'))
     if (!id) return null
     if (!action && method === 'GET') return data('question', await ctx.dbCall('getQuestionDb', id))
-    if ((action === 'answer' || action === 'overrule') && method === 'POST') {
+    if ((action === 'answer' || action === 'overrule' || action === 'reason') && method === 'POST') {
       const body = await parseBody(req)
       // A delegate call accidentally aimed at the owner API must never become a human tap.
       if (req.headers?.['x-qalatra-delegate-key'] !== undefined || body.as_delegate) {
-        return json({ error: 'Delegates must use MCP answer_question. Only the owner may overrule.' }, 403)
+        return json({ error: 'Delegates must use MCP answer_question. Only the owner may overrule or give a reason.' }, 403)
+      }
+      // Why the owner edited, declined or overrode the card. Stored beside the answer and nothing
+      // more: no finishAnsweredQuestion, so the answer is never delivered or acted on a second time.
+      if (action === 'reason') {
+        const question = await ctx.dbCall('setQuestionReasonDb', id, { reason: body.reason ?? null, revision: body.revision ?? null })
+        ctx.notify?.({ type: 'question:changed', questionId: id })
+        return data('question', question)
       }
       if (action === 'overrule') {
         const reopened = await ctx.dbCall('overruleQuestionDb', id)

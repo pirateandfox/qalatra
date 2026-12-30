@@ -4,6 +4,7 @@ import { answerQuestion, answerText, delegateBy, overruleQuestion, withdrawQuest
 import { colors, radius, space } from '../theme'
 import { Avatar, Badge, Icon, PillButton, SoftInput } from './ui'
 import { relativeTime } from '../lib/agentWorkspace'
+import { OverrideReasonButtons } from './OverrideReasonButtons'
 
 /**
  * One question from an agent, answerable in place: pick options (single or multi), type an answer,
@@ -47,6 +48,19 @@ export function QuestionCard({ question: q, agentName, initials, hue, onChanged,
     setBusy(true); setError(null)
     try {
       await answerQuestion(q.id, { choices, text: answerText })
+      onChanged?.()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function withdraw() {
+    if (busy) return
+    setBusy(true); setError(null)
+    try {
+      await withdrawQuestion(q.id)
       onChanged?.()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -135,10 +149,11 @@ export function QuestionCard({ question: q, agentName, initials, hue, onChanged,
               onPress={() => void submit(q.answer_type === 'free_text' ? [] : picks, text.trim() || null)}
             />
             {onOpenChat && q.conversation_id ? <PillButton label="Open chat" onPress={onOpenChat} /> : null}
-            <PillButton label="Withdraw" variant="ghost" onPress={() => { void withdrawQuestion(q.id).then(() => onChanged?.()).catch(e => setError(String(e))) }} />
+            <PillButton label="Withdraw" variant="ghost" disabled={busy} onPress={() => void withdraw()} />
           </View>
         </>
       )}
+      {q.status === 'answered' && q.override_reason_allowed ? <OverrideReasonButtons question={q} onSaved={() => onChanged?.()} /> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
     </View>
   )

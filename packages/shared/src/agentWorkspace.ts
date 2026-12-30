@@ -3,7 +3,7 @@
 
 import type {
   AgentCategory, AgentDirectory, AgentProfilePatch, DirectoryAgent,
-  Question, QuestionAnswer, QuestionCounts,
+  OverrideReason, Question, QuestionAnswer, QuestionCounts,
   Conversation, ConversationChat, ConversationMode, ConversationRuntime, ConversationTask, FolderSession, LiveQuestionAnswer, QalatraInstance,
 } from './types'
 import {
@@ -137,7 +137,36 @@ export async function answerQuestion(id: string, answer: { choices?: string[]; t
   const data = await v1On(on, `/questions/${enc(id)}/answer`, jsonRequest('POST', { choices: answer.choices ?? [], text: answer.text ?? null }))
   const question: Question = data.question
   questionsChanged.emit()
-  return (await forwardAnswer(question, on)) ?? question
+  const final = (await forwardAnswer(question, on)) ?? question
+  if (final.override_reason_allowed) for (const listener of [...overrideListeners]) listener(final)
+  return final
+}
+
+/** The four one-tap reasons, in the order both apps show them. */
+export const OVERRIDE_REASONS: { id: OverrideReason; label: string }[] = [
+  { id: 'wrong_fact', label: 'Wrong fact' },
+  { id: 'wrong_call', label: 'Wrong call' },
+  { id: 'wording', label: 'Wording' },
+  { id: 'preference', label: 'My preference' },
+]
+
+// An answer that went against the agent (an edit, a "no", a non-recommended option) was just
+// given here. Lists usually drop the card at once, so one strip per app offers the reason.
+const overrideListeners = new Set<(question: Question) => void>()
+export function onOverrideAnswered(listener: (question: Question) => void): () => void {
+  overrideListeners.add(listener)
+  return () => { overrideListeners.delete(listener) }
+}
+
+/**
+ * Why the owner edited, declined or overrode an answered card; null clears it. Stored beside the
+ * answer only: the agent is not sent the answer again and the card stays answered. `revision` is
+ * the draft the owner was looking at, so a reason never lands on a newer one.
+ */
+export async function setQuestionReason(id: string, reason: OverrideReason | null, revision?: number): Promise<Question> {
+  const data = await v1On(questionHomes.get(id), `/questions/${enc(id)}/reason`, jsonRequest('POST', { reason, revision: revision ?? null }))
+  questionsChanged.emit()
+  return data.question
 }
 
 /**

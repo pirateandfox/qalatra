@@ -1833,6 +1833,7 @@ function answerQuestionDb(id, args) {
     return q
   }).immediate()
 }
+function setQuestionReasonDb(id, args) { return questions.setOverrideReason(db, id, args ?? {}) }
 function overruleQuestionDb(id) { return questions.overruleQuestion(db, id) }
 function withdrawQuestionDb(id, reason) { return questions.withdrawQuestion(db, id, { reason: reason ?? null }) }
 
@@ -2015,7 +2016,7 @@ const METHODS = {
   finishIncidentDelivery: (id,ok)=>incidents.finishDelivery(db,id,ok),
   listHeartbeats, createHeartbeat, updateHeartbeat, deleteHeartbeat, toggleHeartbeat,
   getDueHeartbeats, fireHeartbeat, listHeartbeatJobs,
-  listQuestionsDb, getQuestionDb, countOpenQuestionsDb, answerQuestionDb, overruleQuestionDb, withdrawQuestionDb, wakeTaskForAnswerDb,
+  listQuestionsDb, getQuestionDb, countOpenQuestionsDb, answerQuestionDb, setQuestionReasonDb, overruleQuestionDb, withdrawQuestionDb, wakeTaskForAnswerDb,
   getAgentDirectoryDb, updateAgentProfileDb, createAgentCategoryDb, updateAgentCategoryDb, deleteAgentCategoryDb,
   listConversationsDb, getConversationDb, createConversationDb, updateConversationDb, queueConversationTurnDb,
   noteLiveMessageDb, pauseConversationDb, closeConversationDb, reopenConversationDb, clearClosedConversationsDb,

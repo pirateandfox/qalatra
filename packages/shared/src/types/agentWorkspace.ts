@@ -101,6 +101,9 @@ export interface QuestionAnswer {
   revised_by?: 'human'
 }
 
+/** Why the owner edited, declined or overrode a card (server/questions.js OVERRIDE_REASONS). */
+export type OverrideReason = 'wrong_fact' | 'wrong_call' | 'wording' | 'preference'
+
 export interface QuestionHistoryEntry {
   answered_by: string
   answered_at: string
@@ -128,6 +131,10 @@ export interface Question {
   status: QuestionStatus
   answer: QuestionAnswer | null
   answer_history?: QuestionHistoryEntry[]
+  /** The owner's one-tap reason for not taking the draft or the recommendation, if they gave one. */
+  override_reason?: OverrideReason | null
+  /** The answer went against the asking agent, so a reason can be set. Absent on older servers. */
+  override_reason_allowed?: boolean
   revised_by?: 'human'
   /** Only the human may answer it: answer_question refuses to relay one. */
   requires_human?: boolean

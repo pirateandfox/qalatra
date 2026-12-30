@@ -20,6 +20,7 @@ import { hydrateNavConfig } from './src/lib/navConfig'
 import { OnboardingScreen } from './src/screens/OnboardingScreen'
 import { RootNavigator } from './src/navigation/RootNavigator'
 import { ErrorBoundary } from './src/ErrorBoundary'
+import { JustAnsweredReason } from './src/components/JustAnsweredReason'
 import { colors } from './src/theme'
 import { AccountScreen } from './src/screens/AccountScreen'
 
@@ -130,6 +131,7 @@ export default function App() {
           <RootNavigator />
         </NavigationContainer>
       )}
+      <JustAnsweredReason />
       </ErrorBoundary>
     </SafeAreaProvider>
     </GestureHandlerRootView>

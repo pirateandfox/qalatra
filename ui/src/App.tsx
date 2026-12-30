@@ -36,6 +36,7 @@ import { AccountGate } from './components/AccountGate'
 import { ServerSetupGate } from './components/ServerSetupGate'
 import MdView from './mdpdf/MdView'
 import type { OpenFileDetail } from './components/agents/openChatPath'
+import JustAnsweredReason from './components/agents/JustAnsweredReason'
 import './index.css'
 
 const ALL_CHATS_KEY = 'qalatra.allChats.on'
@@ -562,6 +563,7 @@ function AppInner() {
           </div>
         </div>
         {mdView}
+        <JustAnsweredReason />
         <UpdateBanner fullWidth status={updateStatus} onDismiss={() => setUpdateStatus(null)} />
       </ContextsProvider>
     )
@@ -734,6 +736,7 @@ function AppInner() {
         />
       )}
       {mdView}
+      <JustAnsweredReason />
       <UpdateBanner status={updateStatus} onDismiss={() => setUpdateStatus(null)} />
       {shortcutsOpen && <ShortcutsHelp onClose={() => setShortcutsOpen(false)} />}
     </div>
