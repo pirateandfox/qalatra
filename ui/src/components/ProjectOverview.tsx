@@ -250,6 +250,7 @@ export default function ProjectOverview({ name, selectedId, onSelect, onMutate, 
                       nudgeHours={nudge}
                       onChanged={() => { refreshQuestions(); refresh() }}
                       onOpenConversation={onOpenAgent && q.conversation_id ? () => onOpenAgent(q.agent_path, q.conversation_id) : undefined}
+                      onOpenDiscussion={onOpenAgent ? c => onOpenAgent(q.agent_path, c.id) : undefined}
                     />
                   )
                 })}

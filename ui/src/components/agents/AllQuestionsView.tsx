@@ -166,6 +166,8 @@ export default function AllQuestionsView({ onOpenOnServer }: {
         }}
         // A laptop chat's question can sit on the cloud server; the chat opens where it runs.
         onOpenConversation={onOpenOnServer && chat ? () => onOpenOnServer(conversationHome(chat)?.id ?? server.id, chat) : undefined}
+        // The discussion chat is created on the server that holds the card.
+        onOpenDiscussion={onOpenOnServer ? c => onOpenOnServer(server.id, c.id) : undefined}
       />
     )
   }

@@ -71,6 +71,13 @@ textarea.aw-input { resize: vertical; line-height: 1.5; }
 @media (prefers-reduced-motion: reduce) { .aw-spin { animation: none; } }
 .aw-pill { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--muted); white-space: nowrap; }
 .aw-pill.is-late { background: color-mix(in srgb, var(--aw-late) 18%, transparent); color: var(--aw-late); }
+/* A card being discussed in a chat ("Talk about this"): still open, with a way back to that chat. */
+.aw-discussion-pill { align-self: flex-start; border: none; font-family: inherit; background: color-mix(in srgb, var(--aw-attention) 16%, transparent); color: var(--aw-attention); }
+.aw-discussion-pill.is-link { cursor: pointer; }
+.aw-discussion-pill.is-link:hover { background: color-mix(in srgb, var(--aw-attention) 26%, transparent); }
+/* The card's text changed since it was last seen: read the new text before answering. */
+.aw-changed { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 14px; border-radius: 14px; font-size: 13px; background: color-mix(in srgb, var(--aw-late) 14%, transparent); }
+.aw-changed > span { flex: 1 1 220px; }
 .aw-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .aw-chip { padding: 4px 10px; border-radius: 999px; font-size: 12px; background: color-mix(in srgb, var(--text) 8%, transparent); max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .aw-dot { width: 8px; height: 8px; flex-shrink: 0; border-radius: 999px; background: var(--border); }

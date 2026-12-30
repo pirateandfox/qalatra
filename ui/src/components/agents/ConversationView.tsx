@@ -345,7 +345,7 @@ export default function ConversationView({ conversationId, agent, onBack, onSele
         {actionError && <div className="aw-error" role="alert">{actionError}</div>}
         {showTasks && <ConversationTasks conv={conv} onSelectTask={onSelectTask} onClose={() => setShowTasks(false)} />}
         {view === 'chat' && (
-          <ChatQuestions questions={openQuestions} agentName={agent.name} initials={agent.initials} hue={agent.hue}
+          <ChatQuestions questions={openQuestions} conversationId={conversationId} agentName={agent.name} initials={agent.initials} hue={agent.hue}
             onChanged={() => void load('poll')} />
         )}
       </header>
