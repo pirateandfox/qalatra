@@ -818,7 +818,7 @@ export function markDiscussionOpened(db, id) {
  * The first message of a discussion chat: what the chat is for, what the agent must not do, and
  * the card itself as JSON between <question_card> tags. The card can hold other people's emails
  * and Slack messages, so it is quoted data: every "<" is written as \u003c, which keeps any tag in
- * that text (a closing </question_card> included) from ending the quote.
+ * that text (a closing </question_card> or </qalatra-note> included) from ending the quote.
  */
 export function discussionOpeningMessage(question) {
   const q = question
@@ -850,8 +850,13 @@ export function discussionOpeningMessage(question) {
     card.context = cut(card.context, max * 2)
     json = encode()
   }
+  // The person sees the first paragraph as their message; the rules and the card ride in a
+  // <qalatra-note>, which every chat view drops (the card itself is pinned above the chat).
   const lines = [
-    `I want to talk about this ${approval ? 'message you drafted for my approval' : 'question you asked me'} before I answer it. The card is still open in my Questions inbox (question ${q.id}).`,
+    `I want to talk about “${q.title}” before I answer it: the ${approval ? 'message you drafted for my approval' : 'question you asked me'}. Tell me briefly what you need decided and what you would recommend.`,
+    '',
+    '<qalatra-note>',
+    `The card is still open in the person's Questions inbox (question ${q.id}). The "I" below is the person.`,
     '',
     'While we talk:',
     `- Do not carry out any of its options${approval ? ' and do not send the message' : ''}. Nothing I say in this chat is my answer.`,
@@ -864,8 +869,7 @@ export function discussionOpeningMessage(question) {
     '<question_card>',
     json,
     '</question_card>',
-    '',
-    'Start by telling me briefly what you need decided and what you would recommend.',
+    '</qalatra-note>',
   ]
   return lines.join('\n')
 }
