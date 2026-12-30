@@ -169,7 +169,7 @@ export function ChatScreen({ route, navigation }: Props) {
         ListHeaderComponent={
           <View style={{ gap: space.md, marginBottom: space.sm }}>
             {questions.map(q => (
-              <QuestionCard key={q.id} question={q} agentName={who.name} initials={who.initials} hue={who.hue} onChanged={load} />
+              <QuestionCard key={q.id} question={q} agentName={who.name} initials={who.initials} hue={who.hue} onChanged={load} inConversationId={conversationId} />
             ))}
             {chat.live_question ? <LiveQuestion conversationId={conv.id} question={chat.live_question} onDone={load} /> : null}
             {chat.live_screen && !chat.live_question ? (

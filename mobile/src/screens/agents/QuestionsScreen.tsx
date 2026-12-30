@@ -130,6 +130,13 @@ export function QuestionsScreen() {
                     if (home) rememberChatServer(q.conversation_id!, home)
                     navigation.navigate('Chat', { conversationId: q.conversation_id!, title: who.name, serverId: home?.id })
                   } : undefined}
+                  // "Talk about this": the chat is on the server that holds the card.
+                  onOpenDiscussion={(conversation, server) => {
+                    const on = home ?? server
+                    if (on) rememberChatServer(conversation.id, on)
+                    void load()
+                    navigation.navigate('Chat', { conversationId: conversation.id, title: who.name, serverId: on?.id })
+                  }}
                 />
               )
             })}

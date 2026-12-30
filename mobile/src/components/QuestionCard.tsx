@@ -1,6 +1,9 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
-import { answerQuestion, answerText, delegateBy, overruleQuestion, withdrawQuestion, type Question } from '@qalatra/shared'
+import {
+  answerQuestion, answerText, canDiscussQuestion, delegateBy, discussQuestion, markRevisionSeen, overruleQuestion,
+  questionChangedSince, seenRevision, withdrawQuestion, type Conversation, type QalatraInstance, type Question,
+} from '@qalatra/shared'
 import { colors, radius, space } from '../theme'
 import { Avatar, Badge, Icon, PillButton, SoftInput } from './ui'
 import { relativeTime } from '../lib/agentWorkspace'
@@ -10,7 +13,7 @@ import { OverrideReasonButtons } from './OverrideReasonButtons'
  * One question from an agent, answerable in place: pick options (single or multi), type an answer,
  * or approve a drafted message. Mirrors the desktop QuestionCard and MessageApprovalCard.
  */
-export function QuestionCard({ question: q, agentName, initials, hue, onChanged, onOverruled, onOpenChat }: {
+export function QuestionCard({ question: q, agentName, initials, hue, onChanged, onOverruled, onOpenChat, onOpenDiscussion, inConversationId }: {
   question: Question
   agentName: string
   initials: string
@@ -18,7 +21,28 @@ export function QuestionCard({ question: q, agentName, initials, hue, onChanged,
   onChanged?: () => void
   onOverruled?: (reopened: Question) => void
   onOpenChat?: () => void
+  /** Opens the chat this card is discussed in ("Talk about this"); without it the button is not offered. */
+  onOpenDiscussion?: (conversation: Conversation, server: QalatraInstance | null) => void
+  /** The chat this card is shown inside, so a card being discussed there doesn't offer its own chat. */
+  inConversationId?: string
 }) {
+  const [opening, setOpening] = useState(false)
+  const linked = !!q.discussion_conversation_id
+  const discussedHere = linked && q.discussion_conversation_id === inConversationId
+  const canTalk = canDiscussQuestion(q) && !discussedHere && !!onOpenDiscussion
+
+  // The card stays open: this only opens (or reopens) the chat about it.
+  function talk() {
+    if (opening || !onOpenDiscussion) return
+    setOpening(true); setError(null)
+    discussQuestion(q.id)
+      .then(r => onOpenDiscussion(r.conversation, r.server))
+      .catch(e => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setOpening(false))
+  }
+  const talkButton = canTalk
+    ? <PillButton label={opening ? 'Opening…' : linked ? 'Open discussion' : 'Talk about this'} disabled={opening} onPress={talk} />
+    : null
   const [picks, setPicks] = useState<string[]>([])
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -47,7 +71,8 @@ export function QuestionCard({ question: q, agentName, initials, hue, onChanged,
     if (busy) return
     setBusy(true); setError(null)
     try {
-      await answerQuestion(q.id, { choices, text: answerText })
+      // The revision shown: the server refuses the answer if the card has changed since.
+      await answerQuestion(q.id, { choices, text: answerText, revision: q.revision ?? null })
       onChanged?.()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -82,6 +107,11 @@ export function QuestionCard({ question: q, agentName, initials, hue, onChanged,
         {q.blocking && open ? <Badge label="Blocking" color={colors.warning} soft={colors.warningSoft} /> : null}
         <Text style={styles.age}>{relativeTime(q.created_at)}</Text>
       </View>
+      {open && linked ? (
+        <View style={styles.discussion}>
+          <Badge label={discussedHere ? 'You are discussing this card' : 'In discussion'} color={colors.accent} soft={colors.accentSoft} />
+        </View>
+      ) : null}
       <Text style={styles.title}>{q.title}</Text>
       {q.context ? <Text style={styles.context}>{q.context}</Text> : null}
 
@@ -112,7 +142,7 @@ export function QuestionCard({ question: q, agentName, initials, hue, onChanged,
           </Text>
         </View>
       ) : q.answer_type === 'message_approval' && q.message ? (
-        <ApprovalBody question={q} busy={busy} onAnswer={submit} />
+        <ApprovalBody key={q.revision ?? 1} question={q} busy={busy} onAnswer={submit} extra={talkButton} />
       ) : (
         <>
           {q.options.length ? (
@@ -149,6 +179,7 @@ export function QuestionCard({ question: q, agentName, initials, hue, onChanged,
               onPress={() => void submit(q.answer_type === 'free_text' ? [] : picks, text.trim() || null)}
             />
             {onOpenChat && q.conversation_id ? <PillButton label="Open chat" onPress={onOpenChat} /> : null}
+            {talkButton}
             <PillButton label="Withdraw" variant="ghost" disabled={busy} onPress={() => void withdraw()} />
           </View>
         </>
@@ -159,8 +190,20 @@ export function QuestionCard({ question: q, agentName, initials, hue, onChanged,
   )
 }
 
-function ApprovalBody({ question: q, busy, onAnswer }: { question: Question; busy: boolean; onAnswer: (choices: string[], text: string | null) => void }) {
+/**
+ * Mounted with key={revision}: a new draft starts fresh, so the edit box holds the new draft. A
+ * draft that changed since the person last saw it is hidden behind a notice until they ask for it.
+ */
+function ApprovalBody({ question: q, busy, onAnswer, extra }: {
+  question: Question; busy: boolean; onAnswer: (choices: string[], text: string | null) => void; extra?: ReactNode
+}) {
   const m = q.message!
+  const revision = q.revision ?? 1
+  const [changed, setChanged] = useState(() => {
+    const unread = questionChangedSince(q, seenRevision(q.id))
+    if (!unread) markRevisionSeen(q.id, revision)
+    return unread
+  })
   const [mode, setMode] = useState<'idle' | 'editing' | 'changes'>('idle')
   const [edited, setEdited] = useState(m.draft.body)
   const [changes, setChanges] = useState('')
@@ -177,7 +220,14 @@ function ApprovalBody({ question: q, busy, onAnswer }: { question: Question; bus
       <Text style={styles.draftLabel}>
         {m.channel === 'slack' ? 'Slack reply' : 'Email reply'}{m.draft.to ? ` to ${m.draft.to}` : ''}{q.revision && q.revision > 1 ? ` · draft ${q.revision}` : ''}
       </Text>
-      {mode === 'editing' ? (
+      {changed ? (
+        <View style={styles.changed}>
+          <Text style={styles.changedText}>This text changed since you last saw it. Read the new draft before you answer.</Text>
+          <PillButton label="Show me the new text" onPress={() => { markRevisionSeen(q.id, revision); setChanged(false) }} />
+          {extra}
+        </View>
+      ) : null}
+      {changed ? null : mode === 'editing' ? (
         <SoftInput value={edited} onChangeText={setEdited} multiline style={styles.draftInput} />
       ) : (
         <View style={styles.draft}><Text style={styles.draftText}>{m.draft.body}</Text></View>
@@ -185,7 +235,7 @@ function ApprovalBody({ question: q, busy, onAnswer }: { question: Question; bus
       {mode === 'changes' ? (
         <SoftInput value={changes} onChangeText={setChanges} multiline placeholder="What should change?" style={styles.input} />
       ) : null}
-      <View style={styles.actions}>
+      {changed ? null : <View style={styles.actions}>
         <PillButton
           variant="primary"
           disabled={busy || (mode === 'editing' && !edited.trim()) || (mode === 'changes' && !changes.trim())}
@@ -199,7 +249,8 @@ function ApprovalBody({ question: q, busy, onAnswer }: { question: Question; bus
           </>
         ) : <PillButton label="Cancel" variant="ghost" onPress={() => setMode('idle')} />}
         {mode === 'idle' ? <PillButton label={m.channel === 'slack' ? "Don't post" : "Don't send"} variant="ghost" onPress={() => onAnswer(['dont_send'], null)} /> : null}
-      </View>
+        {mode === 'idle' ? extra : null}
+      </View>}
     </View>
   )
 }
@@ -235,4 +286,7 @@ const styles = StyleSheet.create({
   draft: { backgroundColor: colors.accentSoft, borderRadius: radius.md, padding: space.md },
   draftText: { color: colors.text, fontSize: 15, lineHeight: 21 },
   draftInput: { minHeight: 140 },
+  discussion: { flexDirection: 'row' },
+  changed: { backgroundColor: colors.warningSoft, borderRadius: radius.md, padding: space.md, gap: space.sm, alignItems: 'flex-start' },
+  changedText: { color: colors.text, fontSize: 14, lineHeight: 20 },
 })
