@@ -14,6 +14,7 @@ import { assertFolder, saveConversationFile, MAX_CONVERSATION_FILE_BYTES } from 
 import { parseRawBody } from './http.js'
 import { addAgentFolder } from './add-agent.js'
 import { checkFolders } from './folders.js'
+import { discussable, discussionOpeningMessage } from './questions.js'
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -181,6 +182,45 @@ export async function finishAnsweredQuestion(ctx, id, answered = null, revision 
   }
   ctx.notify?.({ type: 'question:changed', questionId: id })
   return { question, delivered, woke_task: wokeTask }
+}
+
+// One discussion being opened per question at a time, so a double press makes one chat and sends
+// the card into it once. The owner API is this one process, so an in-memory lock is enough.
+const discussing = new Map() // question id -> promise
+
+/**
+ * Open the chat an open card is discussed in: reuse it, reopen it, or create it and send the card
+ * as its first message. Returns { question, conversation, created }. The card is not answered and
+ * its asker is not changed; the answer still goes only to whoever asked (finishAnsweredQuestion).
+ */
+export function discussQuestion(ctx, id) {
+  const running = discussing.get(id)
+  if (running) return running
+  const work = (async () => {
+    const q = await ctx.dbCall('getQuestionDb', id)
+    if (q.status !== 'open') throw Object.assign(new Error(`Question is ${q.status}; only an open question can be discussed`), { status: 409 })
+    if (!discussable(q)) throw badRequest('This card has no agent to talk to')
+    assertFolder(q.agent_path)
+    // Used only when the asker's own chat or job doesn't say what it runs.
+    let runtime = 'claude'
+    try {
+      const offered = (await availableAgents(ctx.loadSettings())).filter(a => a.chat && a.available)
+      if (offered.length && !offered.some(a => a.id === 'claude')) runtime = offered[0].id
+    } catch { /* detection failed: Claude, as a new chat defaults to */ }
+    const opened = await ctx.dbCall('discussQuestionDb', id, { runtime })
+    let { question, conversation } = opened
+    if (opened.needs_opening) {
+      conversation = await ctx.conversations.send(conversation.id, discussionOpeningMessage(question))
+      question = await ctx.dbCall('markDiscussionOpenedDb', id)
+    } else {
+      conversation = await ctx.conversations.get(conversation.id)
+    }
+    ctx.notify?.({ type: 'question:changed', questionId: id })
+    ctx.notify?.({ type: 'conversation:changed', conversationId: conversation.id })
+    return { question, conversation, created: opened.created }
+  })().finally(() => discussing.delete(id))
+  discussing.set(id, work)
+  return work
 }
 
 export async function handleV1(req, url, ctx, { parseBody }) {
@@ -581,8 +621,17 @@ export async function handleV1(req, url, ctx, { parseBody }) {
         ctx.notify?.({ type: 'question:changed', questionId: id })
         return data('question', reopened)
       }
-      const answered = await ctx.dbCall('answerQuestionDb', id, { choices: body.choices ?? [], text: body.text ?? null })
+      // `revision` is the one the person's card was showing; a stale one is refused (questions.js).
+      const answered = await ctx.dbCall('answerQuestionDb', id, { choices: body.choices ?? [], text: body.text ?? null, revision: body.revision ?? null })
       return data('question', (await finishAnsweredQuestion(ctx, id, answered)).question)
+    }
+    // "Talk about this": open (or reopen) the chat this card is discussed in. The card stays open.
+    if (action === 'discuss' && method === 'POST' && ctx.conversations) {
+      if (req.headers?.['x-qalatra-delegate-key'] !== undefined) {
+        return json({ error: 'Only the owner starts a discussion about a card.' }, 403)
+      }
+      const opened = await discussQuestion(ctx, id)
+      return json({ ok: true, ...opened })
     }
     // The app typed this answer into a chat running on another server (a laptop copy): record it
     // as delivered here, where the question lives.
