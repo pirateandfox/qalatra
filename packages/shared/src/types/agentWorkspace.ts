@@ -142,6 +142,11 @@ export interface Question {
   message?: ApprovalMessage | null
   /** Starts at 1. Increments on a redraft or overrule. */
   revision?: number
+  /** "Talk about this": the chat this card is being discussed in. Never the asker; never told the answer. */
+  discussion_conversation_id?: string | null
+  discussion_started_at?: string | null
+  /** message_approval: when a new draft last replaced one that was still open for approval. */
+  changed_open_at?: string | null
   answered_at: string | null
   answered_by: string | null
   delivered_at: string | null
