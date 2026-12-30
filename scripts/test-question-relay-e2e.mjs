@@ -271,6 +271,59 @@ async function main() {
       assert.deepEqual(turns.map(t => t.status), ['cancelled', 'queued'])
       assert.match(turns[0].user_message, /answered_by: delegate:Ivy/)
       assert.match(turns[1].user_message, /revised_by: human/)
+
+      // Override reason. The owner answers against the recommendation: the answer wakes the task
+      // at once with no reason, and the reason added afterwards changes nothing else.
+      finishJobs()
+      const jobCount = () => audit.prepare('SELECT COUNT(*) AS n FROM agent_jobs WHERE task_id = ?').get(task.id).n
+      const against = await ask({ job_id: 'job-nova', recommendation: 'Approve' })
+      const answeredAgainst = (await post(against, 'answer', { choices: ['b'], override_reason: 'wrong_fact' })).question
+      assert.ok(answeredAgainst.delivered_at)
+      assert.equal(answeredAgainst.override_reason, null)
+      assert.equal(answeredAgainst.override_reason_allowed, true)
+      const jobsAfterAnswer = jobCount()
+      const reasoned = (await post(against, 'reason', { reason: 'wrong_call', revision: answeredAgainst.revision })).question
+      assert.deepEqual(reasoned, { ...answeredAgainst, override_reason: 'wrong_call' })
+      assert.equal(jobCount(), jobsAfterAnswer)
+      assert.equal((await post(against, 'reason', { reason: 'wording' })).question.override_reason, 'wording')
+      assert.equal((await post(against, 'reason', { reason: 'wrong_call' })).question.delivered_at, answeredAgainst.delivered_at)
+      assert.equal(jobCount(), jobsAfterAnswer)
+      assert.equal(audit.prepare('SELECT override_reason FROM questions WHERE id = ?').get(against).override_reason, 'wrong_call')
+      assert.deepEqual(audit.prepare('SELECT revision, choice, reason FROM question_override_reasons WHERE question_id = ?').all(against),
+        [{ revision: 1, choice: 'b', reason: 'wrong_call' }])
+
+      // Unknown values and delegate calls are refused; taking the recommendation takes no reason.
+      await assert.rejects(post(against, 'reason', { reason: 'nope' }), /400/)
+      await assert.rejects(post(against, 'reason', { reason: 'wording', as_delegate: true }), /403/)
+      const asDelegate = await fetch(`${base}/api/v1/questions/${against}/reason`, {
+        method: 'POST', body: JSON.stringify({ reason: 'wording' }),
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-Qalatra-Delegate-Key': delegateKey },
+      })
+      assert.equal(asDelegate.status, 403)
+      const taken = await ask({ recommendation: 'Approve' })
+      assert.equal((await post(taken, 'answer', { choices: ['a'] })).question.override_reason_allowed, false)
+      await assert.rejects(post(taken, 'reason', { reason: 'wording' }), /409/)
+      assert.equal((await api(`/questions/${against}`)).question.override_reason, 'wrong_call')
+
+      // An agent can't set it: no tool takes it, and one passed anyway is ignored.
+      assert.ok(tools.every(t => !('override_reason' in (t.inputSchema?.properties ?? {}))))
+      const relayedAgainst = await ask({ recommendation: 'Approve' })
+      const relayed = await callTool('answer_question', { agent: path.join(tmp, 'agents', 'ivy'), question_id: relayedAgainst,
+        choices: ['b'], relayed_from: 'hold it', override_reason: 'wrong_fact' })
+      assert.equal(relayed.isError, false, JSON.stringify(relayed.body))
+      assert.equal((await api(`/questions/${relayedAgainst}`)).question.override_reason, null)
+      const decidedAgainst = await ask({ recommendation: 'Approve' })
+      assert.equal((await decide(decidedAgainst, delegateKey, { choices: ['b'], override_reason: 'wrong_fact' })).isError, false)
+      const byDelegate = (await api(`/questions/${decidedAgainst}`)).question
+      assert.equal(byDelegate.override_reason, null)
+      assert.equal(byDelegate.override_reason_allowed, false)
+
+      // Agents read it back wherever they read answers.
+      const listed = await callTool('list_questions', { agent: agentDir, status: 'answered', limit: 200 })
+      assert.equal(listed.body.questions.find(q => q.id === against).override_reason, 'wrong_call')
+      assert.equal(listed.body.questions.find(q => q.id === relayedAgainst).override_reason, null)
+      const reread = await callTool('get_answers', { agent: agentDir, question_ids: [against], include_delivered: true })
+      assert.equal(reread.body.answers[0].override_reason, 'wrong_call')
     } finally {
       audit.close()
     }
