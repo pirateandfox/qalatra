@@ -61,6 +61,20 @@ const SCOPES = {
       ['GHSA-9239-v992-p74f', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
       ['GHSA-5qxq-cgm8-6j7r', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
       ['GHSA-343g-5v7x-x325', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      // Published after 2026-12-27, against the same two copies (tar@7.5.24 under app-builder-lib
+      // and node-gyp), all fixed only in tar 8: parser differentials that hide or smuggle entries
+      // in a crafted archive, and quadratic CPU on crafted paths. Same reasoning as above: these
+      // copies only unpack Node/Electron headers and binaries fetched over HTTPS from their
+      // publishers and pack this repo's own build output. Checked 2026-12-30: app-builder-lib
+      // still asks for tar ^7.5.7 and @electron/rebuild for node-gyp ^12 (node-gyp 13 is the
+      // first on tar 8), so there is no compatible upgrade yet.
+      ['GHSA-5mp5-f8vr-fwgg', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-5vw7-xqq4-x9hg', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-8282-h5g3-523j', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-844h-fxvq-x544', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-fv35-hr65-fh5c', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-p4w4-63wp-74wq', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
+      ['GHSA-qm2x-gh7j-rqqf', { package: 'tar', why: 'tar@7 in electron-builder/node-gyp build tooling; tar 8 breaks node-gyp' }],
       // glob@7 under @electron/asar (asar packing) and electron-winstaller's temp/rimraf. The fix
       // (glob > 14.0.5) changes the export the way minimatch 11 did, and those callers use the v7
       // API. The `ignore` patterns and roots are this repository's own build paths, never remote

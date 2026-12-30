@@ -2,6 +2,7 @@ import { useState, type CSSProperties } from 'react'
 import { answerQuestion, type ApprovalMessage, type Question } from '../../api'
 import AgentAvatar from './AgentAvatar'
 import { minutesSince, relativeTime } from './useAgentWorkspace'
+import OverrideReasonButtons from './OverrideReasonButtons'
 import ChatMarkdown from './ChatMarkdown'
 import { openQuestionPath } from './openChatPath'
 
@@ -183,6 +184,7 @@ export default function MessageApprovalCard({ question: q, agentName, initials, 
             : <>✓ {approvalSummary(q, agentName)} · {q.delivered_at ? 'delivered' : 'waiting for the agent to pick it up'}</>}
         </div>
       )}
+      {q.status === 'answered' && q.override_reason_allowed && <OverrideReasonButtons question={q} onSaved={() => onChanged?.()} />}
     </article>
   )
 }

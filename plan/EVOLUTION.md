@@ -3,6 +3,36 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## One-tap reason on edited, declined or overridden cards (2026-12-30)
+
+An edit or a "no" on a card did not say why, so a wrong fact and a preferred word looked the
+same to anything scoring agents on the owner's answers. When the owner's answer goes against
+the asking agent (a message approval edited, sent back or declined, or a choice other than
+exactly the recommended option), the apps now offer four optional buttons: Wrong fact, Wrong
+call, Wording, My preference.
+
+- **Stored** in `questions.override_reason` (`wrong_fact`, `wrong_call`, `wording`,
+  `preference` or NULL): the reason for the card's current answer. A message approval sent
+  back with "Ask for changes" loses its answer when the agent posts a new draft, so
+  `question_override_reasons (question_id, revision, choice, reason, set_at)` also keeps one
+  row per answered draft that has a reason. Both are additive. `updated_at` is not bumped.
+- **Set** only by `POST /api/v1/questions/:id/reason` (`setOverrideReason` in
+  `server/questions.js`), after the answer. It writes the reason and nothing else, so it never
+  delivers the answer again, wakes a task or reopens the card. No MCP tool takes it. A new
+  answer or a reopened card clears the column.
+- **Eligibility** is decided on the server (`overrideReasonAllowed`) and returned as
+  `override_reason_allowed`; apps show buttons only when it is true, so a card on an older
+  server shows none. Not eligible: sent as written, recommendation taken, no recommendation,
+  free text, delegate decisions, and cards Qalatra asks itself. A relayed answer is the
+  owner's and is eligible.
+- **Read** in the REST question payload, MCP `get_answers` and `list_questions`.
+- **UI** (desktop/web and mobile): the buttons sit on eligible answered cards, and a "just
+  answered" strip offers them once at app level right after such an answer, because lists drop
+  a card the moment it is answered. The strip never holds up the next card and leaves by
+  itself.
+- Mobile change is JavaScript only: an over-the-air update, no store build.
+- Also fixed: the mobile Withdraw button could be tapped twice and then showed a raw error.
+
 ## Update banner shows in the all-servers views (2026-12-21)
 
 All chats and All questions fill the window through their own early return in `App.tsx`,

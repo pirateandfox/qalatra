@@ -104,6 +104,47 @@ export function ensureQuestionSchema(db) {
   // Neither a relay nor a delegate may answer a human-only question.
   try { db.exec('ALTER TABLE questions ADD COLUMN requires_human INTEGER NOT NULL DEFAULT 0') } catch { /* already there */ }
   try { db.exec('ALTER TABLE questions ADD COLUMN asked_by_delegate TEXT') } catch { /* already there */ }
+  // Why the owner did not take the draft or the recommendation: one of OVERRIDE_REASONS, or NULL.
+  // The column describes the card's current answer. A message approval sent back with "Ask for
+  // changes" loses its answer when the agent posts a new draft, so each answered draft's reason is
+  // also kept here, by revision.
+  try { db.exec('ALTER TABLE questions ADD COLUMN override_reason TEXT') } catch { /* already there */ }
+  db.exec(`CREATE TABLE IF NOT EXISTS question_override_reasons (
+    question_id TEXT NOT NULL,
+    revision    INTEGER NOT NULL,
+    choice      TEXT,
+    reason      TEXT NOT NULL,
+    set_at      TEXT NOT NULL,
+    PRIMARY KEY (question_id, revision)
+  )`)
+}
+
+/** Why the owner edited, declined or overrode a card. Set only through the owner API. */
+export const OVERRIDE_REASONS = ['wrong_fact', 'wrong_call', 'wording', 'preference']
+const APPROVAL_OVERRIDES = ['send_edited', 'revise', 'dont_send']
+
+/**
+ * Why this question's answer can't carry an override reason, or null when it can. It can when the
+ * owner's own answer (theirs, or their words relayed) went against the asking agent: a message
+ * approval edited, sent back or declined, or a choice other than exactly the recommended option.
+ * Takes a hydrated question.
+ */
+function overrideReasonRefusal(q) {
+  if (q.status !== 'answered' || !q.answer) return `Question is ${q.status}; a reason goes with an answer`
+  const by = q.answered_by ?? ''
+  if (by !== 'human' && !by.startsWith(RELAY_PREFIX)) return 'Only your own answers take a reason'
+  if (String(q.agent_path).startsWith('qalatra:')) return 'This card was not asked by an agent'
+  const choices = q.answer.choices ?? []
+  if (q.answer_type === 'message_approval') {
+    return APPROVAL_OVERRIDES.includes(choices[0]) ? null : 'This answer sent the draft as written'
+  }
+  if (q.answer_type === 'free_text') return 'Free-text questions take no reason'
+  if (!q.recommendation || !q.options.some(o => o.id === q.recommendation)) return 'This card had no recommendation'
+  return choices.length === 1 && choices[0] === q.recommendation ? 'This answer took the recommendation' : null
+}
+
+export function overrideReasonAllowed(q) {
+  return !!q && overrideReasonRefusal(q) === null
 }
 
 // ── Identity ─────────────────────────────────────────────────────────────────
@@ -221,7 +262,7 @@ function hydrate(row) {
   const answer = row.answer ? JSON.parse(row.answer) : null
   let message = null
   try { message = row.message ? JSON.parse(row.message) : null } catch { message = null }
-  return {
+  const q = {
     ...question,
     message,
     verified: !!row.verified,
@@ -229,12 +270,16 @@ function hydrate(row) {
     requires_human: !!row.requires_human,
     options: row.options ? JSON.parse(row.options) : [],
     answer,
+    override_reason: row.override_reason ?? null,
     ...(answer?.revised_by ? { revised_by: answer.revised_by } : {}),
     ...(overruled_at ? { answer_history: [{
       answered_by: prior_by, answered_at: prior_at, answer: JSON.parse(prior_answer),
       delivered_at: prior_delivery, overruled_at,
     }] } : {}),
   }
+  // Apps offer the reason buttons only when this is true, so an older server's cards show none.
+  q.override_reason_allowed = overrideReasonAllowed(q)
+  return q
 }
 
 function field(value, max, name) {
@@ -356,7 +401,7 @@ function reviseApproval(db, { asker, id, title, context, fallback, message, bloc
   const next = { ...message.message, previous_feedback: sentBack ? prior.answer.text : (prior.message?.previous_feedback ?? null) }
   const ts = now()
   db.prepare(`UPDATE questions SET title = ?, context = ?, default_if_unanswered = ?, blocking = ?, message = ?, status = 'open',
-      answer = NULL, answered_at = NULL, answered_by = NULL, delivered_at = NULL, revision = revision + 1,
+      answer = NULL, answered_at = NULL, answered_by = NULL, delivered_at = NULL, override_reason = NULL, revision = revision + 1,
       redacted_count = redacted_count + ?, updated_at = ? WHERE id = ?`)
     .run(title.body, context.body, fallback.body, blocking ? 1 : 0, JSON.stringify(next),
       title.redacted_count + context.redacted_count + message.redacted_count, ts, row.id)
@@ -429,9 +474,42 @@ function recordAnswer(db, row, { choices, text, answered_by, relayed_from, deleg
     ...(row.overruled_at && answered_by === 'human' ? { revised_by: 'human' } : {}),
   }
   const ts = now()
-  db.prepare(`UPDATE questions SET status = 'answered', answer = ?, answered_at = ?, answered_by = ?, updated_at = ? WHERE id = ?`)
+  db.prepare(`UPDATE questions SET status = 'answered', answer = ?, answered_at = ?, answered_by = ?, override_reason = NULL, updated_at = ? WHERE id = ?`)
     .run(JSON.stringify(answer), ts, String(answered_by || 'human').slice(0, 100), ts, q.id)
   return getQuestion(db, q.id)
+}
+
+/**
+ * The owner says why they edited, declined or overrode a card, after answering it: one of
+ * OVERRIDE_REASONS, or null to clear. Only the owner API calls this; no MCP tool does.
+ *
+ * It writes `override_reason` (and the per-draft record) and nothing else: not the answer, its
+ * delivery, the status, the revision or updated_at. So adding or changing a reason never hands the
+ * answer to the agent again, wakes a task or reopens the card. `revision`, when given, must be the
+ * draft the owner was looking at.
+ */
+export function setOverrideReason(db, id, { reason = null, revision = null } = {}) {
+  const value = reason === null || reason === undefined || reason === '' ? null : reason
+  if (value !== null && !OVERRIDE_REASONS.includes(value)) {
+    throw fail(400, `reason must be one of ${OVERRIDE_REASONS.join(', ')}, or null to clear it`)
+  }
+  return db.transaction(() => {
+    const q = hydrate(getRow(db, id))
+    if (revision !== null && revision !== undefined && Number(revision) !== q.revision) {
+      throw fail(409, 'This card has a new draft; the reason was not saved')
+    }
+    const refusal = overrideReasonRefusal(q)
+    if (refusal) throw fail(409, refusal)
+    db.prepare('UPDATE questions SET override_reason = ? WHERE id = ?').run(value, q.id)
+    if (value === null) {
+      db.prepare('DELETE FROM question_override_reasons WHERE question_id = ? AND revision = ?').run(q.id, q.revision)
+    } else {
+      db.prepare(`INSERT INTO question_override_reasons (question_id, revision, choice, reason, set_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(question_id, revision) DO UPDATE SET choice = excluded.choice, reason = excluded.reason, set_at = excluded.set_at`)
+        .run(q.id, q.revision, q.answer.choices?.[0] ?? null, value, now())
+    }
+    return getQuestion(db, q.id)
+  }).immediate()
 }
 
 /** answered_by prefix for an answer an agent relayed from the human (answer_question). */
@@ -533,7 +611,7 @@ export function overruleQuestion(db, id) {
     db.prepare('UPDATE question_delegate_answers SET overruled_at = ?, delivered_at = ? WHERE question_id = ?')
       .run(ts, deliveredAt, row.id)
     db.prepare(`UPDATE questions SET status = 'open', requires_human = 1, answer = NULL, answered_by = NULL,
-      answered_at = NULL, delivered_at = NULL, revision = revision + 1, updated_at = ? WHERE id = ?`).run(ts, row.id)
+      answered_at = NULL, delivered_at = NULL, override_reason = NULL, revision = revision + 1, updated_at = ? WHERE id = ?`).run(ts, row.id)
     return getQuestion(db, row.id)
   }).immediate()
 }
@@ -586,7 +664,7 @@ function answerApproval(db, q, picked, text, answeredBy) {
     answer.text = note
   }
   const ts = now()
-  db.prepare(`UPDATE questions SET status = 'answered', answer = ?, answered_at = ?, answered_by = ?, updated_at = ? WHERE id = ?`)
+  db.prepare(`UPDATE questions SET status = 'answered', answer = ?, answered_at = ?, answered_by = ?, override_reason = NULL, updated_at = ? WHERE id = ?`)
     .run(JSON.stringify(answer), ts, String(answeredBy || 'human').slice(0, 100), ts, q.id)
   return getQuestion(db, q.id)
 }
@@ -658,6 +736,7 @@ export function getAnswers(db, { asker, question_ids = null, include_delivered =
       return {
         id: q.id, title: q.title, task_id: q.task_id, answer_type: q.answer_type, options: q.options, answer: q.answer, answered_at: q.answered_at,
         answered_by: q.answered_by,
+        override_reason: q.override_reason,
         ...(q.revised_by ? { revised_by: q.revised_by } : {}),
         ...(relayedBy(q) ? { relayed_by: relayedBy(q) } : {}),
         ...(q.answer_type === 'message_approval' ? { next: approvalInstruction(q) } : {}),

@@ -9,7 +9,7 @@ import Database from 'better-sqlite3'
 import {
   ensureQuestionSchema, resolveQuestionAsker, askQuestion, listQuestions, getQuestion,
   countOpenQuestions, answerQuestion, withdrawQuestion, getAnswers, taskToWake, relayAnswer,
-  delegateAnswer, delegateBy, overruleQuestion,
+  delegateAnswer, delegateBy, overruleQuestion, setOverrideReason, overrideReasonAllowed, OVERRIDE_REASONS,
 } from '../server/questions.js'
 import { answerDeliveryMessage } from '../server/conversations.js'
 import { callerFromHeaders, withCaller } from '../mcp/caller.js'
@@ -474,6 +474,148 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   }
   throwsStatus(() => decide(ask({ requires_human: true }), { delegate: nova }), 403)
   throwsStatus(() => decide(ask({ answer_type: 'message_approval', message: { draft: { body: 'Hi.' } } }), { delegate: nova }), 403)
+}
+
+// ── Override reason: why the owner edited, declined or overrode a card ───────
+{
+  const db = new Database(':memory:')
+  db.exec(`
+    CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT, status TEXT, agent_path TEXT, orchestrator TEXT);
+    CREATE TABLE agents (path TEXT PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE agent_jobs (id TEXT PRIMARY KEY, agent_path TEXT NOT NULL, status TEXT NOT NULL, task_id TEXT, session_id TEXT);
+    INSERT INTO tasks VALUES ('t1', 'Ship', 'active', '/w/nova', NULL);
+    INSERT INTO agent_jobs VALUES ('job1', '/w/nova', 'done', 't1', 'sess-job');
+  `)
+  ensureQuestionSchema(db)
+  const asker = resolveQuestionAsker(db, { agent: '/w/nova' })
+  const message = { channel: 'email', thread: [{ from: 'Casey', text: 'When does it ship?' }], draft: { body: 'It ships Friday.' } }
+  const approval = () => askQuestion(db, { asker, title: 'Answer Casey', message })
+  const choice = (extra = {}) => askQuestion(db, { asker, title: 'Which?', answer_type: 'single_choice', options: ['Ship', 'Hold', 'Drop'], recommendation: 'Ship', ...extra })
+  const stored = id => db.prepare('SELECT * FROM questions WHERE id = ?').get(id)
+  const history = id => db.prepare('SELECT revision, choice, reason FROM question_override_reasons WHERE question_id = ? ORDER BY revision').all(id)
+  const unchanged = (id, fn, status, re) => {
+    const before = stored(id)
+    throwsStatus(fn, status, re)
+    assert.deepEqual(stored(id), before)
+    assert.deepEqual(history(id), [])
+  }
+
+  assert.deepEqual(OVERRIDE_REASONS, ['wrong_fact', 'wrong_call', 'wording', 'preference'])
+  assert.equal(approval().override_reason_allowed, false) // open
+
+  // Each answer against the agent is recorded with no reason, and may take one.
+  const edited = answerQuestion(db, approval().id, { choices: ['send_edited'], text: 'It ships Monday.' })
+  const sentBack = answerQuestion(db, approval().id, { choices: ['revise'], text: 'Friday is wrong.' })
+  const declined = answerQuestion(db, approval().id, { choices: ['dont_send'] })
+  const overridden = answerQuestion(db, choice().id, { choices: ['Hold'] })
+  const noteOnly = answerQuestion(db, choice().id, { text: 'Neither, wait for me.' })
+  const multi = answerQuestion(db, choice({ answer_type: 'multi_choice' }).id, { choices: ['Ship', 'Hold'] })
+  for (const q of [edited, sentBack, declined, overridden, noteOnly, multi]) {
+    assert.equal(q.override_reason, null)
+    assert.equal(q.override_reason_allowed, true)
+    assert.equal(overrideReasonAllowed(q), true)
+  }
+
+  // The answer is delivered without a reason, once.
+  const first = getAnswers(db, { asker }).answers
+  assert.equal(first.length, 6)
+  assert.ok(first.every(a => a.override_reason === null))
+  const delivered = stored(edited.id)
+  assert.ok(delivered.delivered_at)
+
+  // The reason is saved afterwards and changes nothing else: no second delivery, no reopening.
+  const withReason = setOverrideReason(db, edited.id, { reason: 'wording', revision: edited.revision })
+  assert.equal(withReason.override_reason, 'wording')
+  assert.equal(withReason.override_reason_allowed, true)
+  assert.deepEqual(stored(edited.id), { ...delivered, override_reason: 'wording' })
+  assert.deepEqual(getAnswers(db, { asker }).answers, [])
+  assert.equal(getAnswers(db, { asker, question_ids: [edited.id], include_delivered: true }).answers[0].override_reason, 'wording')
+  assert.equal(listQuestions(db, { status: 'answered' }).find(q => q.id === edited.id).override_reason, 'wording')
+  assert.deepEqual(history(edited.id), [{ revision: 1, choice: 'send_edited', reason: 'wording' }])
+
+  // It can be changed, and cleared. (Snapshot again: the agent's re-read above touched updated_at.)
+  const beforeChange = stored(edited.id)
+  assert.equal(setOverrideReason(db, edited.id, { reason: 'wrong_fact' }).override_reason, 'wrong_fact')
+  assert.deepEqual(history(edited.id), [{ revision: 1, choice: 'send_edited', reason: 'wrong_fact' }])
+  assert.deepEqual(stored(edited.id), { ...beforeChange, override_reason: 'wrong_fact' })
+  assert.equal(setOverrideReason(db, edited.id, { reason: null }).override_reason, null)
+  assert.deepEqual(history(edited.id), [])
+  assert.deepEqual(stored(edited.id), { ...beforeChange, override_reason: null })
+  assert.equal(stored(edited.id).delivered_at, delivered.delivered_at)
+  assert.equal(setOverrideReason(db, noteOnly.id, { reason: 'wrong_call' }).override_reason, 'wrong_call')
+  assert.deepEqual(history(noteOnly.id), [{ revision: 1, choice: null, reason: 'wrong_call' }])
+
+  // A task question answered against the recommendation: the reason does not wake the task again.
+  const jobAsker = resolveQuestionAsker(db, { job_id: 'job1' })
+  const taskQ = answerQuestion(db, askQuestion(db, { asker: jobAsker, title: 'Go?', answer_type: 'single_choice', options: ['Yes', 'No'], recommendation: 'Yes' }).id, { choices: ['No'] })
+  assert.equal(taskToWake(db, taskQ.id).task_id, 't1')
+  getAnswers(db, { asker: jobAsker })
+  const noWake = taskToWake(db, taskQ.id)
+  setOverrideReason(db, taskQ.id, { reason: 'preference' })
+  assert.deepEqual(taskToWake(db, taskQ.id), noWake)
+  assert.ok(noWake.reason)
+
+  // Unknown values are refused.
+  for (const bad of ['typo', 'WRONG_FACT', 42, {}, ['wording']]) {
+    unchanged(declined.id, () => setOverrideReason(db, declined.id, { reason: bad }), 400, /wrong_fact, wrong_call, wording, preference/)
+  }
+  throwsStatus(() => setOverrideReason(db, 'missing', { reason: 'wording' }), 404)
+
+  // No reason where the owner went with the agent, or there was nothing to go against.
+  const refused = [
+    [answerQuestion(db, approval().id, { choices: ['send'] }), /as written/],
+    [answerQuestion(db, choice().id, { choices: ['Ship'] }), /took the recommendation/],
+    [answerQuestion(db, choice().id, { choices: ['Ship'], text: 'but tell Casey first' }), /took the recommendation/],
+    [answerQuestion(db, choice({ recommendation: null }).id, { choices: ['Hold'] }), /no recommendation/],
+    [answerQuestion(db, askQuestion(db, { asker, title: 'Why?', recommendation: 'Because' }).id, { text: 'No reason' }), /Free-text/],
+    [choice(), /open/],
+    [withdrawQuestion(db, choice().id), /withdrawn/],
+    [answerQuestion(db, askQuestion(db, { asker: { ...asker, agent_path: 'qalatra:incidents' }, title: 'Retry?', answer_type: 'single_choice', options: ['Retry', 'Stop'], recommendation: 'Retry' }).id, { choices: ['Stop'] }), /not asked by an agent/],
+  ]
+  for (const [q, re] of refused) {
+    assert.equal(q.override_reason_allowed, false)
+    unchanged(q.id, () => setOverrideReason(db, q.id, { reason: 'wording' }), 409, re)
+  }
+  unchanged(declined.id, () => setOverrideReason(db, declined.id, { reason: 'wording', revision: 7 }), 409, /new draft/)
+
+  // An agent's own decision takes none; the owner's words relayed by an agent do.
+  const key = randomBytes(32).toString('base64url')
+  const delegate = delegateVerifier(JSON.stringify([{ name: 'Ivy', principal: 'Morgan', sha256: createHash('sha256').update(key).digest('hex') }]))(key)
+  const decided = delegateAnswer(db, choice().id, { delegate, choices: ['Hold'], reason: 'Not ready.' })
+  assert.equal(decided.override_reason_allowed, false)
+  throwsStatus(() => setOverrideReason(db, decided.id, { reason: 'wrong_call' }), 409, /your own answers/)
+  const relayed = relayAnswer(db, choice().id, { relayer: { agent_path: '/w/other', agent_name: 'Other' }, choices: ['Drop'], relayed_from: 'drop it', override_reason: 'wrong_fact' })
+  assert.equal(relayed.override_reason, null) // an agent can't set it
+  assert.equal(setOverrideReason(db, relayed.id, { reason: 'wrong_call' }).override_reason, 'wrong_call')
+  // Overruling the delegate and answering yourself: your answer is judged against the agent's recommendation.
+  const corrected = answerQuestion(db, overruleQuestion(db, decided.id).id, { choices: ['Drop'] })
+  assert.equal(setOverrideReason(db, corrected.id, { reason: 'wrong_call' }).override_reason, 'wrong_call')
+
+  // "Ask for changes" keeps its reason after the agent's new draft replaces the answer.
+  setOverrideReason(db, sentBack.id, { reason: 'wrong_fact' })
+  const redraft = askQuestion(db, { asker, title: 'Answer Casey', message: { ...message, draft: { body: 'It ships Monday.' } }, replaces: sentBack.id })
+  assert.equal(redraft.status, 'open')
+  assert.equal(redraft.override_reason, null)
+  assert.equal(stored(sentBack.id).override_reason, null)
+  assert.deepEqual(history(sentBack.id), [{ revision: 1, choice: 'revise', reason: 'wrong_fact' }])
+  throwsStatus(() => setOverrideReason(db, sentBack.id, { reason: 'wording' }), 409, /open/)
+  const second = answerQuestion(db, sentBack.id, { choices: ['dont_send'] })
+  throwsStatus(() => setOverrideReason(db, sentBack.id, { reason: 'wording', revision: 1 }), 409, /new draft/)
+  setOverrideReason(db, sentBack.id, { reason: 'wrong_call', revision: second.revision })
+  assert.deepEqual(history(sentBack.id), [
+    { revision: 1, choice: 'revise', reason: 'wrong_fact' },
+    { revision: 2, choice: 'dont_send', reason: 'wrong_call' },
+  ])
+
+  // A database from before this change gains the column and the table; twice is harmless.
+  const old = new Database(':memory:')
+  ensureQuestionSchema(old)
+  old.exec('ALTER TABLE questions DROP COLUMN override_reason; DROP TABLE question_override_reasons')
+  old.prepare(`INSERT INTO questions (id, agent_path, title, created_at, updated_at) VALUES ('old', '/w/a', 'Old', 'x', 'x')`).run()
+  ensureQuestionSchema(old)
+  ensureQuestionSchema(old)
+  assert.equal(getQuestion(old, 'old').override_reason, null)
+  assert.deepEqual(old.prepare('SELECT * FROM question_override_reasons').all(), [])
 }
 
 console.log('test-questions: all passed')

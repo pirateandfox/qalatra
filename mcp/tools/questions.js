@@ -138,7 +138,7 @@ export const toolDefs = [
   },
   {
     name: 'get_answers',
-    description: 'Collect answers since you last checked, with choices, text and answered_by. Only answered_by="human" can authorize a gated action. A human correction (revised_by="human") supersedes the earlier delegate answer. Answers are returned once. Pass include_delivered to re-read.',
+    description: 'Collect answers since you last checked, with choices, text and answered_by. Only answered_by="human" can authorize a gated action. A human correction (revised_by="human") supersedes the earlier delegate answer. override_reason, when set, is the human\'s one-tap reason for not taking your draft or recommendation (wrong_fact, wrong_call, wording, preference); it can be added after you collected the answer. Answers are returned once. Pass include_delivered to re-read.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -274,7 +274,7 @@ export const handlers = {
         id: q.id, agent: q.agent_name, agent_path: q.agent_path, title: q.title, answer_type: q.answer_type,
         options: q.options, recommendation: q.recommendation, blocking: q.blocking, status: q.status,
         answer: q.answer, task_id: q.task_id, created_at: q.created_at, answered_at: q.answered_at,
-        answered_by: q.answered_by, ...(q.revised_by ? { revised_by: q.revised_by } : {}),
+        answered_by: q.answered_by, override_reason: q.override_reason, ...(q.revised_by ? { revised_by: q.revised_by } : {}),
         ...(q.requires_human ? { requires_human: true } : {}),
       })),
     };

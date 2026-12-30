@@ -2,6 +2,7 @@ import { useState, type CSSProperties } from 'react'
 import { incidentJobLog, answerQuestion, answerText, delegateBy, overruleQuestion, withdrawQuestion, type Question } from '../../api'
 import AgentAvatar from './AgentAvatar'
 import MessageApprovalCard from './MessageApprovalCard'
+import OverrideReasonButtons from './OverrideReasonButtons'
 import ChatMarkdown from './ChatMarkdown'
 import { openQuestionPath } from './openChatPath'
 import { minutesSince, relativeTime } from './useAgentWorkspace'
@@ -205,6 +206,7 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
           )}
         </div>
       )}
+      {q.status === 'answered' && q.override_reason_allowed && <OverrideReasonButtons question={q} onSaved={() => onChanged?.()} />}
       {error && <div className="aw-error" role="alert">{error}</div>}
     </article>
   )
