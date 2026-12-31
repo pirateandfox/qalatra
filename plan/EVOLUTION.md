@@ -3,6 +3,38 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## New chats and terminals open in the right folder after an app update (2026-12-31)
+
+After the desktop app updated itself, every new chat or terminal printed "getcwd: cannot access
+parent directories" and Claude refused to start ("The current directory no longer exists").
+Chats opened before the update kept working.
+
+- **Cause.** The tmux server was started with no folder of its own, so it inherited Qalatra
+  Server's folder: the app bundle. It outlives the app on purpose. The updater deleted the old
+  bundle and left the tmux server in a folder that no longer existed. tmux 3.8 changes folder in
+  the server before it forks a pane and skips that when the server's own folder is gone (`getcwd`
+  fails), so `new-session -c <folder>` was ignored and every pane opened in the deleted folder.
+  tmux 3.4 changes folder in the child and never had the problem; it is the tmux version, not
+  the operating system.
+- **New servers.** Every tmux spawn in `server/terminal-sessions.js` now runs from the home folder
+  (`stableCwd()`), including `start-server` and its `systemd-run` form, so a tmux server never
+  sits in a folder an update can delete.
+- **Servers already stuck.** They cannot be moved, and killing one would end every open chat. So
+  `new-session` now gets a pane command (`paneCommand`) that changes to the requested folder and
+  then becomes the user's login shell. It is passed as separate arguments, which tmux runs
+  without a shell, so the folder needs no quoting. It is used on every server, stuck or not.
+- **Also fixed.** Attaching to a terminal whose folder had been deleted since it was opened
+  closed at once, because the attach client was started in that folder. It now starts from the
+  home folder when the session's folder is gone.
+- **Limits.** On a stuck server one "getcwd" line can appear above the first prompt, until that
+  tmux server exits. Windows or splits opened by hand inside a terminal on a stuck server still
+  start in the deleted folder. A tmux `default-command` set in the user's own `tmux.conf` no
+  longer starts Qalatra's panes. A chat that already failed has to be opened again.
+- **Test.** `npm run test:terminal-cwd` (in `ci:server`), on its own tmux socket. It prints
+  whether the installed tmux is affected; the stuck-server case can only fail on an affected one
+  (checked against tmux 3.8 built from source), the home-folder case fails on any.
+- Needs a desktop release to reach the Mac.
+
 ## One-tap reason on edited, declined or overridden cards (2026-12-30)
 
 An edit or a "no" on a card did not say why, so a wrong fact and a preferred word looked the

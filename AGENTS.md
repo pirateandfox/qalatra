@@ -609,6 +609,12 @@ it, because a shell-less reply profile cannot read the env var), never by a name
   `<qalatra-note>`), it lists and counts that card while it is open, and it is never sent the
   answer. Never use `conversation_id` for that link: it is who asked, and decides delivery.
   Covered by `npm run test:conversations` and `npm run test:questions`.
+- **tmux folders** (`server/terminal-sessions.js`): every tmux spawn runs from `stableCwd()` (the
+  home folder), never from Qalatra Server's own folder, because a tmux server keeps the folder it
+  was started in and an app update deletes the bundle. `createSession` also gives `new-session` a
+  pane command (`paneCommand`) that changes to the requested folder before starting the login
+  shell: a tmux 3.8 server whose own folder was deleted ignores `-c`. Do not drop either as
+  redundant. Covered by `npm run test:terminal-cwd`, which only ever uses its own tmux socket.
 - **Agent scan root:** `resolveAgentsRoot` in `server/agents.js` is the only place it is decided
   (`agentsRoot` → `workspaceRoot` → `terminalCwd`, `~` expanded). No root means no scan; never add
   a home-folder fallback back. The walk's skips and limits are listed in `docs/capabilities.md`.
