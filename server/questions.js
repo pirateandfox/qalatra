@@ -11,7 +11,9 @@
 // one, the asker states its own working directory. That is self-reported and stored as such
 // (`verified = 0`): a question only asks the human something, so a wrong folder mislabels the
 // question but grants nothing. Answers are handed back only to the same folder (and session or task
-// when known), so one agent does not consume another's answers by accident.
+// when known), so one agent does not consume another's answers by accident. The one read across
+// folders is readQuestionById (MCP get_question): an answered message approval, by its exact id,
+// read only, so the agent that sends a message can read what was approved without collecting it.
 //
 // Every function takes a better-sqlite3 handle and is synchronous, like server/threads.js.
 
@@ -775,7 +777,18 @@ export function getAnswers(db, { asker, question_ids = null, include_delivered =
   }
   const openScope = askerScope(asker)
   const open = db.prepare(`SELECT COUNT(*) AS n FROM questions WHERE agent_path = ? AND status = 'open' AND ${openScope.sql}${notDiscussedHere}`).get(asker.agent_path, ...openScope.args, ...discussArgs).n
+  // Ids that name another folder's card are never answered here; say so, or the caller sees an
+  // empty list and cannot tell "not answered" from "not yours".
+  let elsewhere = []
+  if (Array.isArray(question_ids) && question_ids.length) {
+    elsewhere = db.prepare(`SELECT id FROM questions WHERE id IN (${question_ids.map(() => '?').join(',')}) AND agent_path != ?`)
+      .all(...question_ids.map(String), asker.agent_path).map(r => r.id)
+  }
   return {
+    ...(elsewhere.length ? {
+      other_folder: elsewhere,
+      note: `${elsewhere.length} of these questions ${elsewhere.length === 1 ? 'belongs' : 'belong'} to another agent folder, so get_answers does not return ${elsewhere.length === 1 ? 'it' : 'them'}. To read an approved message by its id, call get_question with the full question id.`,
+    } : {}),
     answers: rows.map(r => {
       const q = hydrate(r)
       return {
@@ -789,6 +802,73 @@ export function getAnswers(db, { asker, question_ids = null, include_delivered =
     }),
     still_open: open,
   }
+}
+
+/**
+ * One question by its exact id, for an agent. Read only: one SELECT, no write of any kind, so it
+ * never marks an answer delivered and the asker still collects it with getAnswers.
+ *
+ * The reader's own folder's questions come back in any state. Another folder's question is
+ * readable only when it is a message approval, so the agent that sends a message can read the
+ * approved words of a card a different agent raised: answered, it returns the answer, the exact
+ * `message_text` and where the message goes; open or withdrawn, only its status. Anything else is
+ * refused with the reason. Reading a card is never permission to send it.
+ */
+export function readQuestionById(db, id, { reader } = {}) {
+  if (!reader?.agent_path) throw fail(400, 'reader is required')
+  const wanted = typeof id === 'string' ? id.trim() : ''
+  if (!wanted) throw fail(400, 'question_id is required: the full id of one question')
+  const row = db.prepare('SELECT * FROM questions WHERE id = ?').get(wanted)
+  if (!row) throw fail(404, 'No question has exactly this id. Pass the full question id; a partial id is never matched.')
+  const q = hydrate(row)
+  const own = q.agent_path === reader.agent_path
+  const approval = q.answer_type === 'message_approval'
+  if (!own && !approval) {
+    throw fail(403, `This question belongs to another agent folder (${q.agent_name ?? q.agent_path}). Only an answered message approval can be read across folders; this one is a ${q.answer_type} question.`)
+  }
+  const base = { id: q.id, status: q.status, answer_type: q.answer_type, revision: q.revision, agent: q.agent_name, agent_path: q.agent_path }
+  if (!own && q.status !== 'answered') {
+    return {
+      ...base, approved: false, message_text: null, own: false,
+      note: q.status === 'withdrawn'
+        ? 'This message approval was withdrawn. There is no approved text and nothing to send.'
+        : 'This message approval is open: it has not been answered. There is no approved text and nothing to send.',
+    }
+  }
+  const choice = q.status === 'answered' ? q.answer?.choices?.[0] ?? null : null
+  const text = q.answer?.message_text
+  const approved = approval && (choice === 'send' || choice === 'send_edited') && typeof text === 'string' && text.length > 0
+  const draft = q.message?.draft ?? {}
+  return {
+    ...base,
+    title: q.title,
+    ...(own ? { options: q.options, override_reason: q.override_reason } : {}),
+    answer: q.answer,
+    answered_at: q.answered_at,
+    answered_by: q.answered_by,
+    ...(relayedBy(q) ? { relayed_by: relayedBy(q) } : {}),
+    delivered_at: q.delivered_at,
+    ...(approval ? {
+      approved,
+      message_text: approved ? text : null,
+      message: {
+        channel: q.message?.channel ?? null, channel_label: q.message?.channel_label ?? null, send_as: q.message?.send_as ?? null,
+        to: draft.to ?? null, cc: draft.cc ?? null, subject: draft.subject ?? null,
+      },
+      next: readNext(q, { own, approved, choice }),
+    } : {}),
+    own,
+  }
+}
+
+function readNext(q, { own, approved, choice }) {
+  if (approved) {
+    return own
+      ? 'Read only. Collect this answer with get_answers; message_text is the exact text that was approved.'
+      : 'Read only. This does not collect the answer for the asker and is not permission to send; whatever gate authorizes sending still decides.'
+  }
+  if (q.status !== 'answered') return `Nothing to send: this message approval is ${q.status}.`
+  return `Nothing to send: the answer was "${q.answer?.labels?.[0] ?? choice ?? 'unknown'}", not an approval.`
 }
 
 // ── Talk about this ──────────────────────────────────────────────────────────
