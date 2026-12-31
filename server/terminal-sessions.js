@@ -25,8 +25,39 @@ function writeJson(file, data) {
   fs.renameSync(tmp, file)
 }
 
+// Where every tmux process is started from. A tmux server keeps the folder of whatever started it
+// for its whole life, and it outlives Qalatra Server on purpose. Started from Qalatra Server's own
+// folder (the app bundle on a desktop) it is left in a deleted folder when an update replaces the
+// bundle. The home folder is not deleted by an update.
+function isDirectory(dir) {
+  try {
+    return fs.statSync(dir).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function stableCwd() {
+  const home = os.homedir()
+  return isDirectory(home) ? home : '/'
+}
+
+// A pane command that changes to the folder passed as its argument, then becomes the user's login
+// shell (tmux sets SHELL in the pane to its default-shell, so it is the shell the pane would have
+// had anyway). Given to `new-session` as separate arguments, which tmux runs directly without a
+// shell, so the folder needs no quoting.
+//
+// `new-session -c <folder>` alone is not enough: tmux 3.8 changes folder in the server before it
+// forks the pane and skips that when the server's own folder no longer exists (getcwd fails), so
+// the pane inherits the deleted folder and -c is ignored. A server already stuck like that cannot
+// be moved, and killing it would end every open chat, so each new pane changes folder itself.
+// Do not remove this as redundant with -c. Covered by scripts/test-terminal-cwd.mjs.
+function paneCommand(cwd) {
+  return ['/bin/sh', '-c', 'cd -- "$1" 2>/dev/null || cd; exec "$SHELL" -l', 'sh', cwd]
+}
+
 function tmuxAvailable() {
-  const result = spawnSync('tmux', ['-V'], { encoding: 'utf8' })
+  const result = spawnSync('tmux', ['-V'], { encoding: 'utf8', cwd: stableCwd() })
   const ok = result.status === 0
   let error = null
   if (!ok) {
@@ -42,11 +73,11 @@ function tmuxAvailable() {
 }
 
 function tmuxSessionExists(name) {
-  return spawnSync('tmux', ['has-session', '-t', name], { stdio: 'ignore' }).status === 0
+  return spawnSync('tmux', ['has-session', '-t', name], { stdio: 'ignore', cwd: stableCwd() }).status === 0
 }
 
 function runTmux(args) {
-  const result = spawnSync('tmux', args, { encoding: 'utf8' })
+  const result = spawnSync('tmux', args, { encoding: 'utf8', cwd: stableCwd() })
   if (result.status !== 0) {
     throw new Error((result.stderr || result.error?.message || `tmux ${args.join(' ')} failed`).trim())
   }
@@ -69,11 +100,14 @@ function runTmux(args) {
 // cgroup — it only governs where a *newly* started server lands. If a server is
 // already running in qalatra-server.service's cgroup, the fix takes effect once
 // that server exits (e.g. after the next restart with no live sessions).
+//
+// Both spawns run from stableCwd(): `systemd-run --scope` runs its command in place, so the
+// spawn's folder becomes the tmux server's folder either way.
 function ensureTmuxServer() {
   const scoped = spawnSync('systemd-run', [
     '--user', '--scope', '--quiet', '--collect',
     'tmux', 'start-server',
-  ], { stdio: 'ignore' })
+  ], { stdio: 'ignore', cwd: stableCwd() })
   if (scoped.status === 0) return
   runTmux(['start-server']) // macOS, non-systemd Linux, or no user manager
 }
@@ -182,7 +216,8 @@ export function createTerminalManager({ dataDir, loadSettings }) {
     // Ensure the tmux server is running in its own scope before `new-session`
     // implicitly starts one inside this service's cgroup (see ensureTmuxServer).
     ensureTmuxServer()
-    runTmux(['new-session', '-d', '-s', tmuxSession, '-c', cwd])
+    // -c keeps pane_start_path right; the pane command is what puts the shell there (paneCommand).
+    runTmux(['new-session', '-d', '-s', tmuxSession, '-c', cwd, ...paneCommand(cwd)])
     // Enable tmux mouse mode so mouse-wheel scroll works (tmux handles it natively).
     // With mouse on, normal click-drag is intercepted by tmux's copy-mode. To get those
     // selections onto the user's system clipboard, enable set-clipboard: tmux then emits
@@ -270,7 +305,9 @@ export function createTerminalManager({ dataDir, loadSettings }) {
       name: 'xterm-256color',
       cols,
       rows,
-      cwd: session.cwd,
+      // Only the attach client's folder; the panes keep theirs. The session's folder may have been
+      // deleted since, and a client started in a missing folder exits at once.
+      cwd: isDirectory(session.cwd) ? session.cwd : stableCwd(),
       env: { ...process.env, TERM: 'xterm-256color' },
     })
     activePtys.add(proc)
@@ -353,7 +390,7 @@ export function createTerminalManager({ dataDir, loadSettings }) {
     const session = getSession(id)
     if (!tmuxSessionExists(session.tmuxSession)) throw new Error('Terminal session is not running.')
     const buffer = `qalatra_send_${crypto.randomBytes(4).toString('hex')}`
-    const loaded = spawnSync('tmux', ['load-buffer', '-b', buffer, '-'], { input: String(text), encoding: 'utf8' })
+    const loaded = spawnSync('tmux', ['load-buffer', '-b', buffer, '-'], { input: String(text), encoding: 'utf8', cwd: stableCwd() })
     if (loaded.status !== 0) throw new Error((loaded.stderr || 'tmux load-buffer failed').trim())
     runTmux(['paste-buffer', '-p', '-d', '-b', buffer, '-t', session.tmuxSession])
     if (submit) {
