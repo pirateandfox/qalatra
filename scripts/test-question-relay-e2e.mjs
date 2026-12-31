@@ -324,6 +324,31 @@ async function main() {
       assert.equal(listed.body.questions.find(q => q.id === relayedAgainst).override_reason, null)
       const reread = await callTool('get_answers', { agent: agentDir, question_ids: [against], include_delivered: true })
       assert.equal(reread.body.answers[0].override_reason, 'wrong_call')
+
+      // get_question: the agent that sends a message reads what was approved on a card another
+      // folder raised, by its full id, without collecting the answer.
+      assert.ok(tools.some(t => t.name === 'get_question'), 'get_question is listed')
+      const drafter = path.join(tmp, 'agents', 'drafter')
+      const sender = path.join(tmp, 'agents', 'sender')
+      const raised = await callTool('ask_question', { agent: drafter, title: 'Reply to Casey',
+        message: { channel: 'email', draft: { to: 'casey@example.com', subject: 'Re: Invoice', body: 'Attached again.' } } })
+      assert.equal(raised.isError, false, JSON.stringify(raised.body))
+      const cardId = raised.body.question_id
+      const early = await callTool('get_question', { agent: sender, question_id: cardId })
+      assert.deepEqual([early.body.status, early.body.approved, early.body.message_text], ['open', false, null])
+      await post(cardId, 'answer', { choices: ['send'] })
+      const approved = await callTool('get_question', { agent: sender, question_id: cardId })
+      assert.equal(approved.isError, false, JSON.stringify(approved.body))
+      assert.deepEqual([approved.body.approved, approved.body.message_text, approved.body.answered_by, approved.body.message.to, approved.body.message.subject],
+        [true, 'Attached again.', 'human', 'casey@example.com', 'Re: Invoice'])
+      assert.equal((await api(`/questions/${cardId}`)).question.delivered_at, null, 'reading does not collect the answer')
+      const viaAnswers = await callTool('get_answers', { agent: sender, question_ids: [cardId], include_delivered: true })
+      assert.deepEqual(viaAnswers.body.answers, [])
+      assert.match(viaAnswers.body.note, /get_question/)
+      assert.equal((await callTool('get_question', { agent: sender, question_id: cardId.slice(0, 8) })).isError, true)
+      assert.equal((await callTool('get_question', { agent: sender, question_id: against })).isError, true, "another folder's ordinary question is refused")
+      const collected = await callTool('get_answers', { agent: drafter })
+      assert.deepEqual(collected.body.answers.map(a => a.id), [cardId], 'the asker still collects it')
     } finally {
       audit.close()
     }

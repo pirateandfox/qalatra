@@ -3,6 +3,34 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## An agent can read an approved message another agent raised, by card id (2026-12-31)
+
+One agent often raises a message approval and a different agent sends the message. The sending
+agent could see that the card was answered but not read the approved words: `get_answers` returns
+only the calling folder's cards, and `list_questions` is folder-scoped, capped at 200 and has no
+lookup by id. The honest result was a refused send and a late message.
+
+- **New MCP tool `get_question`** (`readQuestionById` in `server/questions.js`): one question by
+  its full id. A partial or unknown id is refused; there is no search and no listing.
+- **Your own folder's questions** come back in any state.
+- **Another folder's question** is readable only when it is a message approval. Answered, it
+  returns the stored answer, `approved`, the exact `message_text`, `answered_by` and `answered_at`
+  as stored, the revision, the title, who asked, and the recipients, subject and channel. Open
+  (including a draft that was replaced) or withdrawn, it returns the status and nothing of the
+  card. "Ask for changes" and "Don't send" are answered with `approved: false` and no text. Any
+  other kind of question from another folder is refused with the reason.
+- **Read only.** One `SELECT`. It never sets `delivered_at` or `updated_at`, so the agent that
+  asked still collects its answer from `get_answers`. The thread and the draft body are not
+  returned across folders: the only text to send is `message_text`.
+- **`get_answers` is scoped as before.** When `question_ids` names another folder's card the
+  result now also carries `other_folder` and a `note` pointing to `get_question`, where it used to
+  be a silent empty list. Without such an id its output is unchanged.
+- **Limits.** Reading a card never authorizes sending it; whatever gate authorizes a send still
+  decides. Identity for a caller that is not a Qalatra job is self-reported, as everywhere in the
+  questions tools. Same server only. Both the asker and the reader can now hold the approved
+  text; `delivered_at` in the result says whether the asker has collected it.
+- Covered by `npm run test:questions`.
+
 ## New chats and terminals open in the right folder after an app update (2026-12-31)
 
 After the desktop app updated itself, every new chat or terminal printed "getcwd: cannot access

@@ -10,7 +10,7 @@ import {
   ensureQuestionSchema, resolveQuestionAsker, askQuestion, listQuestions, getQuestion,
   countOpenQuestions, answerQuestion, withdrawQuestion, getAnswers, taskToWake, relayAnswer,
   delegateAnswer, delegateBy, overruleQuestion, setOverrideReason, overrideReasonAllowed, OVERRIDE_REASONS,
-  linkDiscussion, markDiscussionOpened, discussable, discussionOpeningMessage,
+  linkDiscussion, markDiscussionOpened, discussable, discussionOpeningMessage, readQuestionById,
 } from '../server/questions.js'
 import { answerDeliveryMessage } from '../server/conversations.js'
 import { stripQalatraNotes } from '../server/transcripts.js'
@@ -179,6 +179,139 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   const asked = askQuestion(db, { asker: resolveQuestionAsker(db, { job_id: 'job2' }), title: 'from job2' })
   answerQuestion(db, asked.id, { text: 'yes' })
   assert.deepEqual(getAnswers(db, { asker: resolveQuestionAsker(db, { job_id: 'job3' }) }).answers.map(a => a.id), [asked.id])
+}
+
+// ── Reading one card by id (get_question) ────────────────────────────────────
+// The agent that sends a message can read what was approved on a card another agent raised,
+// without collecting the answer. Nothing else crosses folders.
+{
+  const db = freshDb()
+  const a = resolveQuestionAsker(db, { agent: '/w/a' })
+  const b = resolveQuestionAsker(db, { agent: '/w/b' })
+  const message = {
+    channel: 'email', channel_label: 'Gmail', send_as: 'your Gmail',
+    thread: [{ from: 'Casey <casey@example.com>', subject: 'Invoice', text: 'Can you resend the invoice?' }],
+    draft: { to: 'casey@example.com', cc: 'billing@example.com', subject: 'Re: Invoice', body: 'Attached again.\n\nThanks,\nNova' },
+  }
+  const approval = (title = 'Reply to Casey') => askQuestion(db, { asker: a, title, message })
+  const stamps = id => db.prepare('SELECT delivered_at, updated_at FROM questions WHERE id = ?').get(id)
+  const read = (id, reader = b) => readQuestionById(db, id, { reader })
+  const noText = r => {
+    assert.equal(r.approved, false)
+    assert.equal(r.message_text, null)
+  }
+
+  // Open: its real status, and nothing of the card.
+  const sent = approval()
+  const open = read(sent.id)
+  assert.equal(open.status, 'open')
+  noText(open)
+  for (const key of ['title', 'answer', 'message']) assert.ok(!(key in open), `an open card shows no ${key}`)
+  assert.match(open.note, /not been answered/)
+
+  // Approved as written: the exact text, who answered, where it goes; no thread, no draft body.
+  answerQuestion(db, sent.id, { choices: ['send'] })
+  const before = stamps(sent.id)
+  assert.equal(before.delivered_at, null)
+  const got = read(sent.id)
+  assert.deepEqual([got.id, got.title, got.status, got.answer_type, got.revision, got.agent_path, got.own],
+    [sent.id, 'Reply to Casey', 'answered', 'message_approval', 1, '/w/a', false])
+  assert.equal(got.approved, true)
+  assert.equal(got.message_text, 'Attached again.\n\nThanks,\nNova')
+  assert.equal(got.answer.message_text, got.message_text)
+  assert.equal(got.answered_by, 'human')
+  assert.ok(got.answered_at)
+  assert.deepEqual(got.message, { channel: 'email', channel_label: 'Gmail', send_as: 'your Gmail', to: 'casey@example.com', cc: 'billing@example.com', subject: 'Re: Invoice' })
+  assert.ok(!JSON.stringify(got.message).includes('resend the invoice'), 'no thread')
+  assert.ok(!('options' in got) && !('override_reason' in got))
+  assert.match(got.next, /not permission to send/)
+  // answered_by is the stored value, whatever it is: a non-human answer cannot read as human.
+  db.prepare(`UPDATE questions SET answered_by = 'delegate:ivy' WHERE id = ?`).run(sent.id)
+  assert.equal(read(sent.id).answered_by, 'delegate:ivy')
+  db.prepare(`UPDATE questions SET answered_by = 'human' WHERE id = ?`).run(sent.id)
+
+  // Reading wrote nothing, and the asker still collects its answer, once.
+  assert.deepEqual(stamps(sent.id), before, 'a read changes neither delivered_at nor updated_at')
+  // get_answers by id from the other folder: no answer, and a note saying where to look.
+  const crossed = getAnswers(db, { asker: b, question_ids: [sent.id], include_delivered: true })
+  assert.deepEqual(crossed.answers, [])
+  assert.deepEqual(crossed.other_folder, [sent.id])
+  assert.match(crossed.note, /another agent folder.*get_question/)
+  assert.deepEqual(stamps(sent.id), before)
+  const collected = getAnswers(db, { asker: a })
+  assert.deepEqual(collected.answers.map(x => x.id), [sent.id])
+  assert.ok(!('note' in collected) && !('other_folder' in collected))
+  assert.equal(getAnswers(db, { asker: a }).answers.length, 0)
+  const after = stamps(sent.id)
+  assert.ok(after.delivered_at)
+  assert.equal(read(sent.id).delivered_at, after.delivered_at)
+  assert.equal(read(sent.id).message_text, got.message_text)
+  assert.deepEqual(stamps(sent.id), after)
+  // Its own ids, or none: get_answers is as it was.
+  const mine = askQuestion(db, { asker: b, title: 'mine' })
+  answerQuestion(db, mine.id, { text: 'ok' })
+  const own = getAnswers(db, { asker: b, question_ids: [mine.id] })
+  assert.deepEqual(Object.keys(own).sort(), ['answers', 'still_open'])
+  assert.deepEqual(Object.keys(getAnswers(db, { asker: b })).sort(), ['answers', 'still_open'])
+
+  // Edited: the person's words, not the draft.
+  const edited = approval('Edited')
+  answerQuestion(db, edited.id, { choices: ['send_edited'], text: 'Resent just now.' })
+  assert.equal(read(edited.id).approved, true)
+  assert.equal(read(edited.id).message_text, 'Resent just now.')
+
+  // Declined, sent back, redrafted, withdrawn: never approved, never any text to send.
+  const declined = approval('Declined')
+  answerQuestion(db, declined.id, { choices: ['dont_send'] })
+  const no = read(declined.id)
+  assert.equal(no.status, 'answered')
+  assert.deepEqual(no.answer.choices, ['dont_send'])
+  noText(no)
+  assert.match(no.next, /Nothing to send/)
+  const redo = approval('Redo')
+  answerQuestion(db, redo.id, { choices: ['revise'], text: 'Shorter' })
+  const sentBack = read(redo.id)
+  assert.equal(sentBack.status, 'answered')
+  assert.equal(sentBack.answer.text, 'Shorter')
+  noText(sentBack)
+  askQuestion(db, { asker: a, title: 'Redo', message: { ...message, draft: { ...message.draft, body: 'Attached.' } }, replaces: redo.id })
+  const redrafted = read(redo.id)
+  assert.deepEqual([redrafted.status, redrafted.revision], ['open', 2])
+  noText(redrafted)
+  assert.ok(!('answer' in redrafted))
+  const gone = approval('Gone')
+  withdrawQuestion(db, gone.id, { asker: a, reason: 'not needed' })
+  const withdrawn = read(gone.id)
+  assert.equal(withdrawn.status, 'withdrawn')
+  noText(withdrawn)
+  assert.ok(!('title' in withdrawn) && !('answer' in withdrawn) && !('message' in withdrawn))
+  assert.match(withdrawn.note, /withdrawn/)
+
+  // Another folder's ordinary question is refused, answered or not, with the reason.
+  const plain = askQuestion(db, { asker: a, title: 'Which bucket?' })
+  answerQuestion(db, plain.id, { text: 'the second' })
+  throwsStatus(() => read(plain.id), 403, /another agent folder.*free_text/)
+  const choice = askQuestion(db, { asker: a, title: 'Pick', answer_type: 'single_choice', options: ['A', 'B'] })
+  throwsStatus(() => read(choice.id), 403, /another agent folder.*single_choice/)
+
+  // The full id only.
+  for (const bad of [sent.id.slice(0, 8), sent.id.slice(0, -1), `${sent.id.slice(0, 8)}%`, `${sent.id}%`, '00000000-0000-4000-8000-000000000000']) {
+    throwsStatus(() => read(bad), 404, /partial id is never matched/)
+  }
+  for (const bad of ['', '   ', null, undefined, [sent.id]]) throwsStatus(() => read(bad), 400)
+  throwsStatus(() => readQuestionById(db, sent.id, {}), 400)
+
+  // Its own folder: any card, any state, still read only.
+  const ownOpen = askQuestion(db, { asker: a, title: 'Mine, open' })
+  const seen = read(ownOpen.id, a)
+  assert.deepEqual([seen.own, seen.status, seen.title, seen.answer], [true, 'open', 'Mine, open', null])
+  assert.ok(!('approved' in seen))
+  const ownPlain = read(plain.id, a)
+  assert.equal(ownPlain.answer.text, 'the second')
+  assert.equal(stamps(plain.id).delivered_at, null)
+  const ownOpenApproval = read(redo.id, a)
+  assert.equal(ownOpenApproval.status, 'open')
+  noText(ownOpenApproval)
 }
 
 // ── Withdraw ─────────────────────────────────────────────────────────────────
