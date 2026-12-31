@@ -16,6 +16,7 @@ import {
   relayAnswer,
   delegateAnswer,
   getQuestion,
+  readQuestionById,
 } from '../../server/questions.js';
 import { askParent } from '../parent.js';
 
@@ -138,13 +139,30 @@ export const toolDefs = [
   },
   {
     name: 'get_answers',
-    description: 'Collect answers since you last checked, with choices, text and answered_by. Only answered_by="human" can authorize a gated action. A human correction (revised_by="human") supersedes the earlier delegate answer. override_reason, when set, is the human\'s one-tap reason for not taking your draft or recommendation (wrong_fact, wrong_call, wording, preference); it can be added after you collected the answer. Answers are returned once. Pass include_delivered to re-read.',
+    description: 'Collect answers since you last checked, with choices, text and answered_by. Only answered_by="human" can authorize a gated action. A human correction (revised_by="human") supersedes the earlier delegate answer. override_reason, when set, is the human\'s one-tap reason for not taking your draft or recommendation (wrong_fact, wrong_call, wording, preference); it can be added after you collected the answer. Answers are returned once. Pass include_delivered to re-read. Only your own folder\'s questions are returned; to read a message approval another agent raised, use get_question.',
     inputSchema: {
       type: 'object',
       properties: {
         ...IDENTITY,
         question_ids: { type: 'array', items: { type: 'string' }, description: 'Optional: only these questions.' },
         include_delivered: { type: 'boolean', description: 'Also return answers you already collected. Default false.' },
+      },
+    },
+  },
+  {
+    name: 'get_question',
+    description: [
+      'Read one question by its full id. Read only: it does not collect the answer, and the agent that asked still gets it from get_answers.',
+      'Your own questions are returned in any state. A question another agent folder asked is returned only when it is a message approval: once answered, with the exact approved text (message_text), who answered, and the recipients, subject and channel; while open or withdrawn, only its status. Any other question from another folder is refused.',
+      'Use it when you send a message another agent got approved. Send only when approved is true, and only message_text, exactly.',
+      'Reading a question is not permission to send: whatever gate authorizes the send still decides, and only answered_by="human" can authorize a gated action.',
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      required: ['question_id'],
+      properties: {
+        ...IDENTITY,
+        question_id: { type: 'string', description: 'The full question id. A partial id is never matched.' },
       },
     },
   },
@@ -253,6 +271,11 @@ export const handlers = {
       question_ids: args.question_ids ?? null,
       include_delivered: !!args.include_delivered,
     });
+  },
+
+  get_question(args, { caller } = {}) {
+    const db = openDb();
+    return readQuestionById(db, args.question_id, { reader: asker(db, args, caller) });
   },
 
   list_questions(args, { caller, delegate } = {}) {
