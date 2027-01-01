@@ -75,7 +75,42 @@ export function answerText(a: QuestionAnswer | null): string {
   return [a?.labels?.join(', '), a?.message_text ?? a?.text].filter(Boolean).join(' — ')
 }
 
-interface QuestionFilters { status?: string; agentPath?: string; limit?: number; decidedByToday?: string | null }
+interface QuestionFilters {
+  status?: string; agentPath?: string; limit?: number; decidedByToday?: string | null
+  /** 'agents': only cards that are with another agent (the "With <agent>" section). Default: the person's. */
+  audience?: 'agents'
+}
+
+/** Whether a card is with an agent and so out of the person's inbox. Older servers have none. */
+export function withAgent(q: Pick<Question, 'addressed_to' | 'for_person'>): boolean {
+  return !!q.addressed_to && q.for_person === false
+}
+
+/**
+ * The line a card shows about who it is for: while it is with an agent, and once it has come back
+ * to the person. Null for an ordinary card.
+ */
+export function addresseeNote(q: Pick<Question, 'addressed_to' | 'for_person' | 'returned_at' | 'return_reason' | 'return_note' | 'status'>): string | null {
+  const to = q.addressed_to
+  if (!to) return null
+  if (withAgent(q)) return q.status === 'open' ? `For ${to}, not you. You can still answer it.` : `Was for ${to}`
+  if (q.return_reason === 'handed') return `${to} handed this to you${q.return_note ? `: ${q.return_note}` : ''}`
+  if (q.return_reason === 'overruled') return `Was with ${to}; you overruled the answer`
+  if (q.returned_at) return `Waiting on ${to}: asked of ${to} and still unanswered, so it came to you`
+  return null
+}
+
+/** Cards that are with agents, grouped by agent, names in alphabetical order. */
+export function groupByAddressee<T>(items: T[], questionOf: (item: T) => Question): { name: string; items: T[] }[] {
+  const groups = new Map<string, T[]>()
+  for (const item of items) {
+    const q = questionOf(item)
+    if (!withAgent(q)) continue
+    const name = q.addressed_to!
+    groups.set(name, [...(groups.get(name) ?? []), item])
+  }
+  return [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, list]) => ({ name, items: list }))
+}
 
 /** Filter before limiting, using the viewer's local day even when a server runs on UTC. */
 export async function fetchQuestionInbox(filters: QuestionFilters = {}, on?: QalatraInstance): Promise<{ questions: Question[]; delegates: string[] }> {
@@ -92,10 +127,14 @@ export async function fetchQuestionInbox(filters: QuestionFilters = {}, on?: Qal
   } else if (filters.status) sp.set('status', filters.status)
   if (filters.agentPath) sp.set('agent_path', filters.agentPath)
   if (filters.limit) sp.set('limit', String(filters.limit))
+  if (filters.audience) sp.set('audience', filters.audience)
   const qs = sp.toString()
   const data = await v1On(on, `/questions${qs ? `?${qs}` : ''}`, { method: 'GET' })
   // Older servers ignore the date filter. Never mix their entire inbox into a delegate view.
-  const questions: Question[] = filters.decidedByToday && !data.delegates ? [] : data.questions ?? []
+  // They ignore `audience` too and would answer with the person's own inbox: a server that
+  // understood echoes it back, and anything else has no cards with agents.
+  const understood = !filters.audience || data.audience === filters.audience
+  const questions: Question[] = (filters.decidedByToday && !data.delegates) || !understood ? [] : data.questions ?? []
   if (on) for (const q of questions) questionHomes.set(q.id, on)
   return { questions, delegates: data.delegates ?? [] }
 }

@@ -5,6 +5,7 @@ import {
 } from '../../api'
 import QuestionCard from './QuestionCard'
 import QuestionFilters from './QuestionFilters'
+import WithAgentsSection from './WithAgentsSection'
 import { serverLabel } from './AllChatsView'
 import { listServers } from './servers'
 import { initialsFallback, hueFallback, getNudgeHours, NUDGE_CHOICES, NUDGE_KEY } from './agentIdentity'
@@ -15,7 +16,8 @@ const ALL = '__all'
 const TAB_KEY = 'qalatra.allQuestions.server'
 const rowKey = (r: { q: Question }) => r.q.id
 
-interface Source { server: QalatraInstance; questions: Question[]; delegates: string[]; error: string | null }
+/** `withAgents`: cards addressed to another agent, kept out of the inbox and every count. */
+interface Source { server: QalatraInstance; questions: Question[]; withAgents: Question[]; delegates: string[]; error: string | null }
 
 // Servers write SQLite's 'YYYY-MM-DD HH:MM:SS' (UTC) or ISO; compare instants, not strings.
 const time = (at: string | null | undefined) => Date.parse(String(at ?? '').replace(' ', 'T') + (/[Z+]|T.*-/.test(String(at ?? '')) ? '' : 'Z')) || 0
@@ -73,9 +75,13 @@ export default function AllQuestionsView({ onOpenOnServer }: {
     const current = ++request.current
     const results = await Promise.all(servers.map(async server => {
       try {
-        return { server, ...await fetchQuestionInbox({ status, limit: 200, decidedByToday: delegate }, server), error: null }
+        const [inbox, others] = await Promise.all([
+          fetchQuestionInbox({ status, limit: 200, decidedByToday: delegate }, server),
+          delegate ? null : fetchQuestionInbox({ status, limit: 200, audience: 'agents' }, server).catch(() => null),
+        ])
+        return { server, ...inbox, withAgents: others?.questions ?? [], error: null }
       } catch (e) {
-        return { server, questions: [] as Question[], delegates: [], error: e instanceof Error ? e.message : String(e) }
+        return { server, questions: [] as Question[], withAgents: [] as Question[], delegates: [], error: e instanceof Error ? e.message : String(e) }
       }
     }))
     if (current !== request.current) return
@@ -101,6 +107,17 @@ export default function AllQuestionsView({ onOpenOnServer }: {
 
   const activeTab = tab === ALL || (servers ?? []).some(s => s.id === tab) ? tab : ALL
   const shown = rows.filter(r => activeTab === ALL || r.server.id === activeTab)
+  const withAgents = useMemo(() => {
+    const list: { q: Question; server: QalatraInstance }[] = []
+    if (!ready || delegate) return list
+    const seen = new Set<string>()
+    for (const s of sources.values()) for (const q of s.withAgents) {
+      if (seen.has(q.id) || (activeTab !== ALL && s.server.id !== activeTab)) continue
+      seen.add(q.id)
+      list.push({ q, server: s.server })
+    }
+    return list.sort((a, b) => byUrgency(a.q, b.q))
+  }, [sources, ready, delegate, activeTab])
   // Open questions keep their places while you're here; a new one joins at the end.
   const allOpen = useArrivalOrder(useMemo(() => rows.filter(r => r.q.status === 'open'), [rows]), rowKey)
   const counted = delegate ? rows : allOpen
@@ -242,6 +259,7 @@ export default function AllQuestionsView({ onOpenOnServer }: {
           {done.map(card)}
         </div>
       )}
+      <WithAgentsSection items={withAgents} questionOf={r => r.q} card={card} layout="list" />
     </div>
   )
 }

@@ -289,6 +289,21 @@ button.aw-summary-tile { cursor: pointer; }
 .aw-decision .aw-badge { background: color-mix(in srgb, var(--aw-attention) 20%, transparent); color: var(--text); }
 .aw-decision.is-overruled { background: var(--surface2); font-size: 13px; }
 .aw-tile.is-done:has(.aw-decision) { opacity: 1; }
+/* Who a card is for, when that is another agent (or was, before it came back). */
+.aw-addressed {
+  align-self: flex-start; padding: 4px 10px; border-radius: 999px; font-size: 12.5px; line-height: 1.4;
+  background: var(--surface2); color: var(--text-dim, var(--text)); overflow-wrap: anywhere;
+}
+.aw-addressed.is-returned { background: color-mix(in srgb, var(--aw-attention) 16%, transparent); color: var(--text); }
+/* "With <agent>": cards addressed to another agent, closed until opened. */
+.aw-with-agents { margin-top: 28px; display: flex; flex-direction: column; gap: 10px; }
+.aw-with-agents.is-list { width: 100%; max-width: 760px; margin-left: auto; margin-right: auto; }
+.aw-with-agent > summary {
+  display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; cursor: pointer;
+  background: var(--surface2); font-size: 14px; list-style-position: inside;
+}
+.aw-with-agent[open] > summary { margin-bottom: 12px; }
+.aw-with-agent-list { display: flex; flex-direction: column; gap: 12px; }
 
 @media (max-width: 720px) {
   .aw-page { padding: 20px 16px 40px; }

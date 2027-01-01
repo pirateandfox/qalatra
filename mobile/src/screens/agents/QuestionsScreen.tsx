@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useNavigation } from '@react-navigation/native'
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
-import { fetchQuestionInbox, type QalatraInstance, type Question } from '@qalatra/shared'
+import { fetchQuestionInbox, groupByAddressee, type QalatraInstance, type Question } from '@qalatra/shared'
 import type { TaskStackParamList } from '../../navigation/types'
-import { EmptyView, ErrorView, Loading, PillButton, ScreenHeader, Segmented } from '../../components/ui'
+import { EmptyView, ErrorView, Icon, Loading, PillButton, ScreenHeader, Segmented } from '../../components/ui'
 import { QuestionCard } from '../../components/QuestionCard'
 import { agentDisplay, useAgentDirectory, usePolling } from '../../lib/agentWorkspace'
-import { colors, space } from '../../theme'
+import { colors, radius, space } from '../../theme'
 import { fromEveryServer, rememberChatServer, useAgentDirectories, useScope } from '../../lib/servers'
 
 type Nav = NativeStackNavigationProp<TaskStackParamList>
@@ -30,6 +30,9 @@ export function QuestionsScreen() {
   const request = useRef(0)
   const focus = useRef<string | null>(null)
   const [list, setList] = useState<Question[] | null>(null)
+  const [withAgents, setWithAgents] = useState<{ name: string; items: Question[] }[]>([])
+  // "With <agent>" sections start closed and stay as the person left them while the list polls.
+  const [openAgents, setOpenAgents] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
 
@@ -55,8 +58,21 @@ export function QuestionsScreen() {
       } else {
         ({ questions: qs, delegates: names } = await fetchQuestionInbox({ status: f, decidedByToday: by, limit: 200 }))
       }
+      // Cards addressed to another agent: never in the list above or the badge. A server from
+      // before they existed, or one that is unreachable, simply has none.
+      let others: Question[] = []
+      if (!by) {
+        if (everywhere) {
+          const results = await fromEveryServer(servers, server =>
+            fetchQuestionInbox({ status: f, audience: 'agents', limit: 200 }, server).then(r => r.questions))
+          for (const r of results) for (const q of r.items) { others.push(q); nextHomes.set(q.id, r.server) }
+        } else {
+          others = await fetchQuestionInbox({ status: f, audience: 'agents', limit: 200 }).then(r => r.questions).catch(() => [])
+        }
+      }
       if (request.current !== current) return
       homes.current = nextHomes
+      setWithAgents(groupByAddressee(others, q => q))
       setUnreachable(failed)
       setDelegates(names)
       if (!by && f === 'open') qs.sort((a, b) => Number(b.id === focus.current) - Number(a.id === focus.current)
@@ -73,6 +89,38 @@ export function QuestionsScreen() {
   useEffect(() => { setList(null); void load(filter, delegate, all) }, [all]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const blocking = list?.filter(q => q.blocking).length ?? 0
+  const sections = delegate ? [] : withAgents
+
+  const card = (q: Question) => {
+    const home = homes.current.get(q.id) ?? null
+    const who = agentDisplay(home ? directories[home.id] ?? null : directory, q.agent_path, q.agent_name)
+    return (
+      <QuestionCard
+        key={`${home?.id ?? ''}:${q.id}`}
+        question={q}
+        agentName={home ? `${who.name} · ${home.name}` : who.name}
+        initials={who.initials}
+        hue={who.hue}
+        onChanged={() => load()}
+        onOverruled={reopened => {
+          if (delegate) { void load(); return }
+          focus.current = reopened.id
+          select('open')
+        }}
+        onOpenChat={q.conversation_id ? () => {
+          if (home) rememberChatServer(q.conversation_id!, home)
+          navigation.navigate('Chat', { conversationId: q.conversation_id!, title: who.name, serverId: home?.id })
+        } : undefined}
+        // "Talk about this": the chat is on the server that holds the card.
+        onOpenDiscussion={(conversation, server) => {
+          const on = home ?? server
+          if (on) rememberChatServer(conversation.id, on)
+          void load()
+          navigation.navigate('Chat', { conversationId: conversation.id, title: who.name, serverId: on?.id })
+        }}
+      />
+    )
+  }
 
   return (
     <SafeAreaView style={styles.screen} edges={['top']}>
@@ -103,41 +151,34 @@ export function QuestionsScreen() {
       {error && !list ? <ErrorView message={error} onRetry={() => load()} />
         : !list ? <Loading />
         : !list.length && delegate ? <EmptyView icon="help-buoy-outline" title="No decisions today" message={`${delegate} hasn’t answered any questions today.`} />
-        : !list.length ? <EmptyView icon="help-buoy-outline" title={filter === 'open' ? 'Nothing waiting' : 'No answers yet'} message={filter === 'open' ? 'When an agent needs a decision, it shows up here.' : 'Questions you answer show up here.'} />
+        : !list.length && !sections.length ? <EmptyView icon="help-buoy-outline" title={filter === 'open' ? 'Nothing waiting' : 'No answers yet'} message={filter === 'open' ? 'When an agent needs a decision, it shows up here.' : 'Questions you answer show up here.'} />
         : (
           <ScrollView
             contentContainerStyle={styles.list}
             keyboardShouldPersistTaps="handled"
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false) }} tintColor={colors.muted} />}
           >
-            {list.map(q => {
-              const home = homes.current.get(q.id) ?? null
-              const who = agentDisplay(home ? directories[home.id] ?? null : directory, q.agent_path, q.agent_name)
+            {list.length ? list.map(card) : (
+              <Text style={styles.none}>{filter === 'open' ? 'Nothing waiting on you.' : 'No answers yet.'}</Text>
+            )}
+            {sections.map(group => {
+              const shown = openAgents.includes(group.name)
+              const waiting = group.items.filter(q => q.status === 'open').length
               return (
-                <QuestionCard
-                  key={`${home?.id ?? ''}:${q.id}`}
-                  question={q}
-                  agentName={home ? `${who.name} · ${home.name}` : who.name}
-                  initials={who.initials}
-                  hue={who.hue}
-                  onChanged={() => load()}
-                  onOverruled={reopened => {
-                    if (delegate) { void load(); return }
-                    focus.current = reopened.id
-                    select('open')
-                  }}
-                  onOpenChat={q.conversation_id ? () => {
-                    if (home) rememberChatServer(q.conversation_id!, home)
-                    navigation.navigate('Chat', { conversationId: q.conversation_id!, title: who.name, serverId: home?.id })
-                  } : undefined}
-                  // "Talk about this": the chat is on the server that holds the card.
-                  onOpenDiscussion={(conversation, server) => {
-                    const on = home ?? server
-                    if (on) rememberChatServer(conversation.id, on)
-                    void load()
-                    navigation.navigate('Chat', { conversationId: conversation.id, title: who.name, serverId: on?.id })
-                  }}
-                />
+                <View key={group.name} style={styles.group}>
+                  <Pressable
+                    style={styles.groupHead}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: shown }}
+                    onPress={() => setOpenAgents(names => shown ? names.filter(n => n !== group.name) : [...names, group.name])}
+                  >
+                    <Icon name={shown ? 'chevron-down' : 'chevron-forward'} size={16} />
+                    <Text style={styles.groupTitle}>With {group.name}</Text>
+                    <Text style={styles.groupCount}>{group.items.length}</Text>
+                    <Text style={styles.groupNote} numberOfLines={1}>{waiting ? 'not waiting on you' : 'answered'}</Text>
+                  </Pressable>
+                  {shown ? group.items.map(card) : null}
+                </View>
               )
             })}
           </ScrollView>
@@ -151,4 +192,10 @@ const styles = StyleSheet.create({
   seg: { paddingHorizontal: space.lg, paddingBottom: space.sm, gap: space.sm },
   warn: { color: colors.warning, fontSize: 13 },
   list: { padding: space.lg, gap: space.md, paddingBottom: 48 },
+  none: { color: colors.muted, fontSize: 15, textAlign: 'center', paddingVertical: space.lg },
+  group: { gap: space.md, marginTop: space.sm },
+  groupHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm, backgroundColor: colors.surface2, borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.md },
+  groupTitle: { color: colors.text, fontSize: 15, fontWeight: '700' },
+  groupCount: { color: colors.muted, fontSize: 14, fontWeight: '700' },
+  groupNote: { color: colors.muted2, fontSize: 13, marginLeft: 'auto', flexShrink: 1 },
 })

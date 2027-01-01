@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from 'react'
-import { incidentJobLog, answerQuestion, answerText, delegateBy, overruleQuestion, withdrawQuestion, type Question } from '../../api'
+import { addresseeNote, incidentJobLog, answerQuestion, answerText, delegateBy, overruleQuestion, withdrawQuestion, type Question } from '../../api'
 import AgentAvatar from './AgentAvatar'
 import MessageApprovalCard from './MessageApprovalCard'
 import OverrideReasonButtons from './OverrideReasonButtons'
@@ -41,6 +41,7 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
   const recommended = q.recommendation && q.options.some(o => o.id === q.recommendation) ? q.recommendation : null
   const previous = q.answer_history?.[0]
   const delegate = delegateBy(q)
+  const addressed = addresseeNote(q)
   const [jobLog, setJobLog] = useState<string | null>(null)
   const [picks, setPicks] = useState<string[]>(q.status === 'open' && !previous && q.answer_type === 'single_choice' && recommended ? [recommended] : [])
   const [text, setText] = useState('')
@@ -116,6 +117,7 @@ function ChoiceQuestionCard({ question: q, agentName, initials, hue, nudgeHours,
       )}
       {open && <DiscussionPill discussion={discussion} />}
       <h3 className="aw-question-title">{q.title}</h3>
+      {addressed && <div className={`aw-addressed${q.returned_at ? ' is-returned' : ''}`}>{addressed}</div>}
       {previous && (
         <div className="aw-decision is-overruled">
           <strong>You overruled {delegateBy(previous)}</strong>

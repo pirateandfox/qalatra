@@ -147,6 +147,15 @@ export interface Question {
   discussion_started_at?: string | null
   /** message_approval: when a new draft last replaced one that was still open for approval. */
   changed_open_at?: string | null
+  /** The agent this card is for; null or absent means the person. Absent on older servers. */
+  addressed_to?: string | null
+  /** When an addressed card came back to the person, and why. */
+  returned_at?: string | null
+  return_reason?: 'timeout' | 'handed' | 'overruled' | null
+  /** What the agent said when it handed the card over. */
+  return_note?: string | null
+  /** False while the card is with an agent and out of the person's inbox. */
+  for_person?: boolean
   answered_at: string | null
   answered_by: string | null
   delivered_at: string | null
@@ -154,7 +163,8 @@ export interface Question {
   updated_at: string
 }
 
-export interface QuestionCounts { open: number; blocking: number }
+/** `open` and `blocking` count the person's cards only; `with_agents` (newer servers) the rest. */
+export interface QuestionCounts { open: number; blocking: number; with_agents?: number }
 
 // ── Conversations (server/conversations.js, server/conversation-service.js) ──
 

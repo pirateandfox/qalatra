@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import type { DirectoryAgent, Question } from '../../api'
 import QuestionCard from './QuestionCard'
 import QuestionFilters from './QuestionFilters'
+import WithAgentsSection from './WithAgentsSection'
 import { initialsFallback, hueFallback, getNudgeHours, NUDGE_CHOICES, NUDGE_KEY } from './agentIdentity'
 import { minutesSince, useAgentDirectory, useArrivalOrder, useQuestions } from './useAgentWorkspace'
 import './AgentWorkspace.css'
@@ -14,7 +15,11 @@ export default function QuestionsView({ onOpenConversation }: { onOpenConversati
   const { directory } = useAgentDirectory()
   const [showAnswered, setShowAnswered] = useState(false)
   const [delegate, setDelegate] = useState<string | null>(null)
-  const { questions, delegates, error, refresh } = useQuestions({ status: showAnswered ? 'open,answered' : 'open', decidedByToday: delegate })
+  const { questions, delegates, error, refresh: refreshMine } = useQuestions({ status: showAnswered ? 'open,answered' : 'open', decidedByToday: delegate })
+  // Cards addressed to another agent: not in the inbox or any count, shown closed at the bottom.
+  const withAgents = useQuestions({ status: showAnswered ? 'open,answered' : 'open', audience: 'agents' })
+  const refreshOthers = withAgents.refresh
+  const refresh = () => { refreshMine(); refreshOthers() }
   const [nudge, setNudge] = useState(getNudgeHours)
   const [tab, setTab] = useState<string | null>(() => localStorage.getItem(TAB_KEY))
 
@@ -111,6 +116,11 @@ export default function QuestionsView({ onOpenConversation }: { onOpenConversati
           <h2 className="aw-h2">Answered</h2>
           <div className="aw-question-grid">{done.map(card)}</div>
         </>
+      )}
+      {!delegate && (
+        <WithAgentsSection
+          items={(withAgents.questions ?? []).filter(q => activeTab === ALL || categoryOf(q) === activeTab)}
+          questionOf={q => q} card={card} />
       )}
     </div>
   )

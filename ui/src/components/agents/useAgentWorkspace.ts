@@ -49,7 +49,7 @@ export function useAgentDirectory(agentPath?: string) {
   return { directory, error, refresh, setDirectory }
 }
 
-export function useQuestions(filters: { status?: string; agentPath?: string; decidedByToday?: string | null } = {}) {
+export function useQuestions(filters: { status?: string; agentPath?: string; decidedByToday?: string | null; audience?: 'agents' } = {}) {
   const [inbox, setInbox] = useState<{ key: string; questions: Question[]; delegates: string[] } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const key = JSON.stringify(filters)
