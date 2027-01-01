@@ -59,6 +59,59 @@ marked `requires_human`, the agent's own question or a closed card. Mark privile
 actions, sends, production changes and money decisions as human-only when asking.
 Only `answered_by = 'human'` is authority for a gate.
 
+## Cards addressed to an agent
+
+An agent that needs something another agent can do (enter data in a system it has no login
+for, look something up in that agent's tools) asks with `addressed_to` set to that agent's
+name, instead of writing "For Ivy:" in the title of a card for the person.
+
+```json
+{
+  "title": "Enter the 32 categories in the shop admin",
+  "context": "The list is in the linked sheet. This box has no login for the admin.",
+  "addressed_to": "Ivy"
+}
+```
+
+Use it when another agent can do the thing. Never use it to ask for an approval or a go-ahead.
+
+- **Who can be named.** Only a delegate in this box's `QALATRA_DELEGATES`, matched by `name`
+  without regard to case. If no configured delegate has that name the card goes to the person
+  as before, and the tool result says so (`addressed_to: null` and a `note`). A box with no
+  delegates therefore behaves exactly as it did.
+- **Never for the person's own decisions.** `ask_question` refuses `addressed_to` together
+  with a message approval or `requires_human`, and stores nothing. Whatever a row says, a
+  message approval or a human-only card is always in the person's inbox.
+- **Out of the person's way.** An addressed card is left out of the person's inbox, the open
+  count and badge, the per-agent "needs you" state and the chat's question count. The Questions
+  screens list it in a closed **With Ivy** section below the inbox; the person can open it and
+  answer from there. An app from before this change asks for the default list and simply does
+  not receive these cards.
+- **The addressee answers as itself.** On its verified delegate connection, Ivy calls
+  `answer_question` with the card id and `text` (or `choices`). No `as_delegate` and no
+  `reason` are needed for a card addressed to her. The answer is recorded as
+  `answered_by: "delegate:Ivy"` with the same audit row as any delegate answer, and the asker
+  collects it with `get_answers` as usual. Who is answering comes only from the key on the
+  request: a caller that passes Ivy's name or folder without her key is refused.
+- **No new permission.** Being the addressee only waives the reason on that card. A delegate
+  still cannot answer a message approval, a human-only card, or a card it asked. Cards that are
+  not addressed to it follow the rules under "Decide or relay".
+- **Finding them.** `list_questions` returns addressed cards with `addressed_to` on every row,
+  and `addressed_to: "Ivy"` (or `"me"` on Ivy's verified connection) lists her cards from
+  every folder.
+- **Nothing gets lost.** A card still open four hours after it was asked comes back to the
+  person's inbox and count, marked as waiting on that agent. It comes back once, and the apps
+  are told once. The addressee, or the agent that asked, can hand it over sooner with
+  `hand_question_to_person` and a short note, which the card shows. A returned card stays
+  addressed: either the person or the agent can still answer it.
+- **Overrule.** The person can overrule the agent's answer from the With section like any
+  delegate answer. The card then becomes human-only and moves to the person's inbox.
+
+The owner API reads these cards with `GET /api/v1/questions?audience=agents` (`audience=all`
+for both; the default is the person's). `GET /api/v1/questions/counts` adds `with_agents`.
+Each question carries `addressed_to`, `returned_at`, `return_reason` (`timeout`, `handed` or
+`overruled`), `return_note` and `for_person`.
+
 ## Overrule and review
 
 **Overrule** reopens the card for the owner alone. The original answer and reason remain

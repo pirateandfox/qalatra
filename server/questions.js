@@ -15,6 +15,10 @@
 // folders is readQuestionById (MCP get_question): an answered message approval, by its exact id,
 // read only, so the agent that sends a message can read what was approved without collecting it.
 //
+// A card is for the person unless it names another agent (`addressed_to`, a configured delegate).
+// Those stay out of everything the person sees (forPersonSql) until they are answered, handed
+// over, or four hours old; only that delegate, verified by its key, answers one as itself.
+//
 // Every function takes a better-sqlite3 handle and is synchronous, like server/threads.js.
 
 import { randomUUID } from 'crypto'

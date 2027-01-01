@@ -3,6 +3,36 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## A card can be addressed to another agent (2027-01-01)
+
+Agents on other boxes raised cards meant for the owner's assistant agent by typing "For Ivy:"
+into the title. A card had no recipient, so every one landed in the owner's inbox, badge and
+counts, and the owner had to work out that it was not for them.
+
+- **`questions.addressed_to`** (NULL = the person, so every existing card is unchanged), with
+  `returned_at`, `return_reason` and `return_note`. `ask_question` takes `addressed_to`: the name
+  of a delegate configured in `QALATRA_DELEGATES` (`delegateNames` in `mcp/delegates.js`). An
+  unknown name falls back to the person and the tool result says so.
+- **One test for "is this the person's card"**: `forPersonSql` / `isForPerson` in
+  `server/questions.js`. `listQuestions` (default `audience: 'person'`), `countOpenQuestions`, the
+  agent directory's counts and "needs you" state, a chat's `open_questions` and its pinned
+  questions all use it. Message approvals and `requires_human` cards pass it whatever the row
+  says, and `ask_question` refuses to address either.
+- **The addressee answers as itself** through the existing verified delegate path
+  (`delegateAnswer`): same key check, same audit row, `answered_by: delegate:<name>`; only the
+  reason becomes optional on a card addressed to that delegate. An unverified caller is refused.
+- **Nothing gets lost.** `returnOverdueQuestions` (a one-minute worker pass) brings back a card
+  still open after four hours, once, with one `question:changed` event. MCP
+  `hand_question_to_person` does it at once, for the addressee or the asker. Overruling an
+  addressed answer makes the card human-only, so it is the person's from then on.
+- **Apps.** `GET /questions?audience=agents` feeds a closed "With <agent>" section on the desktop
+  Questions and All questions screens and the mobile Questions screen. The response echoes
+  `audience`, so a newer app against an older server shows no section instead of a second copy of
+  the inbox, and an older app against a newer server just does not receive these cards.
+- **Known gaps.** The four hours are a constant (`ADDRESSED_RETURN_HOURS`), not a setting. The
+  clock runs from when the card was asked. Addressing works only on the box whose MCP the asker
+  uses: the name must be a delegate configured there. See `docs/question-delegates.md`.
+
 ## An agent can read an approved message another agent raised, by card id (2026-12-31)
 
 One agent often raises a message approval and a different agent sends the message. The sending
