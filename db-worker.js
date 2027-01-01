@@ -1826,6 +1826,7 @@ function listQuestionsDb(filters) {
 }
 function getQuestionDb(id) { return questions.getQuestion(db, id) }
 function countOpenQuestionsDb() { return questions.countOpenQuestions(db) }
+function returnOverdueQuestionsDb() { return questions.returnOverdueQuestions(db).map(q => q.id) }
 function answerQuestionDb(id, args) {
   return db.transaction(() => {
     const q=questions.answerQuestion(db,id,args)
@@ -1951,7 +1952,8 @@ function listConversationTasksDb(id) {
 
 function listConversationQuestionsDb(id, { sessionId = null } = {}) {
   const c = foreignConversation(id, sessionId)
-  return db.prepare(`SELECT id FROM questions WHERE status IN ('open', 'answered')
+  // A card its agent addressed to another agent is not pinned in the chat: it is not the person's.
+  return db.prepare(`SELECT id FROM questions WHERE status IN ('open', 'answered') AND ${questions.forPersonSql()}
                        AND (conversation_id = ? OR (session_id IS NOT NULL AND session_id = ?)
                          OR (discussion_conversation_id = ? AND status = 'open'))
                      ORDER BY created_at ASC LIMIT 200`).all(c.id, c.session_id, c.id).map(r => questions.getQuestion(db, r.id))
@@ -2044,7 +2046,7 @@ const METHODS = {
   finishIncidentDelivery: (id,ok)=>incidents.finishDelivery(db,id,ok),
   listHeartbeats, createHeartbeat, updateHeartbeat, deleteHeartbeat, toggleHeartbeat,
   getDueHeartbeats, fireHeartbeat, listHeartbeatJobs,
-  listQuestionsDb, getQuestionDb, countOpenQuestionsDb, answerQuestionDb, setQuestionReasonDb, discussQuestionDb, markDiscussionOpenedDb, overruleQuestionDb, withdrawQuestionDb, wakeTaskForAnswerDb,
+  listQuestionsDb, getQuestionDb, countOpenQuestionsDb, returnOverdueQuestionsDb, answerQuestionDb, setQuestionReasonDb, discussQuestionDb, markDiscussionOpenedDb, overruleQuestionDb, withdrawQuestionDb, wakeTaskForAnswerDb,
   getAgentDirectoryDb, updateAgentProfileDb, createAgentCategoryDb, updateAgentCategoryDb, deleteAgentCategoryDb,
   listConversationsDb, getConversationDb, createConversationDb, updateConversationDb, queueConversationTurnDb,
   noteLiveMessageDb, pauseConversationDb, closeConversationDb, reopenConversationDb, clearClosedConversationsDb,

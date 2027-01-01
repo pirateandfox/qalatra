@@ -158,6 +158,10 @@ function startMcpServer() {
       onMcpQuestionAnswered(message.id, message.revision)
         .then(r => reply({ delivered: r.delivered, woke_task: r.woke_task }))
         .catch(err => reply({ error: err.message }))
+    } else if (message.type === 'qalatra:question-changed') {
+      // An MCP tool changed a card without answering it (handed to the person): tell the apps.
+      if (typeof message.id === 'string') publishEvent({ type: 'question:changed', questionId: message.id, ...(message.returned ? { returned: true } : {}) })
+      try { if (child.connected && message.reqId) child.send({ type: 'qalatra:question-changed:result', reqId: message.reqId, ok: true }) } catch {}
     } else if (message.type === 'qalatra:mcp-bind-error') {
       reportedFailure = `${message.code || 'bind error'} on ${message.host}:${message.port}`
       mcpLastError = reportedFailure

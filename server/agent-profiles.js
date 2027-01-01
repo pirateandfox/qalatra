@@ -23,6 +23,7 @@ const HUE_RE = /^#[0-9a-f]{6}$/i
 // The avatar ladder. An agent without a chosen colour gets one by hashing its folder path, so it
 // never changes between sessions or boxes.
 import fs from 'fs'
+import { forPersonSql } from './questions.js'
 export const AGENT_HUES = ['#a77bff', '#5aa6ff', '#38bdf8', '#3ccf91', '#a3e635', '#f5b544', '#ff8a5c', '#f472b6', '#94a3b8']
 
 const DEFAULT_CATEGORIES = [
@@ -218,8 +219,11 @@ export function getAgentDirectory(db, { agentPath = null } = {}) {
   }
   const questions = new Map()
   if (tableExists(db, 'questions')) {
+    // Only cards that are the person's: one addressed to another agent does not make its asker
+    // "needs you". A database whose questions table predates the recipient column counts them all.
+    const mine = db.prepare(`SELECT 1 FROM pragma_table_info('questions') WHERE name = 'addressed_to'`).get() ? ` AND ${forPersonSql()}` : ''
     for (const q of db.prepare(`SELECT agent_path, COUNT(*) AS open, SUM(blocking) AS blocking
-                                  FROM questions WHERE status = 'open' GROUP BY agent_path`).all()) questions.set(q.agent_path, q)
+                                  FROM questions WHERE status = 'open'${mine} GROUP BY agent_path`).all()) questions.set(q.agent_path, q)
   }
 
   const agents = rows.map(r => {

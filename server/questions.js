@@ -131,7 +131,43 @@ export function ensureQuestionSchema(db) {
     set_at      TEXT NOT NULL,
     PRIMARY KEY (question_id, revision)
   )`)
+  // Who the card is for. NULL is the person (every card from before this column). A name is a
+  // configured delegate: the card stays out of the person's inbox and counts until it comes back
+  // (returned_at), after ADDRESSED_RETURN_HOURS unanswered or when it is handed over.
+  try { db.exec('ALTER TABLE questions ADD COLUMN addressed_to TEXT') } catch { /* already there */ }
+  try { db.exec('ALTER TABLE questions ADD COLUMN returned_at TEXT') } catch { /* already there */ }
+  try { db.exec('ALTER TABLE questions ADD COLUMN return_reason TEXT') } catch { /* already there */ }
+  try { db.exec('ALTER TABLE questions ADD COLUMN return_note TEXT') } catch { /* already there */ }
 }
+
+/** An addressed card nobody answered comes back to the person after this long. */
+export const ADDRESSED_RETURN_HOURS = 4
+export const RETURN_REASONS = ['timeout', 'handed', 'overruled']
+export const QUESTION_AUDIENCES = ['person', 'agents', 'all']
+
+/**
+ * SQL for "this card is the person's": not addressed to an agent, or come back from one. Message
+ * approvals and human-only cards always are, whatever the row says, so neither can ever be hidden.
+ * Every count and list the person sees uses this one test.
+ */
+export function forPersonSql(alias = '') {
+  const c = alias ? `${alias}.` : ''
+  return `(${c}addressed_to IS NULL OR ${c}returned_at IS NOT NULL OR ${c}requires_human = 1 OR ${c}answer_type = 'message_approval')`
+}
+
+/** The same test on a row. */
+export function isForPerson(q) {
+  return !q?.addressed_to || !!q.returned_at || !!q.requires_human || q.answer_type === 'message_approval'
+}
+
+/** The configured delegate a name refers to (case and outer spaces ignored), or null. */
+export function matchAddressee(name, delegateNames = []) {
+  const wanted = typeof name === 'string' ? name.trim().toLowerCase() : ''
+  if (!wanted) return null
+  return (delegateNames ?? []).find(n => typeof n === 'string' && n.toLowerCase() === wanted) ?? null
+}
+
+const sameName = (a, b) => typeof a === 'string' && typeof b === 'string' && a.trim().toLowerCase() === b.trim().toLowerCase()
 
 /** Why the owner edited, declined or overrode a card. Set only through the owner API. */
 export const OVERRIDE_REASONS = ['wrong_fact', 'wrong_call', 'wording', 'preference']
@@ -285,6 +321,11 @@ function hydrate(row) {
     options: row.options ? JSON.parse(row.options) : [],
     answer,
     override_reason: row.override_reason ?? null,
+    addressed_to: row.addressed_to ?? null,
+    returned_at: row.returned_at ?? null,
+    return_reason: row.return_reason ?? null,
+    return_note: row.return_note ?? null,
+    for_person: isForPerson(row),
     ...(answer?.revised_by ? { revised_by: answer.revised_by } : {}),
     ...(overruled_at ? { answer_history: [{
       answered_by: prior_by, answered_at: prior_at, answer: JSON.parse(prior_answer),
@@ -352,12 +393,25 @@ function getRow(db, id) {
 
 export function askQuestion(db, { asker, title, context = null, answer_type = 'free_text', options = [],
   recommendation = null, default_if_unanswered = null, blocking = true, task_id = null, idempotency_key = null,
-  message = null, replaces = null, requires_human = false, delegate = null }) {
+  message = null, replaces = null, requires_human = false, delegate = null, addressed_to = null, delegate_names = [] }) {
   if (!asker?.agent_path) throw fail(400, 'asker is required')
   if (message && answer_type === 'free_text') answer_type = 'message_approval'
   if (!ANSWER_TYPES.includes(answer_type)) throw fail(400, `answer_type must be one of ${ANSWER_TYPES.join(', ')}`)
   const approval = answer_type === 'message_approval'
   if (replaces && !approval) throw fail(400, 'replaces is only for message_approval questions (a new draft after "Ask for changes")')
+  // A card for another agent. Refused outright for anything only the person may answer, before
+  // the name is even looked up, so an approval can never be parked out of their sight.
+  let addressee = null
+  if (addressed_to !== null && addressed_to !== undefined && addressed_to !== '') {
+    if (typeof addressed_to !== 'string' || !addressed_to.trim()) throw fail(400, 'addressed_to must be the name of an agent')
+    if (addressed_to.trim().length > 80) throw fail(400, 'addressed_to is too long: pass the agent\'s name')
+    if (approval) throw fail(400, 'A message approval cannot be addressed to an agent: only the person approves a message. Remove addressed_to.')
+    if (requires_human) throw fail(400, 'A requires_human question cannot be addressed to an agent: only the person answers it. Remove addressed_to, or requires_human if an agent can do this.')
+    addressee = matchAddressee(addressed_to, delegate_names)
+    if (addressee && [delegate?.name, asker.agent_name, path.basename(asker.agent_path)].some(n => sameName(n, addressee))) {
+      throw fail(400, `You are ${addressee}: a card cannot be addressed to the agent that asks it. Remove addressed_to to ask the person.`)
+    }
+  }
   const t = clean(title, MAX_TITLE, 'title')
   if (!t.body) throw fail(400, 'title is required: one line stating the question')
   const c = clean(context, MAX_CONTEXT, 'context')
@@ -389,13 +443,13 @@ export function askQuestion(db, { asker, title, context = null, answer_type = 'f
   const ts = now()
   db.prepare(`INSERT INTO questions (id, agent_path, agent_name, verified, job_id, session_id, conversation_id, task_id,
       title, context, answer_type, options, recommendation, default_if_unanswered, blocking, status,
-      idempotency_key, redacted_count, message, requires_human, asked_by_delegate, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)`).run(
+      idempotency_key, redacted_count, message, requires_human, asked_by_delegate, addressed_to, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     id, asker.agent_path, asker.agent_name ?? null, asker.verified ? 1 : 0, asker.job_id ?? null,
     asker.session_id ?? null, asker.conversation_id ?? null, task_id ?? asker.task_id ?? null,
     t.body, c.body, answer_type, opts.length ? JSON.stringify(opts) : null, rec, d.body, blocking ? 1 : 0,
     idempotency_key ? String(idempotency_key) : null, t.redacted_count + c.redacted_count + d.redacted_count + m.redacted_count,
-    m.message ? JSON.stringify(m.message) : null, requires_human ? 1 : 0, delegate?.name ?? null, ts, ts,
+    m.message ? JSON.stringify(m.message) : null, requires_human ? 1 : 0, delegate?.name ?? null, addressee, ts, ts,
   )
   return hydrate(getRow(db, id))
 }
@@ -424,11 +478,22 @@ function reviseApproval(db, { asker, id, title, context, fallback, message, bloc
   return hydrate(getRow(db, row.id))
 }
 
-/** Inbox order: open before answered, blocking first, oldest first. */
+/**
+ * Inbox order: open before answered, blocking first, oldest first.
+ *
+ * `audience` decides whose cards: 'person' (the default, and what every app that does not ask
+ * otherwise gets) leaves out cards that are with an agent; 'agents' is only those; 'all' is both.
+ * `addressed_to` narrows to one agent's cards, returned or not.
+ */
 export function listQuestions(db, { status = 'open', agent_path = null, task_id = null, session_id = null, limit = 100,
-  decided_by = null, decided_from = null, decided_before = null } = {}) {
+  decided_by = null, decided_from = null, decided_before = null, audience = 'person', addressed_to = null } = {}) {
   const where = []
   const args = []
+  const who = audience || 'person'
+  if (!QUESTION_AUDIENCES.includes(who)) throw fail(400, `audience must be one of ${QUESTION_AUDIENCES.join(', ')}`)
+  if (who === 'person') where.push(forPersonSql('q'))
+  if (who === 'agents') where.push(`NOT ${forPersonSql('q')}`)
+  if (addressed_to) { where.push('q.addressed_to = ? COLLATE NOCASE'); args.push(String(addressed_to).trim()) }
   if (status && status !== 'all') {
     const list = String(status).split(',').map(s => s.trim()).filter(Boolean)
     for (const s of list) if (!QUESTION_STATUSES.includes(s)) throw fail(400, `Unknown status "${s}"`)
@@ -456,9 +521,50 @@ export function getQuestion(db, id) {
   return hydrate(getRow(db, id))
 }
 
+/** The person's badge: open cards that are theirs. `with_agents` is how many more are with an agent. */
 export function countOpenQuestions(db) {
-  const r = db.prepare(`SELECT COUNT(*) AS open, COALESCE(SUM(blocking), 0) AS blocking FROM questions WHERE status = 'open'`).get()
-  return { open: r.open, blocking: r.blocking }
+  const r = db.prepare(`SELECT COALESCE(SUM(mine), 0) AS open, COALESCE(SUM(mine * blocking), 0) AS blocking, COUNT(*) AS total
+    FROM (SELECT blocking, CASE WHEN ${forPersonSql()} THEN 1 ELSE 0 END AS mine FROM questions WHERE status = 'open')`).get()
+  return { open: r.open, blocking: r.blocking, with_agents: r.total - r.open }
+}
+
+/**
+ * Nothing gets lost: an addressed card still open after ADDRESSED_RETURN_HOURS comes back to the
+ * person's inbox, marked as waiting on that agent. Returns the cards that came back on this pass.
+ * A card comes back once (returned_at is set in the same statement that selects it), so a caller
+ * that notifies for each returned card notifies exactly once.
+ */
+export function returnOverdueQuestions(db, { hours = ADDRESSED_RETURN_HOURS, at = Date.now() } = {}) {
+  const cutoff = new Date(at - hours * 3600_000).toISOString()
+  const ts = new Date(at).toISOString()
+  const ids = db.prepare(`UPDATE questions SET returned_at = ?, return_reason = 'timeout', updated_at = ?
+    WHERE status = 'open' AND addressed_to IS NOT NULL AND returned_at IS NULL AND created_at <= ? RETURNING id`)
+    .all(ts, ts, cutoff).map(r => r.id)
+  return ids.map(id => getQuestion(db, id))
+}
+
+/**
+ * Hand an addressed card to the person now, without waiting for the timeout. Only the agent it is
+ * addressed to (a verified delegate of that name) or the agent that asked it may. `note` says why.
+ * Handing over a card that already came back changes nothing (`already: true`).
+ */
+export function handToPerson(db, id, { delegate = null, actor = null, note = null } = {}) {
+  const why = clean(note, MAX_OPTION_LABEL * 2, 'note').body
+  return db.transaction(() => {
+    const row = getRow(db, id)
+    if (!row.addressed_to) throw fail(409, 'This card is not addressed to an agent; it is already with the person.')
+    const addressee = !!delegate?.token_id && sameName(delegate.name, row.addressed_to)
+    const asker = !!actor?.agent_path && actor.agent_path === row.agent_path
+    if (!addressee && !asker) {
+      throw fail(403, `This card is addressed to ${row.addressed_to}. Only a connection verified as ${row.addressed_to}, or the agent that asked it, can hand it to the person.`)
+    }
+    if (row.status !== 'open') throw fail(409, `Question is ${row.status}; only an open card can be handed to the person`)
+    if (row.returned_at) return { ...getQuestion(db, row.id), already: true }
+    const ts = now()
+    db.prepare(`UPDATE questions SET returned_at = ?, return_reason = 'handed', return_note = ?, updated_at = ? WHERE id = ? AND returned_at IS NULL`)
+      .run(ts, why, ts, row.id)
+    return getQuestion(db, row.id)
+  }).immediate()
 }
 
 /** The human answers. choices: option ids (labels accepted); text: free text or a note on a choice. */
@@ -585,7 +691,13 @@ function checkAgentAnswer(row, actor, delegate = null) {
 export function relayAnswer(db, id, { relayer, choices = [], text = null, relayed_from } = {}) {
   if (!relayer?.agent_path) throw fail(400, 'Identify yourself (job_id, conversation_id or agent) to relay an answer')
   const words = typeof relayed_from === 'string' ? relayed_from.trim() : ''
-  if (!words) throw fail(400, "relayed_from is required: the human's instruction, word for word, as they gave it to you")
+  if (!words) {
+    // A name typed into a call proves nothing: an addressed card is answered as the addressee
+    // only over a connection whose delegate key verifies as that agent.
+    const to = db.prepare('SELECT addressed_to FROM questions WHERE id = ?').get(String(id))?.addressed_to
+    if (to) throw fail(403, `This card is addressed to ${to}. Only a connection verified as ${to} (its delegate key) can answer it as itself. To pass on the person's own answer instead, give their exact words in relayed_from.`)
+    throw fail(400, "relayed_from is required: the human's instruction, word for word, as they gave it to you")
+  }
   if (words.length > MAX_ANSWER_TEXT) throw fail(400, `relayed_from is ${words.length} characters; the limit is ${MAX_ANSWER_TEXT}`)
   return db.transaction(() => {
     const row = getRow(db, id)
@@ -621,11 +733,26 @@ export function checkDelegateAnswer(db, id, delegate, actor) {
   return row
 }
 
+/** Whether this open-or-not card is addressed to the verified delegate on this connection. */
+export function addressedToDelegate(db, id, delegate) {
+  if (!delegate?.token_id || !delegate.name) return false
+  const row = db.prepare('SELECT addressed_to FROM questions WHERE id = ?').get(String(id))
+  return sameName(row?.addressed_to, delegate.name)
+}
+
+/**
+ * A verified delegate answers. Two cases share this path, its checks and its audit record:
+ * deciding a routine card for the person (a reason is required), and answering a card addressed
+ * to it, as itself (the answer says what it did; a reason is optional). The delegate is the one
+ * the request's key proved, never a name in the arguments, and being the addressee adds nothing
+ * beyond this: approvals, human-only cards and its own cards stay refused.
+ */
 export function delegateAnswer(db, id, { delegate, actor, choices = [], text = null, reason } = {}) {
   return db.transaction(() => {
     const row = checkDelegateAnswer(db, id, delegate, actor)
     const why = field(reason, 600, 'reason').body
-    if (!why || why.split(/\r\n?|\n/).length > 2) throw fail(400, 'A reason of one or two lines is required')
+    const addressee = sameName(row.addressed_to, delegate.name)
+    if (why ? why.split(/\r\n?|\n/).length > 2 : !addressee) throw fail(400, 'A reason of one or two lines is required')
     const q = recordAnswer(db, row, { choices, text, delegate_reason: why, answered_by: DELEGATE_PREFIX + delegate.name })
     db.prepare(`INSERT INTO question_delegate_answers (question_id, token_id, principal, answered_by, answered_at, answer)
       VALUES (?, ?, ?, ?, ?, ?)`).run(q.id, delegate.token_id, delegate.principal, q.answered_by, q.answered_at, JSON.stringify(q.answer))
@@ -652,8 +779,11 @@ export function overruleQuestion(db, id) {
     }
     db.prepare('UPDATE question_delegate_answers SET overruled_at = ?, delivered_at = ? WHERE question_id = ?')
       .run(ts, deliveredAt, row.id)
+    // Human-only from here on, so a card that was with an agent is the person's again.
     db.prepare(`UPDATE questions SET status = 'open', requires_human = 1, answer = NULL, answered_by = NULL,
-      answered_at = NULL, delivered_at = NULL, override_reason = NULL, revision = revision + 1, updated_at = ? WHERE id = ?`).run(ts, row.id)
+      answered_at = NULL, delivered_at = NULL, override_reason = NULL, revision = revision + 1, updated_at = ?,
+      returned_at = CASE WHEN addressed_to IS NOT NULL THEN COALESCE(returned_at, ?) END,
+      return_reason = CASE WHEN addressed_to IS NOT NULL THEN COALESCE(return_reason, 'overruled') END WHERE id = ?`).run(ts, ts, row.id)
     return getQuestion(db, row.id)
   }).immediate()
 }
