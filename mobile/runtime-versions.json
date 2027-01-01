@@ -8,6 +8,7 @@
     { "appVersion": "0.5.0", "expoSdkMajor": 58, "nativeSignature": "fd9444bc32d4" },
     { "appVersion": "0.5.1", "expoSdkMajor": 58, "nativeSignature": "fd9444bc32d4" },
     { "appVersion": "0.5.2", "expoSdkMajor": 58, "nativeSignature": "fd9444bc32d4" },
-    { "appVersion": "0.5.3", "expoSdkMajor": 58, "nativeSignature": "fd9444bc32d4" }
+    { "appVersion": "0.5.3", "expoSdkMajor": 58, "nativeSignature": "fd9444bc32d4" },
+    { "appVersion": "0.5.4", "expoSdkMajor": 58, "nativeSignature": "fd9444bc32d4" }
   ]
 }
