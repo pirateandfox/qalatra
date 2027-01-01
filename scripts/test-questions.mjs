@@ -11,11 +11,12 @@ import {
   countOpenQuestions, answerQuestion, withdrawQuestion, getAnswers, taskToWake, relayAnswer,
   delegateAnswer, delegateBy, overruleQuestion, setOverrideReason, overrideReasonAllowed, OVERRIDE_REASONS,
   linkDiscussion, markDiscussionOpened, discussable, discussionOpeningMessage, readQuestionById,
+  returnOverdueQuestions, handToPerson, addressedToDelegate, matchAddressee, forPersonSql, ADDRESSED_RETURN_HOURS,
 } from '../server/questions.js'
 import { answerDeliveryMessage } from '../server/conversations.js'
 import { stripQalatraNotes } from '../server/transcripts.js'
 import { callerFromHeaders, withCaller } from '../mcp/caller.js'
-import { delegateVerifier } from '../mcp/delegates.js'
+import { delegateVerifier, delegateNames } from '../mcp/delegates.js'
 
 function freshDb() {
   const db = new Database(':memory:')
@@ -95,7 +96,7 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   db.prepare(`UPDATE questions SET created_at = '2026-01-01T00:00:00Z' WHERE id = ?`).run(b1.id)
   db.prepare(`UPDATE questions SET created_at = '2026-01-02T00:00:00Z' WHERE id = ?`).run(b2.id)
   assert.deepEqual(listQuestions(db).map(q => q.id), [b1.id, b2.id, nb.id], 'blocking first, oldest first')
-  assert.deepEqual(countOpenQuestions(db), { open: 3, blocking: 2 })
+  assert.deepEqual(countOpenQuestions(db), { open: 3, blocking: 2, with_agents: 0 })
   throwsStatus(() => listQuestions(db, { status: 'weird' }), 400)
 }
 
@@ -893,6 +894,188 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   const bigCard = JSON.parse(bigText.split('<question_card>\n')[1].split('\n</question_card>')[0])
   assert.equal(bigCard.message.draft.body, '"'.repeat(8000))
   assert.match(bigCard.message.thread[0].text, /shortened here/)
+}
+
+// ── Cards addressed to another agent ─────────────────────────────────────────
+{
+  const db = freshDb()
+  const keyOf = () => randomBytes(32).toString('base64url')
+  const ivyKey = keyOf(), novaKey = keyOf()
+  const config = JSON.stringify([
+    { name: 'Ivy', principal: 'Morgan', sha256: createHash('sha256').update(ivyKey).digest('hex') },
+    { name: 'Nova', principal: 'Morgan', sha256: createHash('sha256').update(novaKey).digest('hex'), agent_paths: ['/w/nova'] },
+  ])
+  const verify = delegateVerifier(config)
+  const names = delegateNames(config)
+  assert.deepEqual(names, ['Ivy', 'Nova'])
+  assert.deepEqual(delegateNames(''), [])
+  assert.deepEqual(delegateNames('not json'), [], 'an invalid configuration names nobody')
+  assert.equal(matchAddressee('  ivy ', names), 'Ivy')
+  assert.equal(matchAddressee('Shi', names), null)
+  const ivy = verify(ivyKey), nova = verify(novaKey)
+
+  const asker = resolveQuestionAsker(db, { agent: '/w/client-box' })
+  const ask = (extra = {}) => askQuestion(db, { asker, title: 'Enter the 32 categories', delegate_names: names, ...extra })
+  const ids = list => list.map(q => q.id).sort()
+
+  const plain = ask({ title: 'For the person' })
+  const addressed = ask({ addressed_to: 'ivy', blocking: true })
+  assert.equal(plain.addressed_to, null)
+  assert.equal(plain.for_person, true)
+  assert.equal(addressed.addressed_to, 'Ivy', 'stored under the configured name')
+  assert.equal(addressed.for_person, false)
+
+  // The person's views leave it out; agents and an explicit request see it.
+  assert.deepEqual(ids(listQuestions(db)), [plain.id])
+  assert.deepEqual(ids(listQuestions(db, { audience: 'person' })), [plain.id])
+  assert.deepEqual(ids(listQuestions(db, { audience: 'agents' })), [addressed.id])
+  assert.deepEqual(ids(listQuestions(db, { audience: 'all' })), ids([plain, addressed]))
+  assert.deepEqual(ids(listQuestions(db, { audience: 'all', addressed_to: 'IVY' })), [addressed.id])
+  assert.deepEqual(listQuestions(db, { audience: 'all', addressed_to: 'Nova' }), [])
+  throwsStatus(() => listQuestions(db, { audience: 'everyone' }), 400)
+  assert.deepEqual(countOpenQuestions(db), { open: 1, blocking: 1, with_agents: 1 })
+  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM questions WHERE ${forPersonSql()}`).get().n, 1)
+
+  // Approvals and human-only cards can never be addressed, whether or not the name is known.
+  const draft = { draft: { body: 'Hello.' } }
+  throwsStatus(() => ask({ addressed_to: 'Ivy', message: draft }), 400, /message approval cannot be addressed/)
+  throwsStatus(() => ask({ addressed_to: 'Nobody', answer_type: 'message_approval', message: draft }), 400, /message approval/)
+  throwsStatus(() => ask({ addressed_to: 'Ivy', requires_human: true }), 400, /requires_human/)
+  throwsStatus(() => ask({ addressed_to: 'Nobody', requires_human: true }), 400, /requires_human/)
+  throwsStatus(() => ask({ addressed_to: 42 }), 400)
+  // A card cannot be addressed to whoever asks it.
+  throwsStatus(() => ask({ addressed_to: 'Ivy', delegate: ivy }), 400, /cannot be addressed to the agent that asks/)
+  throwsStatus(() => askQuestion(db, { asker: resolveQuestionAsker(db, { agent: '/w/nova' }), title: 'Self', addressed_to: 'Nova', delegate_names: names }), 400)
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM questions').get().n, 2, 'a refused ask stores nothing')
+
+  // An unknown name, or a box with no delegates, falls back to the person.
+  const unknown = ask({ title: 'For Shi: enter them', addressed_to: 'Shi' })
+  assert.equal(unknown.addressed_to, null)
+  assert.equal(unknown.for_person, true)
+  assert.equal(askQuestion(db, { asker, title: 'No delegates here', addressed_to: 'Ivy' }).addressed_to, null)
+  assert.equal(countOpenQuestions(db).open, 3)
+
+  // Answering. A name in the call proves nothing: without the verified key it is refused.
+  throwsStatus(() => delegateAnswer(db, addressed.id, { delegate: null, text: 'Done.' }), 403, /valid delegate key/)
+  throwsStatus(() => delegateAnswer(db, addressed.id, { delegate: { name: 'Ivy', principal: 'Morgan' }, text: 'Done.' }), 403)
+  const stranger = resolveQuestionAsker(db, { agent: '/w/ivy' }) // a folder that merely looks like her
+  throwsStatus(() => relayAnswer(db, addressed.id, { relayer: stranger, text: 'Done.' }), 403, /verified as Ivy/)
+  assert.equal(addressedToDelegate(db, addressed.id, null), false)
+  assert.equal(addressedToDelegate(db, addressed.id, { name: 'Ivy' }), false, 'a bare name is not a verified delegate')
+  assert.equal(addressedToDelegate(db, addressed.id, nova), false)
+  assert.equal(addressedToDelegate(db, addressed.id, ivy), true)
+  assert.equal(addressedToDelegate(db, plain.id, ivy), false)
+  assert.equal(getQuestion(db, addressed.id).status, 'open')
+  // Another delegate still needs a reason, as for any routine card; the addressee does not.
+  throwsStatus(() => delegateAnswer(db, addressed.id, { delegate: nova, text: 'Done.' }), 400, /reason/)
+  throwsStatus(() => delegateAnswer(db, plain.id, { delegate: ivy, text: 'Fine.' }), 400, /reason/)
+  const done = delegateAnswer(db, addressed.id, { delegate: ivy, text: 'Entered all 32.' })
+  assert.equal(done.status, 'answered')
+  assert.equal(done.answered_by, 'delegate:Ivy')
+  assert.equal(done.answer.text, 'Entered all 32.')
+  assert.equal(db.prepare('SELECT principal FROM question_delegate_answers WHERE question_id = ?').get(addressed.id).principal, 'Morgan')
+  // The asker collects it like any answer; the person's lists still leave it out.
+  assert.deepEqual(getAnswers(db, { asker }).answers.map(a => a.id), [addressed.id])
+  assert.deepEqual(listQuestions(db, { status: 'answered' }), [])
+  assert.deepEqual(ids(listQuestions(db, { status: 'answered', audience: 'agents' })), [addressed.id])
+  // Overruled, it is human-only, so it is the person's from then on.
+  const reopened = overruleQuestion(db, addressed.id)
+  assert.equal(reopened.requires_human, true)
+  assert.equal(reopened.for_person, true)
+  assert.equal(reopened.return_reason, 'overruled')
+  assert.ok(listQuestions(db).some(q => q.id === addressed.id))
+  throwsStatus(() => delegateAnswer(db, addressed.id, { delegate: ivy, text: 'Again.' }), 403)
+  // Even a row that says otherwise cannot hide a human-only card or an approval.
+  const forced = ask({ title: 'Forced' })
+  db.prepare(`UPDATE questions SET addressed_to = 'Ivy', requires_human = 1 WHERE id = ?`).run(forced.id)
+  assert.ok(listQuestions(db).some(q => q.id === forced.id))
+  assert.equal(getQuestion(db, forced.id).for_person, true)
+  const approval = askQuestion(db, { asker, title: 'Approve', message: draft })
+  db.prepare(`UPDATE questions SET addressed_to = 'Ivy' WHERE id = ?`).run(approval.id)
+  assert.ok(listQuestions(db).some(q => q.id === approval.id))
+  throwsStatus(() => delegateAnswer(db, approval.id, { delegate: ivy, choices: ['send'] }), 403)
+  // The addressee still cannot answer a card it asked itself.
+  const own = askQuestion(db, { asker: resolveQuestionAsker(db, { agent: '/w/nova' }), title: 'Mine', delegate_names: names })
+  db.prepare(`UPDATE questions SET addressed_to = 'Nova' WHERE id = ?`).run(own.id)
+  throwsStatus(() => delegateAnswer(db, own.id, { delegate: nova, text: 'Done.' }), 403, /You asked/)
+}
+
+// ── Nothing gets lost: the four-hour return, and handing over ───────────────
+{
+  const db = freshDb()
+  const key = randomBytes(32).toString('base64url')
+  const config = JSON.stringify([{ name: 'Ivy', principal: 'Morgan', sha256: createHash('sha256').update(key).digest('hex') }])
+  const ivy = delegateVerifier(config)(key)
+  const names = delegateNames(config)
+  const asker = resolveQuestionAsker(db, { agent: '/w/client-box' })
+  const ask = title => askQuestion(db, { asker, title, addressed_to: 'Ivy', delegate_names: names })
+  const age = (q, hours) => db.prepare('UPDATE questions SET created_at = ? WHERE id = ?').run(new Date(Date.now() - hours * 3600_000).toISOString(), q.id)
+  assert.equal(ADDRESSED_RETURN_HOURS, 4)
+
+  const fresh = ask('Fresh'), stale = ask('Stale'), answered = ask('Answered in time'), withdrawn = ask('Withdrawn')
+  const person = askQuestion(db, { asker, title: 'Person, old' })
+  for (const q of [stale, answered, withdrawn, person]) age(q, 4.1)
+  age(fresh, 3.9)
+  delegateAnswer(db, answered.id, { delegate: ivy, text: 'Done.' })
+  withdrawQuestion(db, withdrawn.id, { asker })
+  assert.deepEqual(countOpenQuestions(db), { open: 1, blocking: 1, with_agents: 2 })
+
+  // One pass returns exactly the overdue open card; every later pass returns nothing, so a caller
+  // that notifies per returned card notifies once.
+  const notified = []
+  const sweep = () => { for (const q of returnOverdueQuestions(db)) notified.push(q.id) }
+  sweep(); sweep(); sweep()
+  assert.deepEqual(notified, [stale.id], 'exactly one notification')
+  const back = getQuestion(db, stale.id)
+  assert.equal(back.status, 'open')
+  assert.equal(back.addressed_to, 'Ivy', 'still marked as waiting on that agent')
+  assert.equal(back.return_reason, 'timeout')
+  assert.ok(back.returned_at)
+  assert.equal(back.for_person, true)
+  assert.deepEqual(countOpenQuestions(db), { open: 2, blocking: 2, with_agents: 1 })
+  assert.ok(listQuestions(db).some(q => q.id === stale.id))
+  assert.deepEqual(listQuestions(db, { audience: 'agents' }).map(q => q.id), [fresh.id])
+  assert.equal(getQuestion(db, answered.id).returned_at, null, 'an answered card does not come back')
+  assert.equal(getQuestion(db, withdrawn.id).returned_at, null)
+  assert.equal(getQuestion(db, person.id).returned_at, null)
+  // Either of them can still answer it: the person in the inbox, or the agent it waited on.
+  assert.equal(delegateAnswer(db, stale.id, { delegate: ivy, text: 'Late, but done.' }).answered_by, 'delegate:Ivy')
+  // A later clock returns the other one, once.
+  assert.deepEqual(returnOverdueQuestions(db, { at: Date.now() + 3600_000 }).map(q => q.id), [fresh.id])
+  assert.deepEqual(returnOverdueQuestions(db, { at: Date.now() + 2 * 3600_000 }), [])
+  assert.equal(answerQuestion(db, fresh.id, { text: 'I did it myself.' }).answered_by, 'human')
+
+  // Handing over: the addressee (verified) or the asker, and nobody else.
+  const handed = ask('Needs the person after all')
+  throwsStatus(() => handToPerson(db, handed.id, {}), 403, /verified as Ivy/)
+  throwsStatus(() => handToPerson(db, handed.id, { delegate: { name: 'Ivy' } }), 403)
+  throwsStatus(() => handToPerson(db, handed.id, { actor: resolveQuestionAsker(db, { agent: '/w/other' }) }), 403)
+  throwsStatus(() => handToPerson(db, person.id, { delegate: ivy }), 409, /not addressed/)
+  const given = handToPerson(db, handed.id, { delegate: ivy, note: 'This needs a login only Morgan has.' })
+  assert.equal(given.status, 'open')
+  assert.equal(given.return_reason, 'handed')
+  assert.equal(given.return_note, 'This needs a login only Morgan has.')
+  assert.equal(given.for_person, true)
+  assert.equal(handToPerson(db, handed.id, { delegate: ivy }).already, true, 'a second hand-over changes nothing')
+  assert.equal(getQuestion(db, handed.id).return_note, 'This needs a login only Morgan has.')
+  assert.deepEqual(returnOverdueQuestions(db, { at: Date.now() + 9 * 3600_000 }), [], 'a handed card is not returned again')
+  const byAsker = ask('Asker changed its mind')
+  assert.equal(handToPerson(db, byAsker.id, { actor: asker }).return_reason, 'handed')
+  withdrawQuestion(db, byAsker.id, { asker })
+  throwsStatus(() => handToPerson(db, answered.id, { delegate: ivy }), 409)
+
+  // A database from before this change upgrades in place: every old card is the person's.
+  const old = new Database(':memory:')
+  ensureQuestionSchema(old)
+  old.exec('ALTER TABLE questions DROP COLUMN addressed_to; ALTER TABLE questions DROP COLUMN returned_at; ALTER TABLE questions DROP COLUMN return_reason; ALTER TABLE questions DROP COLUMN return_note')
+  old.prepare(`INSERT INTO questions (id, agent_path, title, created_at, updated_at) VALUES ('old', '/w/a', 'Old', '2020-01-01T00:00:00Z', 'x')`).run()
+  ensureQuestionSchema(old)
+  ensureQuestionSchema(old)
+  assert.equal(getQuestion(old, 'old').addressed_to, null)
+  assert.equal(getQuestion(old, 'old').for_person, true)
+  assert.deepEqual(listQuestions(old).map(q => q.id), ['old'])
+  assert.deepEqual(countOpenQuestions(old), { open: 1, blocking: 1, with_agents: 0 })
+  assert.deepEqual(returnOverdueQuestions(old), [], 'an old card was never with an agent')
 }
 
 console.log('test-questions: all passed')

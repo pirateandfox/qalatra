@@ -17,7 +17,7 @@ import { profileDir, profileDirs } from './claude-profiles.js'
 import { transcriptExists } from './transcripts.js'
 
 import { inferRuntime } from './agent-runtimes.js'
-import { delegateBy, relayedBy } from './questions.js'
+import { delegateBy, relayedBy, forPersonSql } from './questions.js'
 
 export const CONVERSATION_MODES = ['turns', 'live']
 /** Which CLI a chat runs. Chosen when the chat starts and never changes (its session belongs to it). */
@@ -122,7 +122,7 @@ const SELECT = `
   SELECT c.*,
     (SELECT COUNT(*) FROM agent_jobs j WHERE j.conversation_id = c.id AND j.status = 'running') AS running_turns,
     (SELECT COUNT(*) FROM agent_jobs j WHERE j.conversation_id = c.id AND j.status = 'queued') AS queued_turns,
-    (SELECT COUNT(*) FROM questions q WHERE q.status = 'open' AND (q.conversation_id = c.id OR q.discussion_conversation_id = c.id OR (q.session_id IS NOT NULL AND q.session_id = c.session_id))) AS open_questions,
+    (SELECT COUNT(*) FROM questions q WHERE q.status = 'open' AND ${forPersonSql('q')} AND (q.conversation_id = c.id OR q.discussion_conversation_id = c.id OR (q.session_id IS NOT NULL AND q.session_id = c.session_id))) AS open_questions,
     (SELECT t.title FROM tasks t WHERE t.id = c.linked_task_id) AS linked_task_title,
     (SELECT COUNT(*) FROM tasks t WHERE t.conversation_id = c.id AND t.status != 'deleted') AS task_count,
     (SELECT COUNT(*) FROM tasks t WHERE t.conversation_id = c.id AND t.status = 'active') AS open_task_count

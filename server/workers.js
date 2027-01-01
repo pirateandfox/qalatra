@@ -738,6 +738,13 @@ export function startBackgroundWorkers(ctx) {
   }
   setTimeout(peerSync, 10_000)
   setInterval(peerSync, Number(process.env.QALATRA_THREAD_SYNC_MS) || 15_000)
+  // A card addressed to another agent and still open after four hours comes back to the person's
+  // inbox (server/questions.js returnOverdueQuestions). One event per card, the pass it returns.
+  const returnQuestions = () => dbCall('returnOverdueQuestionsDb')
+    .then(ids => { for (const id of ids ?? []) notify({ type: 'question:changed', questionId: id, returned: true }) })
+    .catch(err => console.error(`[questions] return sweep failed: ${err.message}`))
+  setTimeout(returnQuestions, 15_000)
+  setInterval(returnQuestions, 60_000)
   setTimeout(() => runDueHeartbeats({ dbCall }).catch(() => {}), 5_000)
   setInterval(() => runDueHeartbeats({ dbCall }).catch(() => {}), 60_000)
 }

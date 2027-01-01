@@ -3,8 +3,17 @@ import path from 'node:path'
 
 // Only the MCP client holds a secret. The box has its SHA-256 digest and the identity it proves.
 // Never put a raw header or the configuration into a tool result, a log or a session.
+/**
+ * The names of the delegates this box is configured with: who a card can be addressed to. Names
+ * only, never digests. An invalid configuration yields none, exactly as it disables delegation.
+ */
+export function delegateNames(config = process.env.QALATRA_DELEGATES) {
+  return delegateVerifier(config).names
+}
+
 export function delegateVerifier(config = process.env.QALATRA_DELEGATES) {
-  if (!config) return () => null
+  const none = Object.assign(() => null, { names: [] })
+  if (!config) return none
   const entries = []
   const seen = new Set()
   const validName = s => typeof s === 'string' && s === s.trim() && /^[\p{L}\p{N} ._'-]{1,80}$/u.test(s)
@@ -22,11 +31,12 @@ export function delegateVerifier(config = process.env.QALATRA_DELEGATES) {
     }
   } catch {
     console.error('[mcp-http] Invalid QALATRA_DELEGATES. Delegate answers disabled.')
-    return () => null
+    return none
   }
-  return key => {
+  const verify = key => {
     if (typeof key !== 'string' || !key || /[\s,]/.test(key)) return null
     const digest = createHash('sha256').update(key).digest()
     return entries.find(entry => timingSafeEqual(entry.hash, digest))?.identity ?? null
   }
+  return Object.assign(verify, { names: [...new Set(entries.map(entry => entry.identity.name))] })
 }

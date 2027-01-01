@@ -349,6 +349,96 @@ async function main() {
       assert.equal((await callTool('get_question', { agent: sender, question_id: against })).isError, true, "another folder's ordinary question is refused")
       const collected = await callTool('get_answers', { agent: drafter })
       assert.deepEqual(collected.body.answers.map(a => a.id), [cardId], 'the asker still collects it')
+
+      // Cards addressed to another agent. Ivy is the one configured delegate on this box.
+      assert.ok(tools.some(t => t.name === 'hand_question_to_person'), 'hand_question_to_person is listed')
+      assert.ok('addressed_to' in tools.find(t => t.name === 'ask_question').inputSchema.properties)
+      const client = path.join(tmp, 'agents', 'client-box')
+      const ivyFolder = path.join(tmp, 'agents', 'ivy')
+      const askFor = (args = {}) => callTool('ask_question', { agent: client, title: 'Enter the 32 categories', ...args })
+      const inbox = async (qs = '') => (await api(`/questions${qs}`)).questions.map(q => q.id)
+      const counts = async () => (await api('/questions/counts')).counts
+      const before = await counts()
+
+      const sentToIvy = await askFor({ addressed_to: 'ivy' })
+      assert.equal(sentToIvy.isError, false, JSON.stringify(sentToIvy.body))
+      assert.equal(sentToIvy.body.addressed_to, 'Ivy')
+      assert.match(sentToIvy.body.next, /with Ivy, not the human/)
+      const forIvy = sentToIvy.body.question_id
+      // The person's list and counts (what an app from before this change asks for) leave it out.
+      assert.ok(!(await inbox()).includes(forIvy))
+      assert.ok(!(await inbox('?status=all&limit=200')).includes(forIvy))
+      assert.deepEqual(await counts(), { ...before, with_agents: before.with_agents + 1 })
+      const withAgents = await api('/questions?audience=agents')
+      assert.equal(withAgents.audience, 'agents')
+      assert.deepEqual(withAgents.questions.map(q => [q.id, q.addressed_to, q.for_person]), [[forIvy, 'Ivy', false]])
+      assert.ok((await inbox('?audience=all&limit=200')).includes(forIvy))
+      assert.equal((await api('/questions')).audience, 'person')
+      await assert.rejects(api('/questions?audience=everyone'), /400/)
+
+      // An unknown name goes to the person, and the tool says so.
+      const sentToNobody = await askFor({ title: 'For Shi: enter them', addressed_to: 'Shi' })
+      assert.equal(sentToNobody.isError, false)
+      assert.equal(sentToNobody.body.addressed_to, null)
+      assert.match(sentToNobody.body.note, /No agent named "Shi".*human's inbox/)
+      assert.ok((await inbox()).includes(sentToNobody.body.question_id))
+      // Approvals and human-only cards are refused with the reason.
+      const refusedApproval = await askFor({ addressed_to: 'Ivy', message: { draft: { body: 'Hi.' } } })
+      assert.ok(refusedApproval.isError && /message approval cannot be addressed/.test(refusedApproval.body.error), JSON.stringify(refusedApproval.body))
+      const refusedGate = await askFor({ addressed_to: 'Ivy', requires_human: true })
+      assert.ok(refusedGate.isError && /requires_human/.test(refusedGate.body.error))
+      assert.equal((await counts()).with_agents, before.with_agents + 1)
+
+      // Agents see it, with who it is for, and can filter by that.
+      const everyone = await callTool('list_questions', { limit: 200 })
+      assert.equal(everyone.body.questions.find(q => q.id === forIvy).addressed_to, 'Ivy')
+      assert.equal(everyone.body.questions.find(q => q.id === sentToNobody.body.question_id).addressed_to, null)
+      assert.deepEqual((await callTool('list_questions', { addressed_to: 'IVY' })).body.questions.map(q => q.id), [forIvy])
+      assert.deepEqual((await callTool('list_questions', { addressed_to: 'me' }, delegateKey)).body.questions.map(q => q.id), [forIvy])
+      assert.equal((await callTool('list_questions', { addressed_to: 'me' })).isError, true)
+      assert.deepEqual((await callTool('list_questions', { addressed_to: 'Nova' })).body.questions, [])
+
+      // A caller that only says it is Ivy cannot answer; the verified connection can, as itself.
+      const claimed = await callTool('answer_question', { agent: ivyFolder, question_id: forIvy, text: 'Done.', answered_by: 'delegate:Ivy' })
+      assert.ok(claimed.isError && /verified as Ivy/.test(claimed.body.error), JSON.stringify(claimed.body))
+      await assert.rejects(callTool('answer_question', { agent: ivyFolder, question_id: forIvy, text: 'Done.', as_delegate: true }), { status: 403 })
+      assert.equal((await api(`/questions/${forIvy}`)).question.status, 'open')
+      const did = await callTool('answer_question', { question_id: forIvy, text: 'Entered all 32.' }, delegateKey)
+      assert.equal(did.isError, false, JSON.stringify(did.body))
+      assert.equal(did.body.answered_by, 'delegate:Ivy')
+      assert.equal(did.body.answer.text, 'Entered all 32.')
+      assert.equal(audit.prepare('SELECT principal FROM question_delegate_answers WHERE question_id = ?').get(forIvy).principal, 'Morgan')
+      const back = await callTool('get_answers', { agent: client, question_ids: [forIvy] })
+      assert.deepEqual(back.body.answers.map(a => [a.id, a.answered_by]), [[forIvy, 'delegate:Ivy']])
+      // Being the addressee adds nothing else: a card that is not Ivy's still needs a reason.
+      const notHers = (await askFor({ title: 'Routine' })).body.question_id
+      assert.equal((await callTool('answer_question', { question_id: notHers, text: 'Fine.' }, delegateKey)).isError, true)
+      assert.equal((await api(`/questions/${notHers}`)).question.status, 'open')
+
+      // Handing over: it appears in the person's inbox at once, still open, marked.
+      const handId = (await askFor({ title: 'Needs a login', addressed_to: 'Ivy' })).body.question_id
+      const notAllowed = await callTool('hand_question_to_person', { agent: sender, question_id: handId })
+      assert.ok(notAllowed.isError && /verified as Ivy/.test(notAllowed.body.error), JSON.stringify(notAllowed.body))
+      assert.ok(!(await inbox()).includes(handId))
+      const handed = await callTool('hand_question_to_person', { question_id: handId, note: 'Only Morgan has this login.' }, delegateKey)
+      assert.equal(handed.isError, false, JSON.stringify(handed.body))
+      assert.equal(handed.body.return_reason, 'handed')
+      const inPersonInbox = (await api('/questions')).questions.find(q => q.id === handId)
+      assert.deepEqual([inPersonInbox.status, inPersonInbox.addressed_to, inPersonInbox.return_reason, inPersonInbox.return_note, inPersonInbox.for_person],
+        ['open', 'Ivy', 'handed', 'Only Morgan has this login.', true])
+      assert.match((await callTool('hand_question_to_person', { question_id: handId }, delegateKey)).body.note, /already/)
+      assert.equal((await post(handId, 'answer', { text: 'Use the shared vault entry.' })).question.answered_by, 'human')
+
+      // The four-hour return, through the worker's own call. Workers are off in this test, so the
+      // sweep is run by hand: the first pass returns the card, the next returns nothing.
+      const lateId = (await askFor({ title: 'Nobody got to this', addressed_to: 'Ivy' })).body.question_id
+      audit.prepare('UPDATE questions SET created_at = ? WHERE id = ?').run(new Date(Date.now() - 4.1 * 3600_000).toISOString(), lateId)
+      const { returnOverdueQuestions } = await import('../server/questions.js')
+      assert.deepEqual(returnOverdueQuestions(audit).map(q => q.id), [lateId])
+      assert.deepEqual(returnOverdueQuestions(audit), [])
+      const late = (await api('/questions')).questions.find(q => q.id === lateId)
+      assert.deepEqual([late.addressed_to, late.return_reason, late.for_person], ['Ivy', 'timeout', true])
+      assert.equal((await counts()).with_agents, before.with_agents)
     } finally {
       audit.close()
     }

@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import {
-  answerQuestion, answerText, canDiscussQuestion, delegateBy, discussQuestion, markRevisionSeen, overruleQuestion,
+  addresseeNote, answerQuestion, answerText, canDiscussQuestion, delegateBy, discussQuestion, markRevisionSeen, overruleQuestion,
   questionChangedSince, seenRevision, withdrawQuestion, type Conversation, type QalatraInstance, type Question,
 } from '@qalatra/shared'
 import { colors, radius, space } from '../theme'
@@ -52,6 +52,8 @@ export function QuestionCard({ question: q, agentName, initials, hue, onChanged,
   const delegate = delegateBy(q)
   const previous = q.answer_history?.[0]
   const relay = q.answered_by?.startsWith('relay:') ? q.answered_by.slice(6) : null
+  // Who the card is for, when that is (or was) another agent.
+  const addressed = addresseeNote(q)
 
   async function overrule() {
     if (busy) return
@@ -113,6 +115,7 @@ export function QuestionCard({ question: q, agentName, initials, hue, onChanged,
         </View>
       ) : null}
       <Text style={styles.title}>{q.title}</Text>
+      {addressed ? <Text style={[styles.addressed, q.returned_at ? styles.addressedBack : null]}>{addressed}</Text> : null}
       {q.context ? <Text style={styles.context}>{q.context}</Text> : null}
 
       {previous ? (
@@ -263,6 +266,8 @@ const styles = StyleSheet.create({
   age: { color: colors.muted2, fontSize: 13, marginLeft: 'auto' },
   title: { color: colors.text, fontSize: 17, fontWeight: '700', lineHeight: 23, marginTop: 2 },
   context: { color: colors.muted, fontSize: 15, lineHeight: 21 },
+  addressed: { alignSelf: 'flex-start', color: colors.muted, fontSize: 13, lineHeight: 18, backgroundColor: colors.surface2, borderRadius: radius.md, paddingHorizontal: space.sm, paddingVertical: 4, overflow: 'hidden' },
+  addressedBack: { color: colors.text, backgroundColor: colors.warningSoft },
   options: { gap: space.sm, marginTop: space.xs },
   option: { flexDirection: 'row', gap: space.md, padding: space.md, borderRadius: radius.md, backgroundColor: colors.surface2 },
   optionOn: { backgroundColor: colors.accentSoft },

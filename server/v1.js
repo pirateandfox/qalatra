@@ -589,7 +589,13 @@ export async function handleV1(req, url, ctx, { parseBody }) {
   if (resource === 'questions') {
     const sp = url.searchParams
     if (!id && method === 'GET') {
-      return json({ ok: true, ...await ctx.dbCall('listQuestionsDb', {
+      // Cards addressed to an agent are left out unless asked for (audience=agents, or all), so an
+      // app from before they existed never shows one. The echo tells a newer app the server
+      // understood; an older server sends none and the app shows no "With <agent>" section.
+      const audience = sp.get('audience') || 'person'
+      return json({ ok: true, audience, ...await ctx.dbCall('listQuestionsDb', {
+        audience,
+        addressed_to: sp.get('addressed_to') || null,
         status: sp.get('status') || (sp.get('decided_by') ? 'all' : 'open'),
         agent_path: sp.get('agent_path') || null,
         task_id: sp.get('task_id') || null,
