@@ -27,7 +27,8 @@ db.exec(`
   CREATE TABLE agent_jobs (id TEXT PRIMARY KEY, task_id TEXT, agent_path TEXT NOT NULL, prompt TEXT NOT NULL, user_message TEXT,
     status TEXT NOT NULL DEFAULT 'queued', result TEXT, session_id TEXT, terminated_by TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')), started_at TEXT, completed_at TEXT, conversation_id TEXT, conversation_kind TEXT);
-  CREATE TABLE questions (id TEXT PRIMARY KEY, status TEXT, conversation_id TEXT, session_id TEXT, discussion_conversation_id TEXT);
+  CREATE TABLE questions (id TEXT PRIMARY KEY, status TEXT, conversation_id TEXT, session_id TEXT, discussion_conversation_id TEXT,
+    addressed_to TEXT, returned_at TEXT, requires_human INTEGER, answer_type TEXT);
 `)
 conversations.ensureConversationSchema(db)
 

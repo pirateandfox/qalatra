@@ -213,6 +213,11 @@ const A = '/w/ivy'
   answerQuestion(db, q.id, { choices: ['b'] })
   assert.equal(getConversation(db, c.id).open_questions, 0)
   assert.match(answerDeliveryMessage(getQuestion(db, q.id)), /“Which branch\?”.*develop/)
+  // A card the chat's agent addressed to another agent is not counted until it comes back.
+  const other = askQuestion(db, { asker, title: 'Enter the categories', addressed_to: 'Nova', delegate_names: ['Nova'] })
+  assert.equal(getConversation(db, c.id).open_questions, 0)
+  db.prepare(`UPDATE questions SET returned_at = 'x' WHERE id = ?`).run(other.id)
+  assert.equal(getConversation(db, c.id).open_questions, 1)
 }
 
 // ── Transcripts ──────────────────────────────────────────────────────────────
