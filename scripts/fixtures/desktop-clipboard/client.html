@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- The Desktop view's clipboard wiring for scripts/test-desktop-clipboard-e2e.mjs: noVNC plus
+     ui/src/lib/desktopClipboard.ts, with `window.mac` standing in for this computer's clipboard. -->
+<html><body style="margin:0">
+<div id="screen" style="width:1024px;height:768px"></div>
+<script type="module">
+import RFB from '/novnc/core/rfb.js'
+import { createDesktopClipboard, pressWithControl } from '/module/desktopClipboard.js'
+
+const query = new URLSearchParams(location.search)
+if (query.get('extended') === '0') {
+  // A server without the extended clipboard: never offer the pseudo-encoding, so it answers with plain cut text.
+  const clientEncodings = RFB.messages.clientEncodings
+  RFB.messages.clientEncodings = (sock, encodings) => clientEncodings(sock, encodings.filter(e => (e >>> 0) !== 0xc0a1e5ce))
+}
+
+window.mac = ''
+const rfb = new RFB(document.getElementById('screen'), query.get('ws'), { wsProtocols: ['binary'], shared: true })
+const clipboard = createDesktopClipboard({ rfb, readLocal: async () => window.mac, writeLocal: text => { window.mac = text } })
+rfb.addEventListener('clipboard', e => clipboard.onServerText(e.detail?.text))
+window.connected = new Promise(resolve => rfb.addEventListener('connect', resolve))
+window.extended = () => !!rfb._clipboardServerCapabilitiesFormats?.[1]
+window.paste = async () => (await clipboard.paste()).action
+window.copyKey = () => { clipboard.noteCopyKey(); pressWithControl(rfb, 'c') }
+window.leave = () => clipboard.flush()
+</script>
+</body></html>

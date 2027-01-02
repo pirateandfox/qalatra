@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import RFB from '@novnc/novnc'
 import { desktopSocketUrl, getDesktopStatus } from '../api'
+import { createDesktopClipboard, pressWithControl, type DesktopClipboard } from '../lib/desktopClipboard'
 import './BoxWebView.css'
 import './DesktopView.css'
 
@@ -10,11 +11,14 @@ import './DesktopView.css'
  *
  * Keys a Mac user expects are translated, because the box is Linux: ⌘V puts this Mac's clipboard on
  * the box and presses Ctrl+V there; ⌘⇧V types it out instead (for terminals, and for text the VNC
- * clipboard can't carry); ⌘C/⌘X/⌘A/⌘Z… become Ctrl+…; and anything copied on the box lands on this
- * Mac's clipboard. Command itself is never sent, so the box never sees a stuck Super key.
+ * clipboard can't carry); ⌘C/⌘X/⌘A/⌘Z… become Ctrl+…; and text copied on the box lands on this
+ * Mac's clipboard: at once after a copy or cut key, otherwise when the pointer or focus leaves the
+ * desktop, because a server can also send text that was only selected and that must not replace
+ * what was copied here (rules and their limit: lib/desktopClipboard.ts). Command itself is never
+ * sent, so the box never sees a stuck Super key.
  */
 
-const XK = { Control_L: 0xffe3, Shift_L: 0xffe1, Return: 0xff0d, Tab: 0xff09 }
+const XK = { Return: 0xff0d, Tab: 0xff09 }
 // ⌘ + these letters become Ctrl + the letter on the box.
 const COMMAND_AS_CONTROL = new Set(['a', 'c', 'f', 'l', 'n', 'o', 'p', 'r', 's', 't', 'w', 'x', 'y', 'z'])
 // Typing more than this is almost certainly a mistake (and takes a while).
@@ -42,23 +46,12 @@ function keysymFor(ch: string): number {
   return 0x01000000 | code // X11 Unicode keysym
 }
 
-function pressWithControl(rfb: RFB, letter: string, shift = false) {
-  rfb.sendKey(XK.Control_L, 'ControlLeft', true)
-  if (shift) rfb.sendKey(XK.Shift_L, 'ShiftLeft', true)
-  rfb.sendKey(letter.charCodeAt(0), `Key${letter.toUpperCase()}`)
-  if (shift) rfb.sendKey(XK.Shift_L, 'ShiftLeft', false)
-  rfb.sendKey(XK.Control_L, 'ControlLeft', false)
-}
-
 function typeText(rfb: RFB, text: string) {
   for (const ch of text.replace(/\r\n?/g, '\n').slice(0, MAX_TYPED_CHARS)) rfb.sendKey(keysymFor(ch), null)
 }
 
-/** The plain VNC clipboard is Latin-1; servers with the extended clipboard (TigerVNC) take UTF-8. */
-function clipboardCarries(rfb: RFB, text: string): boolean {
-  const extended = (rfb as unknown as { _clipboardServerCapabilitiesFormats?: Record<number, unknown> })._clipboardServerCapabilitiesFormats?.[1]
-  return !!extended || [...text].every(ch => (ch.codePointAt(0) ?? 0) <= 0xff)
-}
+// Keys that copy or cut on the box when held with Ctrl (Ctrl+Shift+C/X in terminals included).
+const CONTROL_COPY_KEYS = new Set(['c', 'x', 'insert'])
 
 type State = 'checking' | 'connecting' | 'connected' | 'disconnected' | 'unavailable'
 
@@ -93,6 +86,7 @@ export default function DesktopView() {
     rfbRef.current?.focus()
   }, [])
   const rfbRef = useRef<RFB | null>(null)
+  const clipboardRef = useRef<DesktopClipboard | null>(null)
   const [state, setState] = useState<State>('checking')
   const [message, setMessage] = useState<string | null>(null)
   const [desktopName, setDesktopName] = useState<string | null>(null)
@@ -108,17 +102,24 @@ export default function DesktopView() {
 
   const paste = useCallback(async (asTyping: boolean) => {
     const rfb = rfbRef.current
-    if (!rfb) return
-    const text = await readLocalClipboard()
-    if (!text) { flash('Clipboard is empty'); return }
-    if (asTyping || !clipboardCarries(rfb, text)) {
+    const clipboard = clipboardRef.current
+    if (!rfb || !clipboard) return
+    // No wait between announcing the text and Ctrl+V: the box asks for the text when the pasting
+    // app asks for it, and that request waits for our answer (measured up to a 1 s round trip).
+    let pasted: Awaited<ReturnType<DesktopClipboard['paste']>>
+    if (asTyping) {
+      const typed = await readLocalClipboard()
+      clipboard.noteTyped()
+      pasted = { action: typed ? 'needs-typing' : 'empty', text: typed }
+    } else {
+      pasted = await clipboard.paste()
+    }
+    const { action, text } = pasted
+    if (action === 'empty') { flash('Clipboard is empty'); return }
+    if (action === 'needs-typing') {
       typeText(rfb, text)
       flash(text.length > MAX_TYPED_CHARS ? `Typed the first ${MAX_TYPED_CHARS} characters` : 'Typed clipboard')
-      return
     }
-    rfb.clipboardPasteFrom(text)
-    // Give the server a moment to take ownership of the selection before asking for a paste.
-    window.setTimeout(() => pressWithControl(rfb, 'v'), 60)
   }, [flash])
 
   // Connect: check the box has a desktop, take a one-time ticket, hand noVNC the socket.
@@ -144,6 +145,8 @@ export default function DesktopView() {
       if (cancelled) return
       rfb = new RFB(screen, url, { wsProtocols: ['binary'], shared: true })
       rfbRef.current = rfb
+      const clipboard = createDesktopClipboard({ rfb, readLocal: readLocalClipboard, writeLocal: writeLocalClipboard })
+      clipboardRef.current = clipboard
       rfb.scaleViewport = true
       rfb.resizeSession = true // honoured by servers that can resize (TigerVNC); ignored by x11vnc
       rfb.focusOnClick = true
@@ -155,6 +158,9 @@ export default function DesktopView() {
         setState('disconnected')
         setMessage(current => current ?? (clean ? null : 'The connection to the desktop dropped.'))
         rfbRef.current = null
+        // Text copied on the box just before the connection went is not lost.
+        clipboard.flush()
+        if (clipboardRef.current === clipboard) clipboardRef.current = null
       })
       rfb.addEventListener('credentialsrequired', () => setNeedPassword(true))
       rfb.addEventListener('securityfailure', (e: Event) => {
@@ -162,8 +168,7 @@ export default function DesktopView() {
       })
       rfb.addEventListener('desktopname', (e: Event) => setDesktopName((e as CustomEvent<{ name: string }>).detail?.name ?? null))
       rfb.addEventListener('clipboard', (e: Event) => {
-        const text = (e as CustomEvent<{ text: string }>).detail?.text
-        if (text) writeLocalClipboard(text)
+        clipboard.onServerText((e as CustomEvent<{ text: string }>).detail?.text)
       })
     })().catch(err => {
       if (cancelled) return
@@ -174,9 +179,31 @@ export default function DesktopView() {
     return () => {
       cancelled = true
       rfbRef.current = null
+      clipboardRef.current?.flush()
+      clipboardRef.current = null
       try { rfb?.disconnect() } catch { /* already closed */ }
     }
   }, [attempt])
+
+  // Leaving the desktop (pointer out, focus elsewhere, another window or tab) is when text the box
+  // sent without a copy key reaches this Mac's clipboard. Pointer-leave comes first and matters in
+  // a browser, which refuses clipboard writes once the page has lost focus.
+  useEffect(() => {
+    const screen = screenRef.current
+    if (!screen) return
+    const flush = () => clipboardRef.current?.flush()
+    const onVisibility = () => { if (document.visibilityState === 'hidden') flush() }
+    screen.addEventListener('pointerleave', flush)
+    screen.addEventListener('focusout', flush)
+    window.addEventListener('blur', flush)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      screen.removeEventListener('pointerleave', flush)
+      screen.removeEventListener('focusout', flush)
+      window.removeEventListener('blur', flush)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
 
   // Mac shortcuts → Linux. Capture phase on the screen's container runs before noVNC's own key
   // handler on the canvas inside it, so a handled key never reaches the box as Super+key.
@@ -187,6 +214,11 @@ export default function DesktopView() {
       const rfb = rfbRef.current
       if (!rfb) return
       if (e.key === 'Meta') { e.preventDefault(); e.stopPropagation(); return }
+      // A copy or cut typed the Linux way goes to the box untouched; note it so the text the box
+      // sends back is taken as copied, not merely selected.
+      if (e.type === 'keydown' && e.ctrlKey && !e.metaKey && !e.altKey && CONTROL_COPY_KEYS.has(e.key.toLowerCase())) {
+        clipboardRef.current?.noteCopyKey()
+      }
       if (!e.metaKey || e.ctrlKey || e.altKey) return
       // Every ⌘ combination stays off the box.
       e.stopPropagation()
@@ -194,8 +226,9 @@ export default function DesktopView() {
       if (letter === 'v' || COMMAND_AS_CONTROL.has(letter)) {
         e.preventDefault()
         if (e.type !== 'keydown' || e.repeat) return
-        if (letter === 'v') void paste(e.shiftKey)
-        else pressWithControl(rfb, letter, e.shiftKey)
+        if (letter === 'v') { void paste(e.shiftKey); return }
+        if (letter === 'c' || letter === 'x') clipboardRef.current?.noteCopyKey()
+        pressWithControl(rfb, letter, e.shiftKey)
         return
       }
       // Anything else (⌘1, ⌘[, ⌘K…) is the app's: hand it to the window's shortcut handlers.
@@ -228,7 +261,7 @@ export default function DesktopView() {
         </div>
         <div className="box-web-actions">
           {notice && <span className="desktop-notice" role="status">{notice}</span>}
-          <span className="desktop-hint" title="⌘V pastes this Mac's clipboard on the box. ⌘⇧V types it instead (terminals, emoji). ⌘C, ⌘X, ⌘A, ⌘Z… work as Ctrl on the box, and anything copied there lands on this Mac's clipboard.">
+          <span className="desktop-hint" title="⌘V pastes this Mac's clipboard on the box. ⌘⇧V types it instead (terminals, emoji). ⌘C, ⌘X, ⌘A, ⌘Z… work as Ctrl on the box. Text you copy there with ⌘C or ⌘X lands on this Mac's clipboard at once; text copied with a button or a menu lands when you leave the desktop.">
             ⌘V paste · ⌘⇧V type
           </span>
           <span className={`box-web-status box-web-status-${connection}`} title={message ?? undefined} role="status" aria-live="polite">
