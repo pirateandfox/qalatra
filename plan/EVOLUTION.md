@@ -3,6 +3,42 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## Desktop view: ⌘V pastes what was copied here, not what was selected on the box (2027-01-02)
+
+Pasting from the Mac into the Desktop view could put the wrong text on the box. Reproduced on a
+throwaway TigerVNC 1.13.1 display with made-up text (`npm run test:desktop-e2e`):
+
+- **Cause.** A VNC server can send text that was only *selected* (TigerVNC `SendPrimary=1`, its
+  default; x11vnc does too). Clicking into an address bar or double-clicking a word was enough.
+  The view wrote every text the box sent straight to the Mac clipboard, so the text copied on the
+  Mac was gone before ⌘V read it. Same with and without the extended clipboard.
+- **Second cause, found by the end-to-end test.** A selection's text arriving between our
+  announcement and the box asking for the text made noVNC forget the announced text: the paste
+  came out empty. Only on a slow link, with a selection made just before the paste.
+- **Not a cause.** Ctrl+V being sent before the box has the text: no failure up to a 1 s round
+  trip, with or without the old 60 ms wait, which is removed.
+- **Rules** (`ui/src/lib/desktopClipboard.ts`, no React or DOM, so a Node test runs it). Text
+  from the box goes to the Mac clipboard at once only after a copy or cut key (⌘C, ⌘X, Ctrl+C,
+  Ctrl+X, Ctrl+Insert, with or without Shift; the window is 3 s and ends at the next paste).
+  Other text is held and written when the pointer or focus leaves the desktop, which is how a
+  Copy button or a menu's Copy still reaches the Mac. ⌘V announces the Mac's text only when it is
+  new; otherwise it only presses Ctrl+V, so a copy made on the box with a button still pastes on
+  the box. The announced text is put back into noVNC after the box sends its own.
+- **Limit.** The client cannot tell a selection from a copy made with the mouse: both arrive as
+  the same message. Copy on the Mac, select on the box, leave the desktop, come back, ⌘V: the
+  selected text pastes, because it reached the Mac on leaving. A server that should never send
+  selections sets TigerVNC `SendPrimary=0` (x11vnc `-noprimary`).
+- **Tests.** `npm run test:desktop` now also runs the rules against a fake client (it fails on
+  the old behaviour) and is part of `ci:server`; the bridge test in it expected a greeting that
+  status stopped reading on Linux and had been failing there unnoticed. `npm run
+  test:desktop-e2e` runs 78 checks against a real Xtigervnc through noVNC, with and without
+  150 ms of delay each way and with and without the extended clipboard; it skips where
+  Xtigervnc, xdotool or Playwright is missing. x11vnc itself was not available; its plain
+  cut-text path is what the "plain" scenarios exercise.
+
+Next: the restore in `onServerText` writes noVNC's private `_clipboardText`; if a noVNC release
+keeps the announced text itself, it can go.
+
 ## Failed-job cards clear with the work and say what to do (2027-01-02)
 
 A failed job's card read like a log, its "I'll fix it" button did nothing, and the failure
