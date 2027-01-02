@@ -3,6 +3,33 @@
 Deployment examples use fictional names for people, agents, hosts and projects.
 Use the current inventory to identify live systems.
 
+## Failed-job cards clear with the work and say what to do (2027-01-02)
+
+A failed job's card read like a log, its "I'll fix it" button did nothing, and the failure
+stayed open (with a second card six hours later) after its task was completed or archived.
+
+- **Kept per task.** A task job's failure is keyed `task:<id>`, not the agent folder, so two
+  tasks in one folder are two incidents. `closeFinishedIncidents` (`server/incidents.js`) closes
+  a failure whose task is completed, archived or deleted, whose heartbeat is deleted, or whose
+  folder is gone, and withdraws its card: no reminder, no "Recovered" card. It runs in the
+  30-second sweep, so it covers every way a task is closed, and at once for closes made in the
+  app. Incidents already open are judged by the tasks in their own failure history.
+- **Plain cards.** Which job, why in everyday words, whether it runs again by itself, the one
+  thing to do, and that Qalatra raised it. The log-like detail is in `questions.details`, which
+  the apps keep collapsed with the job log.
+- **Buttons that act.** Run it again (a heartbeat that is on, or an active task no orchestrator
+  runs, with nothing queued; one press queues at most one run), Open the task, Pause this
+  heartbeat (owner only), Dismiss (quiet until a job fails again). Any answered or dismissed
+  card silences the reminder.
+- **An agent first, optionally.** `jobAlerts.agentFirst` names a configured delegate; the card
+  is addressed to it and comes back after four hours. Off by default. Logins, an unknown name
+  and the delegate's own failure go to the person. A push waits while the agent has the card.
+- Redaction no longer removes one-character environment values (a flag set to `1` blanked
+  every "1" in a title).
+
+Next: a Settings screen for `jobAlerts`; a re-run or "open chat" button for a failed chat turn.
+See docs/job-alerts.md. Covered by `npm run test:incidents` and `npm run test:questions`.
+
 ## A card can be addressed to another agent (2027-01-01)
 
 Agents on other boxes raised cards meant for the owner's assistant agent by typing "For Ivy:"

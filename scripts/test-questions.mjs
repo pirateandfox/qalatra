@@ -1078,4 +1078,26 @@ const throwsStatus = (fn, status, re) => assert.throws(fn, e => e.status === sta
   assert.deepEqual(returnOverdueQuestions(old), [], 'an old card was never with an agent')
 }
 
+// ── Cards the server raises itself (failed jobs) ────────────────────────────
+// Collapsed detail belongs to those cards alone; an agent's is dropped. Such a card may offer a
+// single button, and no delegate pauses a heartbeat from a failure card.
+{
+  const db = freshDb()
+  const key = randomBytes(32).toString('base64url')
+  const ivy = delegateVerifier(JSON.stringify([{ name: 'Ivy', principal: 'Morgan', sha256: createHash('sha256').update(key).digest('hex') }]))(key)
+  const asker = resolveQuestionAsker(db, { agent: '/w/nova' })
+  const server = { agent_path: 'qalatra:incidents', agent_name: 'Qalatra', verified: 1 }
+  assert.equal(askQuestion(db, { asker, title: 'With detail?', details: 'internal' }).details, null)
+  const raised = askQuestion(db, { asker: server, title: "Didn't finish: Example", answer_type: 'single_choice',
+    options: [{ id: 'dismiss', label: 'Dismiss' }], details: 'Failure class: timeout', blocking: false })
+  assert.equal(raised.details, 'Failure class: timeout')
+  assert.equal(getQuestion(db, raised.id).details, 'Failure class: timeout')
+  throwsStatus(() => askQuestion(db, { asker, title: 'One?', answer_type: 'single_choice', options: ['Only'] }), 400, /at least 2 options/)
+  const failing = askQuestion(db, { asker: server, title: "Didn't finish: Watch", answer_type: 'single_choice',
+    options: [{ id: 'pause', label: 'Pause this heartbeat' }, { id: 'dismiss', label: 'Dismiss' }], blocking: false })
+  throwsStatus(() => delegateAnswer(db, failing.id, { delegate: ivy, choices: ['Pause this heartbeat'], reason: 'It keeps failing.' }), 403, /Only the person pauses/)
+  throwsStatus(() => delegateAnswer(db, failing.id, { delegate: ivy, choices: ['pause'], reason: 'It keeps failing.' }), 403, /Only the person pauses/)
+  assert.equal(delegateAnswer(db, failing.id, { delegate: ivy, choices: ['dismiss'], reason: 'Already handled.' }).status, 'answered')
+}
+
 console.log('test-questions: all passed')
