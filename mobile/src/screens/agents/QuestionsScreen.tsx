@@ -3,7 +3,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'r
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useNavigation } from '@react-navigation/native'
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
-import { fetchQuestionInbox, groupByAddressee, type QalatraInstance, type Question } from '@qalatra/shared'
+import { fetchQuestionInbox, getActiveInstanceId, groupByAddressee, type QalatraInstance, type Question } from '@qalatra/shared'
 import type { TaskStackParamList } from '../../navigation/types'
 import { EmptyView, ErrorView, Icon, Loading, PillButton, ScreenHeader, Segmented } from '../../components/ui'
 import { QuestionCard } from '../../components/QuestionCard'
@@ -102,6 +102,8 @@ export function QuestionsScreen() {
         initials={who.initials}
         hue={who.hue}
         onChanged={() => load()}
+        // The task screen reads the active server, so the button is only offered for its own tasks.
+        onOpenTask={!home || home.id === getActiveInstanceId() ? taskId => navigation.navigate('TaskDetail', { taskId }) : undefined}
         onOverruled={reopened => {
           if (delegate) { void load(); return }
           focus.current = reopened.id

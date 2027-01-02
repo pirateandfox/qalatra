@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import {
-  addresseeNote, answerQuestion, answerText, canDiscussQuestion, delegateBy, discussQuestion, markRevisionSeen, overruleQuestion,
+  addresseeNote, answerQuestion, answerText, canDiscussQuestion, delegateBy, discussQuestion, incidentJobLog, incidentOutcome, isIncidentCard,
+  markRevisionSeen, overruleQuestion,
   questionChangedSince, seenRevision, withdrawQuestion, type Conversation, type QalatraInstance, type Question,
 } from '@qalatra/shared'
 import { colors, radius, space } from '../theme'
@@ -13,7 +14,7 @@ import { OverrideReasonButtons } from './OverrideReasonButtons'
  * One question from an agent, answerable in place: pick options (single or multi), type an answer,
  * or approve a drafted message. Mirrors the desktop QuestionCard and MessageApprovalCard.
  */
-export function QuestionCard({ question: q, agentName, initials, hue, onChanged, onOverruled, onOpenChat, onOpenDiscussion, inConversationId }: {
+interface CardProps {
   question: Question
   agentName: string
   initials: string
@@ -25,7 +26,102 @@ export function QuestionCard({ question: q, agentName, initials, hue, onChanged,
   onOpenDiscussion?: (conversation: Conversation, server: QalatraInstance | null) => void
   /** The chat this card is shown inside, so a card being discussed there doesn't offer its own chat. */
   inConversationId?: string
-}) {
+  /** Opens a task: a failed-job card offers "Open the task" with it. */
+  onOpenTask?: (taskId: string) => void
+}
+
+export function QuestionCard(props: CardProps) {
+  // A failed job, raised by Qalatra itself: plain words and buttons that act.
+  if (isIncidentCard(props.question)) return <IncidentCard key={props.question.revision ?? 1} {...props} />
+  return <AgentQuestionCard {...props} />
+}
+
+/**
+ * A card Qalatra raised because an agent job failed. Each button answers the card at once; the
+ * log-like detail and the job log stay behind "Technical details". Mirrors the desktop IncidentCard.
+ */
+function IncidentCard({ question: q, agentName, initials, hue, onChanged, onOpenTask }: CardProps) {
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [showDetails, setShowDetails] = useState(false)
+  const [jobLog, setJobLog] = useState<string | null>(null)
+  const open = q.status === 'open'
+  const addressed = addresseeNote(q)
+
+  async function press(id: string) {
+    if (busy) return // one press, one answer
+    setBusy(id); setError(null)
+    try {
+      await answerQuestion(q.id, { choices: [id], text: null, revision: q.revision ?? null })
+      onChanged?.()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function toggleLog() {
+    if (jobLog !== null) { setJobLog(null); return }
+    try { setJobLog(await incidentJobLog(q.id, q.job_id!)) }
+    catch { setJobLog('The job log is no longer available.') }
+  }
+
+  const openTask = q.task_id && onOpenTask ? <PillButton label="Open the task" onPress={() => onOpenTask(q.task_id!)} /> : null
+  return (
+    <View style={styles.card}>
+      <View style={styles.head}>
+        <Avatar initials={initials} hue={hue} size={30} />
+        <Text style={styles.agent} numberOfLines={1}>{agentName}</Text>
+        <Text style={styles.age}>{relativeTime(q.created_at)}</Text>
+      </View>
+      <Text style={styles.title}>{q.title}</Text>
+      {addressed ? <Text style={[styles.addressed, q.returned_at ? styles.addressedBack : null]}>{addressed}</Text> : null}
+      {q.context ? <Text style={styles.context}>{q.context}</Text> : null}
+      {open ? (
+        <View style={styles.actions}>
+          {q.options.filter(o => o.id !== 'dismiss').map((o, i) => (
+            <PillButton key={o.id} label={busy === o.id ? 'Working…' : o.label} variant={i === 0 ? 'primary' : undefined} disabled={!!busy} onPress={() => void press(o.id)} />
+          ))}
+          {openTask}
+          {q.options.some(o => o.id === 'dismiss')
+            ? <PillButton label={busy === 'dismiss' ? 'Dismissing…' : 'Dismiss'} variant="ghost" disabled={!!busy} onPress={() => void press('dismiss')} />
+            : null}
+        </View>
+      ) : (
+        <>
+          <View style={styles.answered}>
+            <Icon name={q.status === 'answered' ? 'checkmark-circle' : 'remove-circle-outline'} size={16} color={q.status === 'answered' ? colors.success : colors.muted2} />
+            <Text style={styles.answeredText}>{incidentOutcome(q)}</Text>
+          </View>
+          {openTask ? <View style={styles.actions}>{openTask}</View> : null}
+        </>
+      )}
+      {q.details || q.job_id ? (
+        <>
+          <Pressable onPress={() => setShowDetails(v => !v)} accessibilityRole="button" style={styles.detailsToggle}>
+            <Icon name={showDetails ? 'chevron-down' : 'chevron-forward'} size={14} color={colors.muted2} />
+            <Text style={styles.detailsLabel}>Technical details</Text>
+          </Pressable>
+          {showDetails ? (
+            <View style={styles.quote}>
+              {q.details ? <Text style={styles.detailsText} selectable>{q.details}</Text> : null}
+              {q.job_id ? (
+                <View style={styles.actions}>
+                  <PillButton label={jobLog !== null ? 'Hide job log' : 'View job log'} onPress={() => void toggleLog()} />
+                </View>
+              ) : null}
+              {jobLog !== null ? <Text style={styles.detailsText} selectable>{jobLog.length > 6000 ? '…' + jobLog.slice(-6000) : jobLog}</Text> : null}
+            </View>
+          ) : null}
+        </>
+      ) : null}
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+    </View>
+  )
+}
+
+function AgentQuestionCard({ question: q, agentName, initials, hue, onChanged, onOverruled, onOpenChat, onOpenDiscussion, inConversationId }: CardProps) {
   const [opening, setOpening] = useState(false)
   const linked = !!q.discussion_conversation_id
   const discussedHere = linked && q.discussion_conversation_id === inConversationId
@@ -292,6 +388,9 @@ const styles = StyleSheet.create({
   draftText: { color: colors.text, fontSize: 15, lineHeight: 21 },
   draftInput: { minHeight: 140 },
   discussion: { flexDirection: 'row' },
+  detailsToggle: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', paddingVertical: 4 },
+  detailsLabel: { color: colors.muted, fontSize: 13, fontWeight: '600' },
+  detailsText: { color: colors.textDim, fontSize: 13, lineHeight: 18 },
   changed: { backgroundColor: colors.warningSoft, borderRadius: radius.md, padding: space.md, gap: space.sm, alignItems: 'flex-start' },
   changedText: { color: colors.text, fontSize: 14, lineHeight: 20 },
 })
