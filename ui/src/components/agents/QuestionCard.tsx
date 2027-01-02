@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from 'react'
-import { addresseeNote, incidentJobLog, answerQuestion, answerText, delegateBy, overruleQuestion, withdrawQuestion, type Question } from '../../api'
+import { addresseeNote, incidentJobLog, isIncidentCard, answerQuestion, answerText, delegateBy, overruleQuestion, withdrawQuestion, type Question } from '../../api'
 import AgentAvatar from './AgentAvatar'
+import IncidentCard from './IncidentCard'
 import MessageApprovalCard from './MessageApprovalCard'
 import OverrideReasonButtons from './OverrideReasonButtons'
 import ChatMarkdown from './ChatMarkdown'
@@ -28,11 +29,18 @@ interface Props {
   inConversationId?: string | null
   /** The server the question is on, shown beside the agent's name (All questions). */
   server?: string
+  /** Opens a task; a failed-job card offers "Open the task" with it. */
+  onSelectTask?: (taskId: string) => void
 }
 
 export default function QuestionCard(props: Props) {
   // Both remount on a new revision, so nothing typed against the old text survives into the new.
   if (props.question.answer_type === 'message_approval' && props.question.message) return <MessageApprovalCard key={props.question.revision} {...props} />
+  // A failed job, raised by Qalatra itself: plain words and buttons that act (IncidentCard).
+  if (isIncidentCard(props.question)) {
+    const { question, agentName, initials, hue, nudgeHours, compact, onChanged, onSelectTask, server } = props
+    return <IncidentCard key={question.revision} {...{ question, agentName, initials, hue, nudgeHours, compact, onChanged, onSelectTask, server }} />
+  }
   return <ChoiceQuestionCard key={props.question.revision} {...props} />
 }
 

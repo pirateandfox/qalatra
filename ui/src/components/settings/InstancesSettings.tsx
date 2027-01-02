@@ -46,7 +46,7 @@ function IncidentBanner({ instances, local }: { instances: QalatraInstance[]; lo
     <strong>Open incidents · {alerts.length}</strong>
     {alerts.map(i => <div key={i.id}>
       {i.last_event.box} · {i.failure_class === 'auth_expired' ? 'Login expired' : i.last_event.title + ' · ' + i.failure_class}
-      {' · '}{i.failures} failures since {new Date(i.first_seen).toLocaleString()}
+      {' · '}{i.failures} failures since {new Date(i.first_seen).toLocaleString()}{i.dismissed_at ? ' · dismissed' : ''}
     </div>)}
     <div>Open All questions for details.</div>
   </section>

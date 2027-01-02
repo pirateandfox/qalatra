@@ -126,6 +126,16 @@ The SQLite table `question_delegate_answers` records the question id, principal,
 16 hex digits of the digest). The answer and audit insert commit together. Normal MCP
 metrics contain no decision text or keys.
 
+## Failure cards the server addresses itself
+
+Qalatra raises a card when an agent job fails (see [job-alerts.md](job-alerts.md)). With
+`jobAlerts.agentFirst` set to a configured delegate's name, the server addresses those cards
+to that delegate instead of the person, under the same rules as any addressed card: out of the
+person's inbox, back after four hours, and handed over with `hand_question_to_person`. The
+addressee answers with `run_again` or `dismiss`. `pause` is refused for every delegate, and a
+login card is human-only. The setting is off by default, and an unknown name, a login, or the
+delegate's own failed job all mean the person.
+
 Run `npm run test:questions` with the matching Node native modules. In `qalatra-fleet`,
 `python3 -m unittest discover -s tests -p 'test_*_gate.py'` exercises the real hook against
 a temporary database. Neither test needs a fleet connection or a real key.

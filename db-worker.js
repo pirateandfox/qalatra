@@ -1830,9 +1830,22 @@ function returnOverdueQuestionsDb() { return questions.returnOverdueQuestions(db
 function answerQuestionDb(id, args) {
   return db.transaction(() => {
     const q=questions.answerQuestion(db,id,args)
-    incidents.applyIncidentAnswer(db,q)
-    return q
+    // Re-read: acting on a failure card can add what happened to its answer.
+    return incidents.applyIncidentAnswer(db,q,incidentJobs) ? questions.getQuestion(db,id) : q
   }).immediate()
+}
+// A failure card's buttons (server/incidents.js): the job creators "Run it again" may use.
+const incidentJobs = { createHeartbeatJob: id => createHeartbeatJob(id), createAgentJob: (taskId, message) => createAgentJob(taskId, message) }
+// An incident card answered outside the owner API (a delegate's or a relayed answer, recorded by
+// the MCP process) is acted on here. Acting twice on one answer is a no-op.
+function applyIncidentAnswerDb(id) {
+  return db.transaction(() => incidents.applyIncidentAnswer(db, questions.getQuestion(db, id), incidentJobs)).immediate()
+}
+// A task or heartbeat was just closed or changed: clear the failures it leaves behind now, instead
+// of on the next sweep. Never lets an alert problem fail the change itself.
+function clearFinishedIncidents(result) {
+  try { incidents.closeFinishedIncidents(db, loadSettings()) } catch { console.error('[alerts] could not clear finished incidents') }
+  return result
 }
 function setQuestionReasonDb(id, args) { return questions.setOverrideReason(db, id, args ?? {}) }
 // "Talk about this": the chat an open card is discussed in, opened or created in one step so two
@@ -1863,7 +1876,14 @@ function discussQuestionDb(id, defaults = {}) {
 }
 function markDiscussionOpenedDb(id) { return questions.markDiscussionOpened(db, id) }
 function overruleQuestionDb(id) { return questions.overruleQuestion(db, id) }
-function withdrawQuestionDb(id, reason) { return questions.withdrawQuestion(db, id, { reason: reason ?? null }) }
+function withdrawQuestionDb(id, reason) {
+  return db.transaction(() => {
+    const q = questions.withdrawQuestion(db, id, { reason: reason ?? null })
+    // Dismissing a failure card with the card's own Dismiss means the same as its Dismiss option.
+    if (q.agent_path === 'qalatra:incidents') incidents.dismissIncidentCard(db, q.id)
+    return q
+  }).immediate()
+}
 
 // Agent directory — thin wrappers over server/agent-profiles.js.
 function getAgentDirectoryDb(agentPath) { return agentProfiles.getAgentDirectory(db, { agentPath: agentPath ?? null }) }
@@ -2009,9 +2029,11 @@ function recordThreadDeliveryDb(id, args) { return threads.recordThreadDelivery(
 const METHODS = {
   getTasksForDate, getTask, getSubtasks, getBacklog, getCodingTasks, listActiveAgentJobs, getMeeting, finishMeeting, getReadingTasks,
   searchTasks,
-  createTask, updateTask, deleteTask,
-  completeTask, completeTaskWithSubtasks, uncompleteTask,
-  skipTask, activateTask, snoozeTask,
+  createTask,
+  // Closing a task clears the failure cards it leaves behind (server/incidents.js).
+  updateTask: (...a) => clearFinishedIncidents(updateTask(...a)), deleteTask: (...a) => clearFinishedIncidents(deleteTask(...a)),
+  completeTask: (...a) => clearFinishedIncidents(completeTask(...a)), completeTaskWithSubtasks: (...a) => clearFinishedIncidents(completeTaskWithSubtasks(...a)), uncompleteTask,
+  skipTask: (...a) => clearFinishedIncidents(skipTask(...a)), activateTask, snoozeTask,
   updateTaskTitle, updateTaskDescription, updateTaskDueDate, updateTaskRecurrence,
   addTaskLink, reorderTasks, createSubtask,
   markReviewed, getStaleTasks, getTaskDependencies, addTaskDependency, removeTaskDependency,
@@ -2044,9 +2066,9 @@ const METHODS = {
     return { deliveries, changed:before!==db.prepare('SELECT total_changes() AS n').get().n }
   },
   finishIncidentDelivery: (id,ok)=>incidents.finishDelivery(db,id,ok),
-  listHeartbeats, createHeartbeat, updateHeartbeat, deleteHeartbeat, toggleHeartbeat,
+  listHeartbeats, createHeartbeat, updateHeartbeat, deleteHeartbeat: (...a) => clearFinishedIncidents(deleteHeartbeat(...a)), toggleHeartbeat,
   getDueHeartbeats, fireHeartbeat, listHeartbeatJobs,
-  listQuestionsDb, getQuestionDb, countOpenQuestionsDb, returnOverdueQuestionsDb, answerQuestionDb, setQuestionReasonDb, discussQuestionDb, markDiscussionOpenedDb, overruleQuestionDb, withdrawQuestionDb, wakeTaskForAnswerDb,
+  listQuestionsDb, getQuestionDb, countOpenQuestionsDb, returnOverdueQuestionsDb, answerQuestionDb, setQuestionReasonDb, discussQuestionDb, markDiscussionOpenedDb, overruleQuestionDb, withdrawQuestionDb, wakeTaskForAnswerDb, applyIncidentAnswerDb,
   getAgentDirectoryDb, updateAgentProfileDb, createAgentCategoryDb, updateAgentCategoryDb, deleteAgentCategoryDb,
   listConversationsDb, getConversationDb, createConversationDb, updateConversationDb, queueConversationTurnDb,
   noteLiveMessageDb, pauseConversationDb, closeConversationDb, reopenConversationDb, clearClosedConversationsDb,

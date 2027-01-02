@@ -11,7 +11,11 @@ const ALL = '__all'
 const questionKey = (q: Question) => q.id
 const TAB_KEY = 'qalatra.questions.tab'
 
-export default function QuestionsView({ onOpenConversation }: { onOpenConversation?: (agentPath: string, conversationId: string) => void } = {}) {
+export default function QuestionsView({ onOpenConversation, onSelectTask }: {
+  onOpenConversation?: (agentPath: string, conversationId: string) => void
+  /** Opens a task: a failed-job card offers "Open the task" with it. */
+  onSelectTask?: (taskId: string) => void
+} = {}) {
   const { directory } = useAgentDirectory()
   const [showAnswered, setShowAnswered] = useState(false)
   const [delegate, setDelegate] = useState<string | null>(null)
@@ -54,6 +58,7 @@ export default function QuestionsView({ onOpenConversation }: { onOpenConversati
         hue={a?.hue ?? hueFallback(q.agent_path)}
         nudgeHours={nudge}
         onChanged={refresh}
+        onSelectTask={onSelectTask}
         onOpenConversation={onOpenConversation && q.conversation_id ? () => onOpenConversation(q.agent_path, q.conversation_id!) : undefined}
         onOpenDiscussion={onOpenConversation ? c => onOpenConversation(c.agent_path, c.id) : undefined}
       />

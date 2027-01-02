@@ -154,11 +154,36 @@ export async function incidentJobLog(questionId: string, jobId: string): Promise
   return data.job?.result || 'No log available.'
 }
 
+/**
+ * A card Qalatra raised itself because an agent job failed, in the form the apps show with action
+ * buttons. A card from a server that still offers "I'll fix it" is shown as an ordinary question.
+ */
+export function isIncidentCard(q: Pick<Question, 'agent_path' | 'options'>): boolean {
+  return q.agent_path === 'qalatra:incidents' && !q.options.some(o => o.id === 'fix')
+}
+
+/** What a closed failed-job card says happened to it. */
+export function incidentOutcome(q: Pick<Question, 'status' | 'answer' | 'answered_by'>): string {
+  if (q.status === 'withdrawn') {
+    return /closed/i.test(q.answer?.withdrawn_reason ?? '') ? 'Cleared: the work behind this card was closed' : 'Dismissed'
+  }
+  const by = q.answered_by?.startsWith('delegate:') ? ` by ${q.answered_by.slice(9)}` : ''
+  const choice = q.answer?.choices?.[0]
+  if (choice === 'dismiss') return `Dismissed${by}`
+  if (choice === 'pause') return 'Heartbeat paused'
+  if (choice === 'run_again') return `Run it again${by}: ${q.answer?.incident_result ?? 'asked for a new run'}`
+  return answerText(q.answer) || 'Answered'
+}
+
 export interface JobIncident {
   id: string
   failure_class: string
   first_seen: string
   failures: number
+  /** The person or an agent dismissed its card: still failing, but quiet until a job fails again. */
+  dismissed_at?: string | null
+  /** Why it closed without a successful run: its task or heartbeat was closed, or its folder is gone. */
+  closed_reason?: string | null
   last_event: { title: string; box: string }
 }
 

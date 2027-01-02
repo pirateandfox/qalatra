@@ -11,6 +11,18 @@ export function delegateNames(config = process.env.QALATRA_DELEGATES) {
   return delegateVerifier(config).names
 }
 
+/**
+ * The agent folders configured for the delegate of this name (case ignored): where that delegate
+ * itself runs. Paths only, never digests. None when the name or the configuration is unknown.
+ */
+export function delegateFolders(name, config = process.env.QALATRA_DELEGATES) {
+  const wanted = typeof name === 'string' ? name.trim().toLowerCase() : ''
+  if (!wanted || !delegateNames(config).some(n => n.toLowerCase() === wanted)) return []
+  return JSON.parse(config)
+    .filter(entry => entry.name.toLowerCase() === wanted)
+    .flatMap(entry => (entry.agent_paths ?? []).map(p => path.resolve(p)))
+}
+
 export function delegateVerifier(config = process.env.QALATRA_DELEGATES) {
   const none = Object.assign(() => null, { names: [] })
   if (!config) return none
