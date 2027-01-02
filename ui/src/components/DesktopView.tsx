@@ -106,8 +106,16 @@ export default function DesktopView() {
     if (!rfb || !clipboard) return
     // No wait between announcing the text and Ctrl+V: the box asks for the text when the pasting
     // app asks for it, and that request waits for our answer (measured up to a 1 s round trip).
-    const { action, text } = asTyping ? { action: 'needs-typing' as const, text: await readLocalClipboard() } : await clipboard.paste()
-    if (!text) { flash('Clipboard is empty'); return }
+    let pasted: Awaited<ReturnType<DesktopClipboard['paste']>>
+    if (asTyping) {
+      const typed = await readLocalClipboard()
+      clipboard.noteTyped()
+      pasted = { action: typed ? 'needs-typing' : 'empty', text: typed }
+    } else {
+      pasted = await clipboard.paste()
+    }
+    const { action, text } = pasted
+    if (action === 'empty') { flash('Clipboard is empty'); return }
     if (action === 'needs-typing') {
       typeText(rfb, text)
       flash(text.length > MAX_TYPED_CHARS ? `Typed the first ${MAX_TYPED_CHARS} characters` : 'Typed clipboard')

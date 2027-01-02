@@ -190,6 +190,29 @@ try {
     assert.deepEqual(world.announced, ['café 😀'])
   }
 
+  // Nothing copied here, but the box sent text (perhaps a Copy button there): Ctrl+V still goes,
+  // with nothing announced, so the box pastes its own copy. Once only.
+  {
+    const { world, clip, serverSends } = setup({ local: '' })
+    serverSends('copy-button-text')
+    assert.equal((await clip.paste()).action, 'pressed')
+    assert.deepEqual([world.announced, world.keys], [[], CTRL_V])
+    assert.equal((await clip.paste()).action, 'empty')
+    assert.equal(world.keys.length, 3)
+  }
+
+  // Typing this computer's text onto the box ends the copy, as a paste does. So does a paste that
+  // had to be typed, and one with nothing to paste.
+  for (const end of ['typed', 'needs-typing', 'empty']) {
+    const { world, clip, serverSends } = setup({ extended: false, local: 'old' })
+    clip.noteCopyKey()
+    serverSends('copied-on-box')
+    if (end === 'typed') clip.noteTyped()
+    else { world.local = end === 'empty' ? '' : 'smile 😀'; await clip.paste(); world.local = 'copied-on-box' }
+    serverSends('selected-afterwards')
+    assert.equal(world.local, 'copied-on-box', `a selection after ${end} is held`)
+  }
+
   // Empty text from the box is ignored.
   {
     const { world, clip, serverSends } = setup({ local: 'old' })

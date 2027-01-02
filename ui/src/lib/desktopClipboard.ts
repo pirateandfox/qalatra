@@ -101,6 +101,11 @@ export function createDesktopClipboard({ rfb, readLocal, writeLocal, now = Date.
       copyKeyAt = now()
     },
 
+    /** This computer's text was typed onto the box instead of pasted: that ends the copy too. */
+    noteTyped() {
+      copyKeyAt = Number.NEGATIVE_INFINITY
+    },
+
     /** The person is leaving the desktop: text the box sent meanwhile goes to this clipboard. */
     flush() {
       if (pending != null) writeThrough(pending)
@@ -112,7 +117,16 @@ export function createDesktopClipboard({ rfb, readLocal, writeLocal, now = Date.
      */
     async paste(): Promise<{ action: PasteAction; text: string }> {
       const text = await readLocal()
-      if (!text) return { action: 'empty', text }
+      // A paste of any kind ends the copy: text the box sends after it is not that copy any more.
+      copyKeyAt = Number.NEGATIVE_INFINITY
+      if (!text) {
+        // Nothing copied here, but the box sent text since the last paste: it may hold a copy made
+        // there with a button or a menu, and Ctrl+V is how that gets pasted.
+        if (pending == null) return { action: 'empty', text }
+        pending = null
+        pressWithControl(rfb, 'v')
+        return { action: 'pressed', text }
+      }
       if (!clipboardCarries(rfb, text)) return { action: 'needs-typing', text }
       // The box sent text since the last paste and nothing new was copied here. Announcing now
       // would overwrite a copy made on the box with a button or a menu. Without announcing, the box
@@ -120,8 +134,6 @@ export function createDesktopClipboard({ rfb, readLocal, writeLocal, now = Date.
       // took the text when it was announced), and its own copy if it does not.
       const keepBoxClipboard = pending != null && text === synced
       pending = null
-      // A paste ends the copy: text the box sends after it is not that copy any more.
-      copyKeyAt = Number.NEGATIVE_INFINITY
       if (!keepBoxClipboard) {
         rfb.clipboardPasteFrom(text)
         announced = text
