@@ -37,9 +37,11 @@ function byUrgency(a: Question, b: Question) {
  * All questions: every connected server's questions in one inbox. Each card answers on the server
  * that holds its question (fetchQuestionInbox with a server registers that).
  */
-export default function AllQuestionsView({ onOpenOnServer }: {
+export default function AllQuestionsView({ onOpenOnServer, onOpenTaskOnServer }: {
   /** Leave for a server's Agents screen on this chat. */
   onOpenOnServer?: (serverId: string, conversationId: string) => void
+  /** Leave for a server and open this task there: a failed-job card's "Open the task". */
+  onOpenTaskOnServer?: (serverId: string, taskId: string) => void
 }) {
   const [servers, setServers] = useState<QalatraInstance[] | null>(null)
   const [sources, setSources] = useState<Map<string, Source>>(new Map())
@@ -172,6 +174,7 @@ export default function AllQuestionsView({ onOpenOnServer }: {
         nudgeHours={nudge}
         server={serverLabel(server)}
         onChanged={refresh}
+        onSelectTask={onOpenTaskOnServer ? taskId => onOpenTaskOnServer(server.id, taskId) : undefined}
         onOverruled={reopened => {
           if (delegate) return
           setSources(prev => {

@@ -99,6 +99,10 @@ export interface QuestionAnswer {
   relayed_from?: string | null
   delegate_reason?: string
   revised_by?: 'human'
+  /** A failed-job card: what pressing its button did ("A new run is queued."). */
+  incident_result?: string
+  /** Why a card was withdrawn, when a reason was given. */
+  withdrawn_reason?: string
 }
 
 /** Why the owner edited, declined or overrode a card (server/questions.js OVERRIDE_REASONS). */
@@ -123,6 +127,8 @@ export interface Question {
   task_id: string | null
   title: string
   context: string | null
+  /** Technical detail kept collapsed under the plain text. Only on cards the server raises itself. */
+  details?: string | null
   answer_type: QuestionAnswerType
   options: QuestionOption[]
   recommendation: string | null

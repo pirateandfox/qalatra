@@ -557,7 +557,7 @@ function AppInner() {
           <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
             <ViewBoundary resetKey={allView}>
             {allView === 'questions'
-              ? <div style={{ height: '100%', overflowY: 'auto' }}><AllQuestionsView onOpenOnServer={openOnServer} /></div>
+              ? <div style={{ height: '100%', overflowY: 'auto' }}><AllQuestionsView onOpenOnServer={openOnServer} onOpenTaskOnServer={(serverId, taskId) => openOnServer(serverId, undefined, taskId)} /></div>
               : <AllChatsView onOpenOnServer={openOnServer} />}
             </ViewBoundary>
           </div>
@@ -632,7 +632,7 @@ function AppInner() {
               <ChatsView onSelectTask={openChatTask} onOpenQuestions={() => { setNav('questions'); setSelectedId(null) }}
                 focus={agentsFocus} onFocusHandled={clearAgentsFocus} />
             ) : nav === 'questions' ? (
-              <QuestionsView onOpenConversation={(agentPath, conversationId) => { setAgentsFocus({ agentPath, conversationId }); setNav('agents'); setSelectedId(null) }} />
+              <QuestionsView onSelectTask={id => setSelectedId(id)} onOpenConversation={(agentPath, conversationId) => { setAgentsFocus({ agentPath, conversationId }); setNav('agents'); setSelectedId(null) }} />
             ) : nav === 'reading' ? (
               <ReadingView
                 selectedId={selectedId}

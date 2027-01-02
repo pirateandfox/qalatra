@@ -249,6 +249,7 @@ export default function ProjectOverview({ name, selectedId, onSelect, onMutate, 
                       hue={a?.hue ?? hueFallback(q.agent_path)}
                       nudgeHours={nudge}
                       onChanged={() => { refreshQuestions(); refresh() }}
+                      onSelectTask={onSelect}
                       onOpenConversation={onOpenAgent && q.conversation_id ? () => onOpenAgent(q.agent_path, q.conversation_id) : undefined}
                       onOpenDiscussion={onOpenAgent ? c => onOpenAgent(q.agent_path, c.id) : undefined}
                     />
