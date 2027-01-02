@@ -142,6 +142,9 @@ export function ensureQuestionSchema(db) {
   try { db.exec('ALTER TABLE questions ADD COLUMN returned_at TEXT') } catch { /* already there */ }
   try { db.exec('ALTER TABLE questions ADD COLUMN return_reason TEXT') } catch { /* already there */ }
   try { db.exec('ALTER TABLE questions ADD COLUMN return_note TEXT') } catch { /* already there */ }
+  // Technical detail the apps keep collapsed under the card's plain text. Set only by cards the
+  // server raises itself (an asker under `qalatra:`), never through MCP ask_question.
+  try { db.exec('ALTER TABLE questions ADD COLUMN details TEXT') } catch { /* already there */ }
 }
 
 /** An addressed card nobody answered comes back to the person after this long. */
@@ -281,12 +284,12 @@ function clean(text, max, field) {
   return { body: s, redacted_count: 0 }
 }
 
-function normalizeOptions(options, answerType) {
+function normalizeOptions(options, answerType, least = 2) {
   if (answerType === 'free_text') {
     if (options && options.length) throw fail(400, 'free_text questions take no options')
     return []
   }
-  if (!Array.isArray(options) || options.length < 2) throw fail(400, `${answerType} questions need at least 2 options`)
+  if (!Array.isArray(options) || options.length < least) throw fail(400, `${answerType} questions need at least 2 options`)
   if (options.length > MAX_OPTIONS) throw fail(400, `At most ${MAX_OPTIONS} options`)
   const seen = new Set()
   return options.map((opt, i) => {
@@ -397,7 +400,7 @@ function getRow(db, id) {
 
 export function askQuestion(db, { asker, title, context = null, answer_type = 'free_text', options = [],
   recommendation = null, default_if_unanswered = null, blocking = true, task_id = null, idempotency_key = null,
-  message = null, replaces = null, requires_human = false, delegate = null, addressed_to = null, delegate_names = [] }) {
+  message = null, replaces = null, requires_human = false, delegate = null, addressed_to = null, delegate_names = [], details = null }) {
   if (!asker?.agent_path) throw fail(400, 'asker is required')
   if (message && answer_type === 'free_text') answer_type = 'message_approval'
   if (!ANSWER_TYPES.includes(answer_type)) throw fail(400, `answer_type must be one of ${ANSWER_TYPES.join(', ')}`)
@@ -421,7 +424,9 @@ export function askQuestion(db, { asker, title, context = null, answer_type = 'f
   const c = clean(context, MAX_CONTEXT, 'context')
   const d = clean(default_if_unanswered ?? (approval ? 'Nothing is sent.' : null), MAX_OPTION_LABEL * 2, 'default_if_unanswered')
   const m = approval ? normalizeMessage(message) : { message: null, redacted_count: 0 }
-  const opts = approval ? APPROVAL_OPTIONS.map(o => ({ ...o })) : normalizeOptions(options, answer_type)
+  const opts = approval ? APPROVAL_OPTIONS.map(o => ({ ...o }))
+    // A card the server raises itself offers only the buttons that do something, sometimes one.
+    : normalizeOptions(options, answer_type, String(asker.agent_path).startsWith('qalatra:') ? 1 : 2)
   if (approval && replaces) return reviseApproval(db, { asker, id: replaces, title: t, context: c, fallback: d, message: m, blocking })
   let rec = null
   if (!approval && recommendation !== null && recommendation !== undefined && recommendation !== '') {
@@ -455,6 +460,10 @@ export function askQuestion(db, { asker, title, context = null, answer_type = 'f
     idempotency_key ? String(idempotency_key) : null, t.redacted_count + c.redacted_count + d.redacted_count + m.redacted_count,
     m.message ? JSON.stringify(m.message) : null, requires_human ? 1 : 0, delegate?.name ?? null, addressee, ts, ts,
   )
+  // Only a card the server raised itself carries collapsed detail; an agent's is ignored.
+  if (details && String(asker.agent_path).startsWith('qalatra:')) {
+    db.prepare('UPDATE questions SET details = ? WHERE id = ?').run(String(details).slice(0, MAX_CONTEXT), id)
+  }
   return hydrate(getRow(db, id))
 }
 
@@ -754,6 +763,11 @@ export function addressedToDelegate(db, id, delegate) {
 export function delegateAnswer(db, id, { delegate, actor, choices = [], text = null, reason } = {}) {
   return db.transaction(() => {
     const row = checkDelegateAnswer(db, id, delegate, actor)
+    // Turning a schedule off stays the person's call, whoever the failure card was sent to first.
+    const picks = (Array.isArray(choices) ? choices : [choices]).map(c => String(c ?? '').trim().toLowerCase())
+    if (row.agent_path === 'qalatra:incidents' && picks.some(c => c === 'pause' || c === 'pause this heartbeat')) {
+      throw fail(403, 'Only the person pauses a heartbeat. Hand this card to the person (hand_question_to_person) and say why.')
+    }
     const why = field(reason, 600, 'reason').body
     const addressee = sameName(row.addressed_to, delegate.name)
     if (why ? why.split(/\r\n?|\n/).length > 2 : !addressee) throw fail(400, 'A reason of one or two lines is required')

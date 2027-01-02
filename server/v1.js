@@ -159,6 +159,23 @@ export async function finishAnsweredQuestion(ctx, id, answered = null, revision 
   if (question.status !== 'answered' || (revision != null && question.revision !== revision)) {
     return { question, delivered, woke_task: false }
   }
+  // A failure card Qalatra raised: act on the button (run again, dismiss, pause). The owner's own
+  // answer was already acted on in its transaction; this covers one recorded by the MCP process.
+  if (question.agent_path === 'qalatra:incidents') {
+    try {
+      const acted = await ctx.dbCall('applyIncidentAnswerDb', id)
+      if (acted && !acted.already) question = await ctx.dbCall('getQuestionDb', id)
+      const queued = question.answer?.choices?.[0] === 'run_again'
+      if (queued) {
+        void wakeAgentJobs()
+        if (question.task_id) ctx.notify?.({ type: 'task:changed', taskId: question.task_id })
+      }
+    } catch (err) {
+      console.error(`[alerts] could not act on the answer to failure card ${id}: ${err.message}`)
+    }
+    ctx.notify?.({ type: 'question:changed', questionId: id })
+    return { question, delivered, woke_task: false }
+  }
   try {
     if (await ctx.conversations?.deliverAnswer(question)) {
       delivered = true
