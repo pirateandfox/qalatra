@@ -34,6 +34,8 @@ export interface ClipboardRfb {
   sendKey(keysym: number, code: string | null, down?: boolean): void
 }
 
+// noVNC 1.7 internals (core/rfb.js). Both are optional here: without them pastes still work,
+// except the one race described in onServerText.
 type RfbPrivate = {
   _clipboardText?: string | null
   _clipboardServerCapabilitiesFormats?: Record<number, unknown>
@@ -83,8 +85,10 @@ export function createDesktopClipboard({ rfb, readLocal, writeLocal, now = Date.
   return {
     /** noVNC's `clipboard` event: the box sent text. It may have been copied or only selected. */
     onServerText(text: string | null | undefined) {
-      // noVNC forgets the text it announced whenever the box provides its own. The box still asks
-      // for it for as long as it owns CLIPBOARD (a selection only takes PRIMARY), so put it back.
+      // noVNC forgets the text it announced whenever the box provides its own. If that lands
+      // between our announcement and the box asking for the text (a selection made just before a
+      // paste, on a slow link), the box gets no answer and the paste comes out empty. The box only
+      // asks while it believes this side owns the clipboard, so the announced text is the answer.
       const internals = rfb as unknown as RfbPrivate
       if (announced != null && '_clipboardText' in internals && hasExtendedClipboard(rfb)) internals._clipboardText = announced
       if (!text) return
@@ -112,9 +116,12 @@ export function createDesktopClipboard({ rfb, readLocal, writeLocal, now = Date.
       if (!clipboardCarries(rfb, text)) return { action: 'needs-typing', text }
       // The box sent text since the last paste and nothing new was copied here. Announcing now
       // would overwrite a copy made on the box with a button or a menu. Without announcing, the box
-      // asks for this text if it still owns CLIPBOARD, and pastes its own copy if it does not.
+      // pastes this text if it still owns CLIPBOARD (a selection only takes PRIMARY; the server
+      // took the text when it was announced), and its own copy if it does not.
       const keepBoxClipboard = pending != null && text === synced
       pending = null
+      // A paste ends the copy: text the box sends after it is not that copy any more.
+      copyKeyAt = Number.NEGATIVE_INFINITY
       if (!keepBoxClipboard) {
         rfb.clipboardPasteFrom(text)
         announced = text

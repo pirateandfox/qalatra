@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- The "app on the box" for scripts/test-desktop-clipboard-e2e.mjs: fields to select, paste into and copy from. -->
+<html><body style="margin:20px;font:20px sans-serif">
+<input id="prefilled" style="font:30px monospace;width:900px;display:block;margin-bottom:30px" value="FIELDTEXT">
+<input id="empty" style="font:30px monospace;width:900px;display:block;margin-bottom:30px" value="">
+<input id="source" style="font:30px monospace;width:900px;display:block;margin-bottom:30px" value="BOXCOPIED">
+<button id="copybtn" style="font:30px monospace;width:400px;height:80px">Copy</button>
+<script>
+let presses = 0
+document.getElementById('copybtn').onclick = () => navigator.clipboard.writeText('BUTTONCOPIED-' + ++presses)
+</script>
+</body></html>

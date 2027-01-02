@@ -101,10 +101,12 @@ async function expectEcho(ws, r) {
   assert.equal((await r.read(5)).toString(), 'HELLO')
 }
 
-// 1. Status reads the greeting; a closed port is unavailable.
+// 1. Status finds the server; a closed port is unavailable. Where the kernel's socket table can be
+// read (Linux) status never connects, so it has no greeting to report; elsewhere it reads it.
 let vnc = fakeVnc(null)
 process.env.QALATRA_DESKTOP_VNC_PORT = String(await listen(vnc))
-assert.deepEqual([(await desktop.status()).available, (await desktop.status()).protocol], [true, '3.8'])
+const greetingRead = listeningInProc(Number(process.env.QALATRA_DESKTOP_VNC_PORT)) === null
+assert.deepEqual([(await desktop.status()).available, (await desktop.status()).protocol], [true, greetingRead ? '3.8' : null])
 const savedPort = process.env.QALATRA_DESKTOP_VNC_PORT
 process.env.QALATRA_DESKTOP_VNC_PORT = '1'
 assert.equal((await desktop.status()).available, false)

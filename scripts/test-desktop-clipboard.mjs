@@ -98,13 +98,12 @@ try {
   }
 
   // Held text and nothing new copied here: Ctrl+V without announcing, so the last deliberate copy
-  // wins. The text announced earlier stays available for the box to ask for.
+  // wins.
   {
-    const { world, rfb, clip, serverSends } = setup({ local: 'copied-here' })
+    const { world, clip, serverSends } = setup({ local: 'copied-here' })
     assert.equal((await clip.paste()).action, 'announced')
     assert.deepEqual(world.announced, ['copied-here'])
     serverSends('field-text')
-    assert.equal(rfb._clipboardText, 'copied-here', 'noVNC still holds the announced text after the box sent its own')
     const before = world.keys.length
     assert.equal((await clip.paste()).action, 'pressed')
     assert.deepEqual(world.announced, ['copied-here'], 'not announced a second time')
@@ -133,7 +132,25 @@ try {
     assert.equal(world.announced.at(-1), 'copied-on-box')
   }
 
-  // Without the extended clipboard there is no private text to keep, and nothing breaks.
+  // A paste ends the copy: text the box sends straight after it is held, not written.
+  {
+    const { world, clip, serverSends } = setup({ local: 'old' })
+    clip.noteCopyKey()
+    serverSends('copied-on-box')
+    await clip.paste()
+    serverSends('selected-after-paste')
+    assert.equal(world.local, 'copied-on-box')
+  }
+
+  // The box's own text arriving after an announcement must not leave noVNC with nothing to answer
+  // the box's request: a paste made just after a selection came out empty over a slow link.
+  {
+    const { rfb, clip, serverSends } = setup({ local: 'copied-here' })
+    await clip.paste()
+    serverSends('field-text')
+    assert.equal(rfb._clipboardText, 'copied-here', 'noVNC still holds the announced text after the box sent its own')
+  }
+  // Without the extended clipboard the server already has the text; nothing is put back.
   {
     const { rfb, clip, serverSends } = setup({ extended: false, local: 'copied-here' })
     await clip.paste()
