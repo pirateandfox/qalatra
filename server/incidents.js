@@ -581,6 +581,13 @@ export function recordOutcome(db, input, settings = {}, now = new Date().toISOSt
   }
   if (!['failed', 'timed_out'].includes(input.status)) return
   if (job_id && db.prepare('SELECT 1 FROM job_failures WHERE job_id=?').get(job_id)) return
+  // The task was already completed, archived or deleted when its run ended (an agent that finishes
+  // the task and then times out, say): there is no work left to raise a card about.
+  try {
+    if (source.startsWith('task:') && closedReason(db, { source })) return
+  } catch {
+    /* no tasks table in this process: record the failure */
+  }
   const event = {
     runtime: runtime ?? 'claude',
     job_id: job_id ?? null,

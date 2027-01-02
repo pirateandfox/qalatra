@@ -42,7 +42,8 @@ A failed login check alone does not raise a dismissed login card again.
   deleted, its heartbeat is deleted, or its agent folder no longer exists, the incident
   closes and its card is withdrawn. There is no reminder and no "Working again" card.
   Failures are kept per task, so closing one task never clears another task's failure
-  in the same folder. Closes made in the app take effect at once; closes made by an
+  in the same folder. A run that ends badly after its task was already closed raises
+  no card. Closes made in the app take effect at once; closes made by an
   agent through MCP take effect within 30 seconds.
 
 There is one reminder, at three failures or six hours, whichever comes first, and only

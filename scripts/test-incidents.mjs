@@ -288,6 +288,13 @@ try {
   assert.equal(incident('task:t4b').closed_reason, null)
   assert.equal(incident('task:t4').recovered_at, null)
 
+  // A run that ends badly after its task was already completed raises nothing.
+  addTask('t4c')
+  await dbCall('completeTask', 't4c')
+  await runTask('fail-t4c', 't4c')
+  assert.equal(incident('task:t4c'), undefined)
+  assert.equal(cards().length, cardCount + 1) // only t4b's card was added since
+
   // An incident opened before failures were kept per task: its own history decides.
   addTask('t5')
   addTask('t6')
